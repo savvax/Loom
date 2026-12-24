@@ -946,7 +946,7 @@ public final class P2World {
             let previous = sm[otherBody]
             let oldTransform = P2Transform(p: previous.c0 - rotate(previous.q0, previous.localCenter), q: previous.q0)
             if c.flags & ContactFlags.touching == 0,
-               shapeAABB(other, oldTransform).upper.y > top + 2 * p2LinearSlop || st[otherBody].v.y < 0 {
+               shapeAABB(other, oldTransform).upper.y > top + 2 * p2LinearSlop {
                 contacts[i].manifold = P2Manifold()
                 return CollideResult.processed
             }

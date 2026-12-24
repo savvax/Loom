@@ -226,4 +226,51 @@ final class OneWayPlatformTests: XCTestCase {
             }
         }
     }
+
+    private func platform(_ world: P2World, type: P2BodyType = .static, velocity: V2 = .zero) -> Int32 {
+        var definition = P2BodyDef(type: type, position: V2(0, 0.05)), shape = P2ShapeDef()
+        definition.linearVelocity = velocity
+        shape.oneWay = true
+        let body = world.createBody(definition)
+        world.addShape(body, .box(20, 0.1), shape)
+        return body
+    }
+
+    func testABoxRidesOnARisingOneWayPlatform() {
+        for speed: Float in [0.5, 1, 2, 5] {
+            let world = P2World(P2WorldDef(gravity: V2(0, 10))), lift = platform(world, type: .kinematic, velocity: V2(0, -speed))
+            var definition = P2BodyDef(type: .dynamic, position: V2(0, -0.101))
+            definition.linearVelocity = V2(0, -speed)
+            let body = world.createBody(definition)
+            world.addShape(body, .box(0.2, 0.2))
+            for _ in 0..<120 { world.step(1 / 60) }
+            XCTAssertEqual(world.position(body).y, world.position(lift).y - 0.15, accuracy: 0.01, "\(speed) m/s")
+        }
+    }
+
+    func testBodiesJumpThroughAOneWayPlatformFromBelowAndLandOnIt() {
+        let shapes: [(String, P2Geometry)] = [("box", .box(0.2, 0.2)), ("capsule", .capsule(V2(-0.2, 0), V2(0.2, 0), radius: 0.05)), ("rod", .box(1, 0.02))]
+        for (name, shape) in shapes {
+            for start in 0..<20 {
+                let worlds = [true, false].map { hasPlatform in
+                    let world = P2World(P2WorldDef(gravity: V2(0, 10)))
+                    if hasPlatform { _ = platform(world) }
+                    var definition = P2BodyDef(type: .dynamic, position: V2(0, 0.8), angle: Float(start) * 0.15)
+                    definition.linearVelocity = V2(0.5, -7)
+                    let body = world.createBody(definition)
+                    world.addShape(body, shape)
+                    return (world: world, body: body)
+                }
+                var highest: [Float] = [1, 1]
+                for _ in 0..<180 {
+                    for (i, item) in worlds.enumerated() {
+                        item.world.step(1 / 60)
+                        highest[i] = min(highest[i], item.world.position(item.body).y)
+                    }
+                }
+                XCTAssertEqual(highest[0], highest[1], accuracy: 0.001, "\(name), start \(start)")
+                XCTAssertLessThan(worlds[0].world.position(worlds[0].body).y, 0, "\(name), start \(start)")
+            }
+        }
+    }
 }
