@@ -2,6 +2,8 @@ import Foundation
 
 let p2LinearSlop: Float = 0.005
 let p2SpeculativeDistance: Float = 4 * p2LinearSlop
+let p2FlushTolerance: Float = 0.1 * p2LinearSlop
+let p2SinkingInOneStep: Float = p2LinearSlop
 let p2AABBMargin: Float = 0.1
 
 struct P2Vertices {

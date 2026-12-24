@@ -252,7 +252,7 @@ extension P2World {
         let solved = solvedContacts
         var solvedCount = 0
         for i in 0..<contactCount {
-            guard cs[i].flags & (ContactFlags.touching | ContactFlags.sensor) == ContactFlags.touching else { continue }
+            guard cs[i].flags & (ContactFlags.touching | ContactFlags.sensor | ContactFlags.leftOut) == ContactFlags.touching else { continue }
             let a = Int(cs[i].bodyA), b = Int(cs[i].bodyB)
             let fa = st[a].flags, fb = st[b].flags
             guard (fa | fb) & BodyFlags.awake != 0 else { continue }
