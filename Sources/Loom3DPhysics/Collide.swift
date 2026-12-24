@@ -381,8 +381,12 @@ enum P3Collide {
         let x = pa + s * (qa - pa), y = pb + t * (qb - pb)
         m.normal = axis
         m.add((x + y) * 0.5, sep, 0x8000_0000 | UInt32(edgeA) << 12 | UInt32(edgeB))
-        let edgesMeet = lenSq3(y - x - sep * axis) < p3LinearSlop * p3LinearSlop
-        return gauss || edgesMeet
+        return lenSq3(y - x - sep * axis) < p3LinearSlop * p3LinearSlop
+    }
+
+    private static func spans(_ edge: P3Edge, _ planes: P3Rows<SIMD4<Float>>, _ axis: V3) -> Bool {
+        let p = planes[Int(edge.f1)], q = planes[Int(edge.f2)], first = V3(p.x, p.y, p.z), second = V3(q.x, q.y, q.z), along = cross3(first, second)
+        return dot3(cross3(first, axis), along) > 0 && dot3(cross3(axis, second), along) > 0
     }
 
     static func edgeSeparation(_ a: P3PolyData, _ b: P3PolyData, _ rows: P3GeometryRows, _ xf: P3Transform, _ i: Int, _ j: Int) -> (Float, V3) {
@@ -395,7 +399,9 @@ enum P3Collide {
         axis /= l
         if !a.flat && !b.flat {
             if dot3(axis, pa - a.centroid) < 0 { axis = -axis }
-            return (dot3(axis, pb - pa), axis)
+            let gap = dot3(axis, pb - pa)
+            if gap <= p3SpeculativeDistance { return (gap, axis) }
+            return (dot3(axis, xf.p) + P3HullLanes.lowest(bv, Int(b.vCount), invRotate(xf.q, axis)) + P3HullLanes.lowest(av, Int(a.vCount), -axis), axis)
         }
         var maxA = -Float.infinity, minA = Float.infinity, maxB = -Float.infinity, minB = Float.infinity
         for k in 0..<Int(a.vCount) { let x = dot3(axis, av[k]); maxA = max(maxA, x); minA = min(minA, x) }
@@ -453,7 +459,8 @@ enum P3Collide {
             case 3 where i < Int(a.eCount) && j < Int(b.eCount):
                 let (sep, axis) = edgeSeparation(a, b, rows, xf, i, j)
                 var contact = P3LocalManifold()
-                if edgeContact(rows.view(a), bv, rows.view(b), i, j, axis, sep, &contact) { return contact }
+                let outermost = a.flat || b.flat || (spans(rows.edges[Int(a.eStart) + i], ap, axis) && spans(rows.edges[Int(b.eStart) + j], bp, -axis))
+                if outermost, edgeContact(rows.view(a), bv, rows.view(b), i, j, axis, sep, &contact) { return contact }
             default:
                 break
             }
@@ -503,7 +510,7 @@ enum P3Collide {
         }
         var edge = (sep: -Float.infinity, axis: V3.zero, i: -1, j: -1)
         if !b.flat {
-            edge = gaussEdges(a, b, rows, bv, bp, &scratch.arcs)
+            edge = gaussEdges(a, b, rows, bv, bp, max(faceASep, faceBSep), scratch.lanesA, scratch.lanesB, &scratch.arcs)
         } else if !triangleContainsContact(near, far, bv[0], bv[1], bv[2], bp[faceB], faceBSep) {
             if !terrain {
                 scratch.sweep.load(a, rows)
@@ -538,7 +545,7 @@ enum P3Collide {
         return m
     }
 
-    @inline(never) private static func gaussEdges(_ a: P3PolyData, _ b: P3PolyData, _ rows: P3GeometryRows, _ bv: P3Rows<V3>, _ bp: P3Rows<SIMD4<Float>>, _ arcs: inout ContiguousArray<P3EdgeArcs>) -> (sep: Float, axis: V3, i: Int, j: Int) {
+    @inline(never) private static func gaussEdges(_ a: P3PolyData, _ b: P3PolyData, _ rows: P3GeometryRows, _ bv: P3Rows<V3>, _ bp: P3Rows<SIMD4<Float>>, _ faceSep: Float, _ hullA: P3HullLanes, _ hullB: P3HullLanes, _ arcs: inout ContiguousArray<P3EdgeArcs>) -> (sep: Float, axis: V3, i: Int, j: Int) {
         let av = P3Rows(rows.verts, from: a.vStart), ap = P3Rows(rows.planes, from: a.planeStart)
         let ae = P3Rows(rows.edges, from: a.eStart), be = P3Rows(rows.edges, from: b.eStart)
         let last = Int(b.eCount) - 1, groups = last / p3Lanes + 1, cA = a.centroid
@@ -551,7 +558,7 @@ enum P3Collide {
             let unused = IW(0, 1, 2, 3) .> Int32(last - first)
             arcs[g] = P3EdgeArcs(start: start, end: end, cross: P3V3W(x: cross.x.replacing(with: 0, where: unused), y: cross.y.replacing(with: 0, where: unused), z: cross.z.replacing(with: 0, where: unused)))
         }
-        var best = -Float.infinity, normal = V3.zero, edgeA = -1, edgeB = -1
+        var best = faceSep, normal = V3.zero, edgeA = -1, edgeB = -1
         for i in 0..<Int(a.eCount) {
             let ea = ae[i], n1 = ap[Int(ea.f1)], n2 = ap[Int(ea.f2)], first = V3(n1.x, n1.y, n1.z), second = V3(n2.x, n2.y, n2.z)
             let arc = P3EdgeArcs(start: P3V3W(first), end: P3V3W(second), cross: P3V3W(cross3(second, first)))
@@ -567,7 +574,8 @@ enum P3Collide {
                     if l < 1e-5 * len3(da) * len3(db) + 1e-9 { continue }
                     axis /= l
                     if dot3(axis, pa - cA) < 0 { axis = -axis }
-                    let s = dot3(axis, pb - pa)
+                    if dot3(axis, pb - pa) <= best { continue }
+                    let s = hullA.gap(hullB, axis)
                     if s > best {
                         best = s; normal = axis; edgeA = i; edgeB = j
                         if s > p3SpeculativeDistance { return (best, normal, edgeA, edgeB) }

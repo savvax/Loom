@@ -308,6 +308,24 @@ final class Loom3DPhysicsTests: XCTestCase {
         }
     }
 
+    func testATippingCrateStaysOutsideTheBoxUnderIt() {
+        let floors: [(Float, Float)] = [(2.273314, 1.2300987), (2.7111936, -1.1510997), (2.0005965, 2.8902035), (1.2506356, 1.9340639)]
+        let blocks: [(Float, Float)] = [(0.35, 0.75), (0.35, 1), (0.4, 0.75), (0.4, 1)]
+        let starts = floors.map { (V3(50, 0.5, 50), V3(0, $0, 0), $1, V3(1, 0, 0)) } + blocks.map { (V3(repeating: 0.5), V3($0, $1, 0), Float(2.6), V3(1, 0, 1)) }
+        for (ground, at, angle, axis) in starts {
+            let w = world()
+            w.addShape(w.createBody(.init(type: .static, position: V3(0, -0.5, 0))), .box(halfExtents: ground))
+            let crate = w.createBody(.init(position: at, rotation: Quat(angle: angle, axis: norm3(axis))))
+            w.addShape(crate, .box(halfExtents: V3(repeating: 0.2)))
+            var nearest = Float.infinity
+            for _ in 0..<240 {
+                run(w, 1)
+                nearest = min(nearest, len3(vmax3(simd_abs(w.position(crate) - V3(0, -0.5, 0)) - ground, .zero)))
+            }
+            XCTAssertGreaterThan(nearest, 0.1, "\(ground), \(at), \(angle)")
+        }
+    }
+
     func testRefittingHeightfieldPreservesNeighboursAndShapeIdentity() throws {
         let world = world()
         let body = world.createBody(P3BodyDef(type: .static))

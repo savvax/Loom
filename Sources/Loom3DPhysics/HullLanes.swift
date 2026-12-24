@@ -144,6 +144,14 @@ struct P3HullLanes {
 
     @inline(__always) func interval(_ n: V3) -> (low: Float, high: Float) { interval(P3V3W(n)) }
 
+    @inline(__always) func gap(_ other: P3HullLanes, _ axis: V3) -> Float {
+        let n = P3V3W(axis)
+        var high = FW(repeating: -.infinity), low = FW(repeating: .infinity)
+        for k in 0..<count { high = laneMax(high, n.dot(corners[k])) }
+        for k in 0..<other.count { low = laneMin(low, n.dot(other.corners[k])) }
+        return low.lowest - high.highest
+    }
+
     @inline(never) private func lowest(_ n: P3V3W) -> Float {
         var low = FW(repeating: .infinity)
         for k in 0..<count { low = laneMin(low, n.dot(corners[k])) }

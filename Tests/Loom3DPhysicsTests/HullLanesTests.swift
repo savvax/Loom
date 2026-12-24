@@ -156,6 +156,68 @@ final class HullLanesTests: XCTestCase {
         }
     }
 
+    private func checkCrates(on ground: V3, _ crate: V3, steps: Int, starts: Int, start: () -> (turn: simd_quatf, spin: V3)) -> Int {
+        let floor = P3HullBuilder.box(ground), box = P3HullBuilder.box(crate), world = P3World(), polys = add([floor, box], to: world)
+        var scratch = P3Scratch(), met = 0
+        for k in 0..<starts {
+            let (turn, spin) = start(), lowest = box.verts.map { rotate(turn, $0).y }.min()!, velocity = vector(3), pace: Float = k.isMultiple(of: 2) ? 60 : 600
+            var q = turn, cache = P3SatCache()
+            var p = V3(ground.x - random.range(-0.1, 0.3), ground.y - lowest + random.range(-0.01, 0.05), random.range(-1, 1) * ground.z)
+            for step in 0..<steps {
+                let xf = P3Transform(p: p, q: q), there = box.verts.map { xf.apply($0) }
+                let faces = floor.planes.map { V3($0.x, $0.y, $0.z) } + box.planes.map { -rotate(q, V3($0.x, $0.y, $0.z)) }
+                let widest = (faces + crossings(floor, box, xf)).map { gap($0, floor.verts, there) }.max()!
+                let manifold = P3Collide.polys(polys[0], polys[1], world.geometryRows, xf, &scratch, &cache)
+                if manifold.count == 0 {
+                    XCTAssertGreaterThan(widest, -1e-3, "start \(k), step \(step)")
+                } else if cache.feature >> 28 == 3 {
+                    met += 1
+                    let edgeA = floor.edges[Int(cache.feature >> 14 & 0x3FFF)], edgeB = box.edges[Int(cache.feature & 0x3FFF)]
+                    XCTAssertEqual(dot3(manifold.normal, there[Int(edgeB.v1)] - floor.verts[Int(edgeA.v1)]), gap(manifold.normal, floor.verts, there), accuracy: 1e-4, "start \(k), step \(step)")
+                }
+                q = simd_normalize(simd_quatf(angle: len3(spin) / pace, axis: norm3(spin)) * q)
+                p += velocity / pace
+            }
+        }
+        return met
+    }
+
+    func testEdgesOnlySeparateHullsThatAreApart() {
+        _ = checkCrates(on: V3(50, 0.5, 50), V3(repeating: 0.2), steps: 1, starts: 4000) {
+            (simd_quatf(angle: random.range(-1e-4, 1e-4), axis: V3(0, 1, 0)) * simd_quatf(angle: random.range(-3, 3), axis: V3(1, 0, 0)), unit())
+        }
+    }
+
+    func testTheEdgesOfTheLastStepOnlySeparateHullsThatStayApart() {
+        XCTAssertGreaterThan(checkCrates(on: V3(repeating: 0.5), V3(repeating: 0.2), steps: 12, starts: 1000) { (turn(), vector(6)) }, 1000)
+    }
+
+    func testTheEdgesOfTheLastStepDontMeasureRounding() {
+        let poses: [(Float, V3, SIMD4<Float>, V3, SIMD4<Float>)] = [
+            (50.0, V3(50.131588, 0.77554387, -2.090828), SIMD4(5.4002967e-06, -4.856371e-07, 0.17738299, 0.98414195), V3(50.120117, 0.727734, -2.1218956), SIMD4(5.40065e-06, -4.81689e-07, 0.17810239, 0.98401195)),
+            (50.0, V3(50.11943, 0.7778694, -24.888695), SIMD4(-5.9688105e-06, -9.321007e-07, 0.1980671, 0.9801885), V3(50.097775, 0.7558537, -24.873072), SIMD4(-5.9624067e-06, -9.72225e-07, 0.20465524, 0.97883415)),
+            (50.0, V3(50.108334, 0.7851061, 26.159727), SIMD4(-3.0960352e-06, -4.141185e-06, -0.5398919, 0.84173435), V3(50.07675, 0.71518767, 26.150087), SIMD4(-3.2254375e-06, -4.0412137e-06, -0.56623876, 0.82424134)),
+            (200.0, V3(200.14725, 0.74630463, 142.95222), SIMD4(-3.7017767e-06, -5.5665103e-05, -0.9917122, 0.12847953), V3(200.13504, 0.73081505, 142.9543), SIMD4(-3.6723268e-06, -5.5667053e-05, -0.9916441, 0.12900415)),
+            (200.0, V3(200.15213, 0.74290216, -183.35219), SIMD4(6.188788e-05, -2.5471643e-06, 0.11567535, 0.9932871), V3(200.14159, 0.7306537, -183.34949), SIMD4(6.188486e-05, -2.61956e-06, 0.11451331, 0.9934217)),
+            (500.0, V3(500.23755, 0.6576684, 67.27914), SIMD4(-5.7588113e-05, 4.899585e-06, -0.9946934, -0.102884196), V3(500.2247, 0.6499408, 67.279625), SIMD4(-5.7608486e-05, 4.6539412e-06, -0.99512315, -0.098641135)),
+            (200.0, V3(200.26736, 0.61026585, -59.124844), SIMD4(2.5584266e-05, -3.4356017e-06, -0.97865784, -0.20549667), V3(200.25742, 0.60077107, -59.12129), SIMD4(2.5583438e-05, -3.441766e-06, -0.9786083, -0.20573246)),
+            (500.0, V3(500.0634, 0.77788913, 245.90926), SIMD4(-7.220854e-05, -0.00010857934, -0.47660792, 0.87911594), V3(500.04843, 0.7718888, 245.90866), SIMD4(-7.230661e-05, -0.00010851407, -0.47740203, 0.87868506)),
+            (500.0, V3(500.0654, 0.7829946, 66.97558), SIMD4(2.2973332e-05, -0.0001137964, -0.95908266, 0.2831262), V3(500.05438, 0.77292114, 66.97693), SIMD4(2.3131774e-05, -0.0001137643, -0.9586875, 0.28446147)),
+        ]
+        for (k, (side, p, q, nextP, nextQ)) in poses.enumerated() {
+            let floor = P3HullBuilder.box(V3(side, 0.5, side)), box = P3HullBuilder.box(V3(repeating: 0.2)), world = P3World(), polys = add([floor, box], to: world)
+            var scratch = P3Scratch(), cache = P3SatCache()
+            _ = P3Collide.polys(polys[0], polys[1], world.geometryRows, P3Transform(p: p, q: Quat(vector: q)), &scratch, &cache)
+            XCTAssertEqual(cache.feature >> 28, 3, "pose \(k)")
+            let xf = P3Transform(p: nextP, q: Quat(vector: nextQ)), there = box.verts.map { xf.apply($0) }
+            let faces = floor.planes.map { V3($0.x, $0.y, $0.z) } + box.planes.map { -rotate(xf.q, V3($0.x, $0.y, $0.z)) }
+            let widest = (faces + crossings(floor, box, xf)).map { gap($0, floor.verts, there) }.max()!
+            let manifold = P3Collide.polys(polys[0], polys[1], world.geometryRows, xf, &scratch, &cache)
+            let deepest = (0..<manifold.count).map { manifold.point($0).separation }.min() ?? .infinity
+            XCTAssertEqual(deepest, widest, accuracy: 0.01, "pose \(k)")
+        }
+    }
+
     func testCapsulesTouchHullsAlongTheirWidestGap() throws {
         let hulls = try rocks([4, 7, 10, 17]), world = P3World(), polys = add(hulls, to: world), radius: Float = 0.1
         var scratch = P3Scratch(), deep = 0, near = 0
