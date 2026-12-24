@@ -143,6 +143,12 @@ struct P3LocalManifold {
         count += 1
     }
 
+    var lowest: Float {
+        var s = Float.infinity
+        for i in 0..<count { s = min(s, point(i).separation) }
+        return s
+    }
+
     @inline(__always) func point(_ i: Int) -> P3LocalPoint {
         switch i {
         case 0: return p0
@@ -411,25 +417,26 @@ enum P3Collide {
         return (s, axis)
     }
 
-    @inline(never) private static func apart(_ a: P3PolyData, _ b: P3PolyData, _ rows: P3GeometryRows, _ xf: P3Transform, _ feature: UInt32) -> Bool {
+    @inline(never) private static func gap(_ a: P3PolyData, _ b: P3PolyData, _ rows: P3GeometryRows, _ xf: P3Transform, _ feature: UInt32) -> Float {
         let i = Int((feature >> 14) & 0x3FFF), j = Int(feature & 0x3FFF)
         switch feature >> 28 {
         case 1 where i < Int(a.fCount):
             let plane = rows.planes[Int(a.planeStart) + i]
-            return P3HullLanes.lowest(P3Rows(rows.verts, from: b.vStart), Int(b.vCount), xf, V3(plane.x, plane.y, plane.z)) - plane.w > p3SpeculativeDistance
+            return P3HullLanes.lowest(P3Rows(rows.verts, from: b.vStart), Int(b.vCount), xf, V3(plane.x, plane.y, plane.z)) - plane.w
         case 2 where i < Int(b.fCount):
             let plane = transformPlane(rows.planes[Int(b.planeStart) + i], xf)
-            return P3HullLanes.lowest(P3Rows(rows.verts, from: a.vStart), Int(a.vCount), V3(plane.x, plane.y, plane.z)) - plane.w > p3SpeculativeDistance
+            return P3HullLanes.lowest(P3Rows(rows.verts, from: a.vStart), Int(a.vCount), V3(plane.x, plane.y, plane.z)) - plane.w
         case 3 where i < Int(a.eCount) && j < Int(b.eCount):
-            return edgeSeparation(a, b, rows, xf, i, j).0 > p3SpeculativeDistance
+            return edgeSeparation(a, b, rows, xf, i, j).0
         default:
-            return false
+            return -.infinity
         }
     }
 
     static func polys(_ a: P3PolyData, _ b: P3PolyData, _ rows: P3GeometryRows, _ xf: P3Transform, _ scratch: inout P3Scratch, _ cache: inout P3SatCache, terrain: Bool = false) -> P3LocalManifold {
         var m = P3LocalManifold()
-        if cache.feature != 0, apart(a, b, rows, xf, cache.feature) { return m }
+        let last = cache.feature == 0 ? -.infinity : gap(a, b, rows, xf, cache.feature)
+        if last > p3SpeculativeDistance { return m }
         let av = P3Rows(rows.verts, from: a.vStart), ap = P3Rows(rows.planes, from: a.planeStart)
         if !terrain {
             let corners = P3Rows(rows.verts, from: b.vStart), count = Int(b.vCount)
@@ -447,12 +454,12 @@ enum P3Collide {
             let kind = cached.feature >> 28, i = Int((cached.feature >> 14) & 0x3FFF), j = Int(cached.feature & 0x3FFF)
             switch kind {
             case 1 where i < Int(a.fCount):
-                clipFaces(refVerts: av, refFaces: P3Rows(rows.faces, from: a.faceStart), refFaceVerts: P3Rows(rows.faceVerts), refPlane: ap[i], refFace: i,
+                clipFaces(refVerts: av, refFaces: P3Rows(rows.faces, from: a.faceStart), refFaceVerts: P3Rows(rows.faceVerts), refPlane: ap[i], refFace: i, deepest: last,
                           incVerts: bv, incFaces: P3Rows(rows.faces, from: b.faceStart), incFaceVerts: P3Rows(rows.faceVerts), incPlanes: bp, incFCount: Int(b.fCount), flip: false, &scratch.clipA, &scratch.clipB, &m)
                 m.normal = V3(ap[i].x, ap[i].y, ap[i].z)
                 return m
             case 2 where i < Int(b.fCount):
-                clipFaces(refVerts: bv, refFaces: P3Rows(rows.faces, from: b.faceStart), refFaceVerts: P3Rows(rows.faceVerts), refPlane: bp[i], refFace: i,
+                clipFaces(refVerts: bv, refFaces: P3Rows(rows.faces, from: b.faceStart), refFaceVerts: P3Rows(rows.faceVerts), refPlane: bp[i], refFace: i, deepest: last,
                           incVerts: av, incFaces: P3Rows(rows.faces, from: a.faceStart), incFaceVerts: P3Rows(rows.faceVerts), incPlanes: ap, incFCount: Int(a.fCount), flip: true, &scratch.clipA, &scratch.clipB, &m)
                 m.normal = -V3(bp[i].x, bp[i].y, bp[i].z)
                 return m
@@ -532,13 +539,13 @@ enum P3Collide {
         if faceBSep > faceASep + tol && faceBSep > 1.02 * faceASep + tol {
             cache.feature = 2 << 28 | UInt32(faceB) << 14
             let plane = bp[faceB]
-            clipFaces(refVerts: bv, refFaces: P3Rows(rows.faces, from: b.faceStart), refFaceVerts: P3Rows(rows.faceVerts), refPlane: plane, refFace: faceB,
+            clipFaces(refVerts: bv, refFaces: P3Rows(rows.faces, from: b.faceStart), refFaceVerts: P3Rows(rows.faceVerts), refPlane: plane, refFace: faceB, deepest: faceBSep,
                       incVerts: av, incFaces: P3Rows(rows.faces, from: a.faceStart), incFaceVerts: P3Rows(rows.faceVerts), incPlanes: ap, incFCount: Int(a.fCount), flip: true, &scratch.clipA, &scratch.clipB, &m)
             m.normal = -V3(plane.x, plane.y, plane.z)
         } else {
             cache.feature = 1 << 28 | UInt32(faceA) << 14
             let plane = ap[faceA]
-            clipFaces(refVerts: av, refFaces: P3Rows(rows.faces, from: a.faceStart), refFaceVerts: P3Rows(rows.faceVerts), refPlane: plane, refFace: faceA,
+            clipFaces(refVerts: av, refFaces: P3Rows(rows.faces, from: a.faceStart), refFaceVerts: P3Rows(rows.faceVerts), refPlane: plane, refFace: faceA, deepest: faceASep,
                       incVerts: bv, incFaces: P3Rows(rows.faces, from: b.faceStart), incFaceVerts: P3Rows(rows.faceVerts), incPlanes: bp, incFCount: Int(b.fCount), flip: false, &scratch.clipA, &scratch.clipB, &m)
             m.normal = V3(plane.x, plane.y, plane.z)
         }
@@ -586,7 +593,7 @@ enum P3Collide {
         return (best, normal, edgeA, edgeB)
     }
 
-    @inline(never) static func clipFaces(refVerts: P3Rows<V3>, refFaces: P3Rows<P3Face>, refFaceVerts: P3Rows<Int32>, refPlane: SIMD4<Float>, refFace: Int,
+    @inline(never) static func clipFaces(refVerts: P3Rows<V3>, refFaces: P3Rows<P3Face>, refFaceVerts: P3Rows<Int32>, refPlane: SIMD4<Float>, refFace: Int, deepest: Float,
                           incVerts: P3Rows<V3>, incFaces: P3Rows<P3Face>, incFaceVerts: P3Rows<Int32>, incPlanes: P3Rows<SIMD4<Float>>, incFCount: Int,
                           flip: Bool, _ input: inout ContiguousArray<P3ClipVertex>, _ output: inout ContiguousArray<P3ClipVertex>, _ m: inout P3LocalManifold) {
         let rn = V3(refPlane.x, refPlane.y, refPlane.z)
@@ -597,7 +604,32 @@ enum P3Collide {
             let d = p.x * rn.x + p.y * rn.y + p.z * rn.z
             if d < minDot { minDot = d; inc = f }
         }
-        let iface = incFaces[inc]
+        clip(refVerts: refVerts, refFaces: refFaces, refFaceVerts: refFaceVerts, refPlane: refPlane, refFace: refFace,
+             incVerts: incVerts, iface: incFaces[inc], incFaceVerts: incFaceVerts, flip: flip, &input, &output, &m)
+        if deepest > 0 || m.lowest <= deepest + p3LinearSlop { return }
+        var corner: Int32 = 0, low = Float.infinity
+        for f in 0..<incFCount {
+            for k in 0..<Int(incFaces[f].count) {
+                let vi = incFaceVerts[Int(incFaces[f].first) + k], s = dot3(rn, incVerts[Int(vi)]) - refPlane.w
+                if s < low { low = s; corner = vi }
+            }
+        }
+        minDot = .infinity
+        for f in 0..<incFCount {
+            let face = incFaces[f], d = dot3(V3(incPlanes[f].x, incPlanes[f].y, incPlanes[f].z), rn)
+            if d < minDot, (0..<Int(face.count)).contains(where: { incFaceVerts[Int(face.first) + $0] == corner }) { minDot = d; inc = f }
+        }
+        var again = P3LocalManifold()
+        clip(refVerts: refVerts, refFaces: refFaces, refFaceVerts: refFaceVerts, refPlane: refPlane, refFace: refFace,
+             incVerts: incVerts, iface: incFaces[inc], incFaceVerts: incFaceVerts, flip: flip, &input, &output, &again)
+        if again.lowest < m.lowest { m = again }
+        if m.count == 0, low < -p3LinearSlop { m.add(incVerts[Int(corner)] - rn * (0.5 * low), low, (flip ? 0x4000_0000 : 0) | UInt32(refFace & 0xFF) << 21 | UInt32(corner)) }
+    }
+
+    @inline(never) private static func clip(refVerts: P3Rows<V3>, refFaces: P3Rows<P3Face>, refFaceVerts: P3Rows<Int32>, refPlane: SIMD4<Float>, refFace: Int,
+                          incVerts: P3Rows<V3>, iface: P3Face, incFaceVerts: P3Rows<Int32>,
+                          flip: Bool, _ input: inout ContiguousArray<P3ClipVertex>, _ output: inout ContiguousArray<P3ClipVertex>, _ m: inout P3LocalManifold) {
+        let rn = V3(refPlane.x, refPlane.y, refPlane.z)
         var n = Int(iface.count)
         for k in 0..<n {
             let vi = incFaceVerts[Int(iface.first) + k]
