@@ -60,6 +60,10 @@ struct P3HullBuild {
     var faceVerts: [Int32]
     var planes: [SIMD4<Float>]
     var edges: [P3Edge]
+
+    var isClosed: Bool {
+        verts.count + faces.count == edges.count + 2 && edges.allSatisfy { $0.f1 != $0.f2 }
+    }
 }
 
 enum P3HullBuilder {
@@ -157,7 +161,8 @@ enum P3HullBuilder {
             kept &= ~side.corners
         }
         for i in faceVerts.indices { faceVerts[i] = places[Int(faceVerts[i])] }
-        return P3HullBuild(verts: verts, faces: faces, faceVerts: faceVerts, planes: planes(verts, faces, faceVerts), edges: edges(faces, faceVerts, corners: verts.count))
+        let build = P3HullBuild(verts: verts, faces: faces, faceVerts: faceVerts, planes: planes(verts, faces, faceVerts), edges: edges(faces, faceVerts, corners: verts.count))
+        return build.isClosed ? build : P3HullShell(pts, eps)?.build(pts)
     }
 
     @inline(__always) private static func forEach(_ corners: UInt64, _ body: (Int) -> Void) {
@@ -237,7 +242,7 @@ enum P3HullBuilder {
         }
     }
 
-    private static func edges(_ faces: [P3Face], _ faceVerts: [Int32], corners: Int) -> [P3Edge] {
+    static func edges(_ faces: [P3Face], _ faceVerts: [Int32], corners: Int) -> [P3Edge] {
         var edges: [P3Edge] = [], owners = [Int32](repeating: -1, count: corners * corners)
         edges.reserveCapacity(faceVerts.count / 2)
         for (f, face) in faces.enumerated() {
@@ -246,7 +251,8 @@ enum P3HullBuilder {
                 let a = faceVerts[first + i], b = faceVerts[first + (i + 1 == count ? 0 : i + 1)]
                 let key = Int(min(a, b)) * corners + Int(max(a, b))
                 if owners[key] >= 0 {
-                    edges[Int(owners[key])].f2 = Int32(f)
+                    let edge = edges[Int(owners[key])]
+                    edges[Int(owners[key])].f2 = edge.f2 == -1 && edge.v1 == b ? Int32(f) : edge.f1
                 } else {
                     owners[key] = Int32(edges.count)
                     edges.append(P3Edge(v1: a, v2: b, f1: Int32(f), f2: -1))

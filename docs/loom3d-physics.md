@@ -62,6 +62,8 @@ Each world tracks the most recently prepared box hull and reuses it for matching
 
 A convex hull of more than 12 points is first walked face by face (`HullWrap.swift`), four points at a time. Only points close to one of those faces, or almost on one line, are then tried as the three points of a side, in the order in which every triple would be tried, so the hull is the same to the last bit. If the walk doesn't close, as with nearly flat points, every triple is tried.
 
+Every hull is closed: each edge belongs to exactly two sides. Nearly flat corners can make the search above lose a side, because each triple of points decides for itself which corners lie on its side. Such a hull is built again (`HullShell.swift`) by adding one corner after the other to a closed shell. Its points lie on a grid of 2²⁰ steps, so integers decide without rounding which sides a corner sees. Neighbouring sides are then joined where all their corners lie within a ten-thousandth of the hull's size of one plane. A hull that is flat on this grid gets one step of thickness, so no hull is refused that the search accepted. Points in one plane are refused as before: `addShape` returns -1, and a body in Loom3D without any other shape gets a box of 10 cm.
+
 ## Step
 
 `step(dt, substeps:)` (substeps default 4, clamped to 1…16; a `dt` outside 10⁻⁷…1 s only clears the event lists) runs these stages, in this order:

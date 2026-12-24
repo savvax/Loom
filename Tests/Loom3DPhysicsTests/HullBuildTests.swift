@@ -7,6 +7,13 @@ final class HullBuildTests: XCTestCase {
 
     private struct Reference {
         var verts: [V3], faces: [[Int32]], planes: [SIMD4<Float>], edges: [P3Edge]
+        var isClosed: Bool { verts.count + faces.count == edges.count + 2 && Self.everyEdgeHasTwoSides(faces) }
+
+        static func everyEdgeHasTwoSides(_ faces: [[Int32]]) -> Bool {
+            var sides: [SIMD2<Int32>: Int] = [:]
+            for corners in faces { for (a, b) in zip(corners, corners.dropFirst() + corners.prefix(1)) { sides[SIMD2(a, b), default: 0] += 1 } }
+            return sides.allSatisfy { $0.value == 1 && sides[SIMD2($0.key.y, $0.key.x)] == 1 }
+        }
 
         init(_ verts: [V3], _ faces: [[Int32]]) {
             self.verts = verts
@@ -106,8 +113,22 @@ final class HullBuildTests: XCTestCase {
 
     private func check(_ points: [V3], _ name: String, line: UInt = #line) {
         let expected = Reference(points), hull = P3HullBuilder.hull(points)
-        guard let expected, let hull else { return XCTAssertEqual(expected == nil, hull == nil, name, line: line) }
+        guard let expected, expected.isClosed, let hull else {
+            XCTAssertEqual(expected == nil, hull == nil, name, line: line)
+            if let hull { checkClosed(hull, points, name, line: line) }
+            return
+        }
         check(hull, expected, name, line: line)
+    }
+
+    private func checkClosed(_ hull: P3HullBuild, _ points: [V3], _ name: String, line: UInt = #line) {
+        XCTAssertTrue(Reference.everyEdgeHasTwoSides(hull.faces.map { Array(hull.faceVerts[Int($0.first)..<Int($0.first + $0.count)]) }), name + ": an edge without two sides", line: line)
+        XCTAssertEqual(hull.verts.count + hull.faces.count, hull.edges.count + 2, name, line: line)
+        let size = len3(points.reduce(points[0], vmax3) - points.reduce(points[0], vmin3)), far = points.map(len3).max()!, slack = max(1.2e-4 * size, 1e-4) + 1e-6 * far
+        for plane in hull.planes { XCTAssertLessThan(points.map { dot3($0, V3(plane.x, plane.y, plane.z)) }.max()! - plane.w, slack, name + ": a corner above a side", line: line) }
+        for axis in [V3(1, 0, 0), V3(0, 1, 0), V3(0, 0, 1), V3(1, 1, 1), V3(1, -1, 0), V3(-1, 2, 3)].map(norm3).flatMap({ [$0, -$0] }) {
+            XCTAssertLessThan(points.map { dot3($0, axis) }.max()! - hull.verts.map { dot3($0, axis) }.max()!, slack, name + ": lost a corner", line: line)
+        }
     }
 
     private func check(_ hull: P3HullBuild, _ expected: Reference, _ name: String, line: UInt = #line) {
@@ -188,6 +209,46 @@ final class HullBuildTests: XCTestCase {
                     V3(0.82400215, 0.27944052, 0.007819909), V3(0.872901, 0.3362599, 0.06168251), V3(0.6444799, 0.07079546, -0.1899223), V3(0.40384024, -0.11919972, -0.056052737)]
         XCTAssertNil(P3HullBuilder.hull(thin))
         XCTAssertNil(Reference(thin))
+    }
+
+    func testEveryHullIsClosed() {
+        var rebuilt = 0
+        for size: Float in [0.01, 1, 100] {
+            for (name, make) in [
+                ("ball of 16", { (0..<16).map { _ in self.unit() } }), ("ball of 64", { (0..<64).map { _ in self.unit() } }), ("cloud of 20", { (0..<20).map { _ in self.vector() } }),
+                ("sheet", { (0..<20).map { _ in self.vector() * V3(1, 1e-3, 1) } }), ("needle", { (0..<16).map { _ in self.vector() * V3(1, 3e-3, 3e-3) } }),
+                ("uneven box", { self.grid(2, 2, 2).map { $0 + self.vector(1e-3) } }), ("uneven grid", { self.grid(3, 3, 3).map { $0 + self.vector(1e-4) } }),
+                ("uneven cylinder", { (self.ring(16, -1) + self.ring(16, 1)).map { $0 + self.vector(1e-4) } }),
+                ("box far away", { self.grid(2, 2, 2).map { simd_quatf(angle: 0.7, axis: norm3(V3(1, 2, -1))).act($0) + V3(700, -300, 500) } }),
+            ] as [(String, () -> [V3])] {
+                for _ in 0..<40 {
+                    let points = make().map { $0 * size }
+                    let hull = P3HullBuilder.hull(points), name = "\(name), size \(size)"
+                    if let hull { checkClosed(hull, points, name) }
+                    if points.count > 20 { XCTAssertNotNil(hull, name); continue }
+                    let expected = Reference(points)
+                    XCTAssertEqual(expected == nil, hull == nil, name + ": refused")
+                    if expected?.isClosed == false { rebuilt += 1 }
+                }
+            }
+        }
+        XCTAssertGreaterThan(rebuilt, 100)
+        for _ in 0..<20 { check((0..<40).map { _ in vector() * V3(1, 1e-7, 1) }, "sheet flat to a ten-millionth") }
+    }
+
+    func testABoxRestsOnEveryQuarterOfABlockWithARaisedCorner() {
+        for raised: Float in [0, 0.0005, 0.001, 0.002, 0.004] {
+            for (x, z) in [(0.25, 0.25), (-0.25, -0.25), (0.25, -0.25), (-0.25, 0.25)] as [(Float, Float)] {
+                let world = P3World()
+                var block = grid(2, 2, 2).map { $0 - V3(repeating: 0.5) }
+                block[7].y += raised
+                world.addShape(world.createBody(P3BodyDef(type: .static)), .hull(points: block))
+                let box = world.createBody(P3BodyDef(type: .dynamic, position: V3(x, 0.8, z)))
+                world.addShape(box, .box(halfExtents: V3(repeating: 0.05)))
+                for _ in 0..<120 { world.step(1 / 60) }
+                XCTAssertEqual(world.position(box).y, 0.55, accuracy: 0.005, "corner higher by \(raised), box at \(x), \(z)")
+            }
+        }
     }
 
     func testBoxesShareOneTopology() {
