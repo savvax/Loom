@@ -2,32 +2,29 @@ import XCTest
 @testable import LoomUI
 
 final class ModalInputTests: XCTestCase {
-    private func response(_ code: UInt16, receives: Bool = true, dismisses: Bool = false, composing: Bool = false, popover: Bool = false) -> ModalKeyResponse {
-        ModalKeyResponse(code, receives: receives, dismissesOnAnyKey: dismisses, composing: composing, handledByPopover: popover)
+    private func response(_ code: UInt16, receives: Bool = true, dismisses: Bool = false, composing: Bool = false) -> ModalKeyResponse {
+        ModalKeyResponse(code, receives: receives, dismissesOnAnyKey: dismisses, composing: composing)
     }
 
-    func testOnlyEscapeAndPopoverKeysStayWithTheSheet() {
+    func testOnlyEscapeStaysWithTheSheet() {
         XCTAssertEqual(response(53), .escape)
         XCTAssertEqual(response(36), .pass)
-        XCTAssertEqual(response(125, popover: true), .handled)
-        XCTAssertEqual(response(53, popover: true), .handled)
-        XCTAssertEqual(response(53, composing: true, popover: true), .pass)
-        XCTAssertEqual(response(0, dismisses: true, composing: true, popover: true), .dismiss)
-        XCTAssertEqual(response(53, receives: false, dismisses: true, popover: true), .pass)
-        XCTAssertEqual([ModalKeyResponse.pass, .dismiss, .handled, .escape].map(\.consumesKey), [false, false, true, true])
+        XCTAssertEqual(response(53, composing: true), .pass)
+        XCTAssertEqual(response(0, dismisses: true, composing: true), .dismiss)
+        XCTAssertEqual(response(53, receives: false, dismisses: true), .pass)
+        XCTAssertEqual([ModalKeyResponse.pass, .dismiss, .escape].map(\.consumesKey), [false, false, true])
     }
 
-    func testThePopoverHandlerRunsOnlyWhenTheKeyReachesIt() {
+    func testCompositionIsAskedOnlyWhenTheKeyReachesTheSheet() {
         var asked: [String] = []
         func composing(_ value: Bool) -> Bool { asked.append("composing"); return value }
-        func popover() -> Bool { asked.append("popover"); return false }
-        _ = ModalKeyResponse(53, receives: false, dismissesOnAnyKey: false, composing: composing(false), handledByPopover: popover())
-        _ = ModalKeyResponse(53, receives: true, dismissesOnAnyKey: true, composing: composing(false), handledByPopover: popover())
+        _ = ModalKeyResponse(53, receives: false, dismissesOnAnyKey: false, composing: composing(false))
+        _ = ModalKeyResponse(53, receives: true, dismissesOnAnyKey: true, composing: composing(false))
         XCTAssertEqual(asked, [])
-        _ = ModalKeyResponse(53, receives: true, dismissesOnAnyKey: false, composing: composing(true), handledByPopover: popover())
+        _ = ModalKeyResponse(53, receives: true, dismissesOnAnyKey: false, composing: composing(true))
         XCTAssertEqual(asked, ["composing"])
-        XCTAssertEqual(ModalKeyResponse(53, receives: true, dismissesOnAnyKey: false, composing: composing(false), handledByPopover: popover()), .escape)
-        XCTAssertEqual(asked, ["composing", "composing", "popover"])
+        XCTAssertEqual(ModalKeyResponse(53, receives: true, dismissesOnAnyKey: false, composing: composing(false)), .escape)
+        XCTAssertEqual(asked, ["composing", "composing"])
     }
 
     func testPassivePreviewsReceiveOnlyEscape() {

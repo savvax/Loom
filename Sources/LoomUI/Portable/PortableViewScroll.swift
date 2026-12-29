@@ -224,7 +224,6 @@ public extension LoomView {
         element.settleScroll(at: y)
         needsLayout = true
         LoomHostMotion.requestFrame(in: window)
-        anchoredPopover?.refreshAnchor()
     }
 
     private func advanceMoves() {

@@ -289,23 +289,6 @@ final class PortableModalViewTests: HeldMotionTestCase {
         XCTAssertEqual(shadow?.sublayers.map { $0[0].frame.minX + $0[7].frame.maxX }, 400 + LoomMenuShadowLayer.inset * 2)
     }
 
-    func testAFooterStandsAtTheBottomAndTheScrollEndsAboveIt() throws {
-        let document = try LoomCompiler.compile("Scroll { VStack { Text(\"Row\").height(400) } }.fillWidth().fillHeight()")
-        let content = LoomView(document: document, frame: .zero, trust: .user, rendersInitially: false)
-        let footer = LoomView(document: try LoomCompiler.compile("Text(\"Done\").fillWidth().fillHeight()"), frame: .zero, trust: .user, rendersInitially: false)
-        let modal = modal(content)
-        content.updateNow()
-        modal.setFooter(footer, height: 30)
-        XCTAssertEqual(footer.convert(footer.bounds, to: root), CGRect(x: 300, y: 270, width: 200, height: 30))
-        var scroll: Element?
-        content.runtime.root.forEachDescendant { if $0.kind == .scroll { scroll = $0 } }
-        if content.runtime.root.kind == .scroll { scroll = content.runtime.root }
-        XCTAssertEqual(try XCTUnwrap(scroll).contentInsetBottom, 30)
-        modal.setFooter(nil)
-        XCTAssertNil(footer.superview)
-        XCTAssertEqual(try XCTUnwrap(scroll).contentInsetBottom, 0)
-    }
-
     func testAModalWithTheSameKeyTakesThePlaceOfTheOldOne() {
         func shown(_ key: String) -> LoomModalView { LoomModalView.present(content(), size: size, in: root, appear: .none, animated: false, key: key) }
         let first = shown("notice"), other = shown("other"), second = shown("notice")

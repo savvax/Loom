@@ -3,9 +3,10 @@ use loom_runtime::controls::{
     Point,
     menu::{self, MenuEntry},
     menu_events::{self, MenuContext, MenuEvent, MenuRoute},
-    popover, search,
+    search,
     submenu::{self, Activation, Arm, Entry, Focus, Rows},
 };
+use loom_runtime::model::Frame;
 
 #[repr(C)]
 pub struct Context {
@@ -256,17 +257,6 @@ pub fn size(
         height: p.y,
         scrolls,
     }
-}
-
-pub fn clip(rect: ControlRect, bounds: ControlRect) -> ControlRect {
-    popover::clipped_anchor(rect.into(), bounds.into()).map_or_else(ControlRect::default, |f| {
-        ControlRect {
-            x: f.x,
-            y: f.y,
-            width: f.width,
-            height: f.height,
-        }
-    })
 }
 
 use crate::{LoomBridgeAnswer, REFUSED_ANSWER, keep, with};
@@ -877,107 +867,6 @@ pub fn match_index(rows: &[u8], kind: u8, selected: isize, repeat: bool, plain: 
     -1
 }
 
-use loom_runtime::{
-    binary::DecodeProfile,
-    document::decode,
-    model::{Frame, Trust},
-    session::Session,
-};
-use popover::{Edge, Placement};
-type Floating = std::sync::Mutex<Session<'static>>;
-
-pub fn open_floating(data: &[u8]) -> crate::LoomBridgeAnswer {
-    crate::keep(
-        |_| 0,
-        || {
-            let document = decode(data, DecodeProfile::Bundled).ok()?.into_owned();
-            Session::open(document, Trust::App).ok().map(Floating::new)
-        },
-    )
-}
-
-#[derive(Default)]
-#[repr(C)]
-pub struct Popover {
-    body: ControlRect,
-    arrow: ControlRect,
-    side: u8,
-}
-
-pub fn place_popover(
-    id: u64,
-    width: f64,
-    height: f64,
-    anchor: ControlRect,
-    w: f64,
-    h: f64,
-    edge: u8,
-    arrow: bool,
-    radius: f64,
-) -> Option<Popover> {
-    let handle = crate::find::<Floating>(id)?;
-    let mut session = handle.try_lock().ok()?;
-    let edge = match edge {
-        1 => Edge::Above,
-        2 => Edge::Below,
-        3 => Edge::Left,
-        4 => Edge::Right,
-        _ => return None,
-    };
-    let plan = Placement::in_session(
-        &mut session,
-        Point {
-            x: width,
-            y: height,
-        },
-        anchor.into(),
-        Point { x: w, y: h },
-        edge,
-        arrow,
-        radius,
-    )
-    .ok()??;
-    let rect = |Frame {
-                    x,
-                    y,
-                    width,
-                    height,
-                }| ControlRect {
-        x,
-        y,
-        width,
-        height,
-    };
-    Some(Popover {
-        body: rect(plan.body),
-        arrow: rect(plan.arrow),
-        side: match plan.side {
-            Edge::Above => 1,
-            Edge::Below => 2,
-            Edge::Left => 3,
-            Edge::Right => 4,
-        },
-    })
-}
-
-pub fn arrow_origin(body: ControlRect, arrow: ControlRect) -> ControlRect {
-    let origin = Placement {
-        body: body.into(),
-        arrow: arrow.into(),
-        side: Edge::Above,
-    }
-    .arrow_origin();
-    ControlRect {
-        x: origin.x,
-        y: origin.y,
-        ..ControlRect::default()
-    }
-}
-
-pub fn source(window: bool, same: bool) -> bool {
-    popover::valid_source(window.then_some(1), same.then_some(1))
-}
-
 pub fn pose(
     opened: f64,
     closed: f64,
@@ -1268,17 +1157,7 @@ fn hits_and_highlights_only_the_named_menu_rows_on_the_live_page() {
     let page = crate::page::motion_tests::test_page(
         r#"ZStack { Rect().frame(width: 80, height: 80).id("menu.1") }"#,
     );
-    let r = crate::page::popover_anchor(
-        page,
-        "menu.1",
-        ControlRect {
-            x: 0.,
-            y: 0.,
-            width: 420.,
-            height: 1360.,
-        },
-    )
-    .unwrap();
+    let r = crate::page::menu_frame(page, 1).unwrap();
     assert_eq!((r.width, r.height), (80., 80.));
     let at = |dx: f64, flags: u8| live_rows(page, &[0, flags], r.x + dx, r.y + 20., true);
     assert_eq!(at(1., 4).hovered, 1);

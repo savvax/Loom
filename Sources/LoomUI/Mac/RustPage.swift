@@ -855,7 +855,7 @@ final class LoomRustPage: LoomRustSessionHost, LoomSegmentsWheelTarget, LoomPage
                 | (reducesMotion ? 4 : 0) | 16 | LoomView.buttonFeedbackFlags | (view.renderer.dustFrozen ? 64 : 0) | (LoomMetalGlass.usable ? 1024 : 0)
                 | (LoomControlLens.enabled() && LoomLensLayers.available ? 1048576 : 0)
                 | (view.runtime.document.meta["tabGroup"] == nil ? 0 : (LoomTabGroup.lensEnabled() ? 0 : 2048) | (LoomTabGroup.reduceMotion() == reducesMotion ? 0 : 131072)),
-                resources: (resources &+ view.appliedTheme.identity &+ view.layoutEngine.mediaGeneration) & Int.max, top: view.scrollInsets?.top ?? 0, bottom: (view.scrollInsets?.bottom ?? 0) + view.footerInset, hasInsets: view.scrollInsets != nil || view.footerInset > 0)
+                resources: (resources &+ view.appliedTheme.identity &+ view.layoutEngine.mediaGeneration) & Int.max, top: view.scrollInsets?.top ?? 0, bottom: view.scrollInsets?.bottom ?? 0, hasInsets: view.scrollInsets != nil)
     }
 
     var clock: (() -> TimeInterval)?
@@ -1874,7 +1874,6 @@ final class LoomRustPage: LoomRustSessionHost, LoomSegmentsWheelTarget, LoomPage
         }
     }
 
-    var awaitingResize: Bool { isLive && surface?.size != view.bounds.size && !view.bounds.isEmpty }
     var laidOutSize: CGSize? { isLive ? surface?.size : nil }
     func backingChanged() { resources &+= 1 }
     func surfaceChanged() { if isLive && waiting == nil { sync(.surface) } }
@@ -1951,7 +1950,6 @@ final class LoomRustPage: LoomRustSessionHost, LoomSegmentsWheelTarget, LoomPage
             if deferred, needsSwiftPins { view.wakeSwiftLayout() }
             if pinsChanged { pinsChanged = false; view.plugin(LoomRowPins.self)?.place() }
             if isLive, view.rustDeferredLayout, view.hasTooltips, !view.isLiveResizing { view.syncTooltips() }
-            if deferred { view.anchoredPopover?.refreshAnchor(settled: !contentResized) }
             if let page, let physics = view.plugins.first(where: { $0 is LoomPage2D }) as? LoomPage2D, physics.usesPageScene,
                !physics.pagePhysicsEvents.isEmpty, case let .list(notes) = sceneCall("p2d.events", physics.pagePhysicsEvents, false) {
                 for note in notes where self.page === page {

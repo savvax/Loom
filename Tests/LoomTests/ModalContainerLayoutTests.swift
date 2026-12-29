@@ -10,19 +10,11 @@ final class ModalContainerLayoutTests: XCTestCase {
         XCTAssertEqual(ModalContainerLayout.containerSize(content, bordered: true), CGSize(width: 302, height: 202))
         for bordered in [false, true] {
             let container = CGRect(origin: CGPoint(x: 40, y: 30), size: ModalContainerLayout.containerSize(content, bordered: bordered))
-            let layout = ModalContainerLayout(container: container, bordered: bordered, footerHeight: 0)
+            let layout = ModalContainerLayout(container: container, bordered: bordered)
             XCTAssertEqual(layout.container, container)
             XCTAssertEqual(layout.clip, CGRect(origin: bordered ? CGPoint(x: 1, y: 1) : .zero, size: content))
             XCTAssertEqual(layout.content, CGRect(origin: .zero, size: content))
-            XCTAssertEqual(layout.footer, CGRect(x: 0, y: 200, width: 300, height: 0))
         }
-    }
-
-    func testTheFooterStaysAtTheBottomOfTheClip() {
-        let container = CGRect(x: 0, y: 40, width: 322, height: 202)
-        let layout = ModalContainerLayout(container: container, bordered: true, footerHeight: 48)
-        XCTAssertEqual(layout.footer, CGRect(x: 0, y: 152, width: 320, height: 48))
-        XCTAssertEqual(ModalContainerLayout.footer(48, in: CGSize(width: 90, height: 30)), CGRect(x: 0, y: 0, width: 90, height: 30))
     }
 
     func testCentringRoundsToWholePointsAndMayStartOutsideTheWindow() {

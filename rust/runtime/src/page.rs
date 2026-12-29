@@ -3718,10 +3718,6 @@ impl<'doc> Page<'doc> {
         Ok(crate::controls::submenu::rows(entries, at, highlight, |i| frames[i]))
     }
 
-    pub fn popover_anchor(&mut self, id: &str) -> Result<Option<crate::model::Frame>> {
-        self.slid_popover_anchor(id, None)
-    }
-
     pub fn hit_row(&mut self, point: Point, slide: Option<Scroll>, root: Option<u32>) -> Result<Option<u32>> {
         self.after_slide(slide, |_, scene, session| {
             let mut row = None;
@@ -3769,11 +3765,6 @@ impl<'doc> Page<'doc> {
             current = self.session.instances()[parent as usize].parent;
         }
         Ok(visible)
-    }
-
-    pub fn slid_popover_anchor(&mut self, id: &str, slide: Option<Scroll>) -> Result<Option<Frame>> {
-        let [Some(at), None] = self.layout.unique_instance(&self.session, id, None)? else { return Ok(None) };
-        self.visible_frame(at, slide, 0.)
     }
 
     pub fn hosted_popover_anchor(&mut self, host: u32, inside: crate::model::Frame) -> Result<Option<crate::model::Frame>> {

@@ -50,7 +50,6 @@ public final class LoomModalView: LoomHostView, ModalHost {
     public let content: LoomHostView
     public let style: Style
     public var onBackgroundClick: (() -> Void)?
-    public var onPopoverKey: ((UInt16) -> Bool)?
     public var onEscape: (() -> Bool)?
     public var onAppear: (() -> Void)?
     public var onDisappear: (() -> Void)?
@@ -116,34 +115,12 @@ public final class LoomModalView: LoomHostView, ModalHost {
     }
 
     public override func mouseUp(with event: LoomInputEvent) { pressEnded(at: convert(event.locationInWindow, from: nil)) }
-    public func mouseExited(with event: LoomInputEvent) { pointerExited(tracked: popover?.exitArea != nil) }
     public override func scrollWheel(with event: LoomInputEvent) { if !traits.blocksScroll { super.scrollWheel(with: event) } }
     public override var shownColor: LoomColor { layer?.shownBackground ?? backgroundColor }
 }
 
 extension LoomModalView {
     static func commit() {}
-
-    func trackExit(of target: LoomHostView) -> LoomEventMonitor {
-        var inside = Self.pointerInside(target, at: target.window?.mouseLocationOutsideOfEventStream)
-        return LoomView.input.monitor([.entered, .moved, .exited]) { [weak self, weak target] event in
-            guard let self, let target, let window = target.window, event.eventWindow === window else { return false }
-            if event.eventKind != .exited, Self.pointerInside(target, at: event.locationInWindow) {
-                inside = true
-                return false
-            }
-            if inside {
-                inside = false
-                self.mouseExited(with: event)
-            }
-            return false
-        }
-    }
-
-    private static func pointerInside(_ target: LoomHostView, at point: CGPoint?) -> Bool {
-        guard let point, let window = target.window, window.isKeyWindow, LoomPortableInput.shared.isActive, !target.isHiddenOrHasHiddenAncestor else { return false }
-        return target.visibleRect.contains(target.convert(point, from: nil))
-    }
 
     func changeBorder(to size: CGSize, duration: Double?) {
         guard !container.isResizing else { return }
@@ -233,8 +210,6 @@ final class ModalViewSurface: ModalSurface {
         surface.settlesAtOnce = surface.settlesAtOnce || settlesAtOnce
         return surface
     }
-
-    static func footer(_ view: LoomHostView) -> ModalViewSurface { of(view, settlesAtOnce: true) }
 
     var bounds: CGRect { CGRect(origin: .zero, size: frame.size) }
     var displayedBounds: CGRect { bounds }

@@ -253,19 +253,6 @@ open class LoomLayerSlot {
     }
 }
 
-private final class LoomExitMonitor: LoomEventMonitor {
-    private weak var target: NSView?
-    private let area: NSTrackingArea
-
-    init(_ target: NSView, owner: NSView) {
-        self.target = target
-        area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .inVisibleRect, .activeInKeyWindow], owner: owner, userInfo: nil)
-        target.addTrackingArea(area)
-    }
-
-    func cancel() { target?.removeTrackingArea(area) }
-}
-
 open class LoomPresentationSlot: LoomLayerSlot {
     open var retainWhilePresented: Bool { false }
     open var passive: Bool { false }
@@ -293,7 +280,6 @@ open class LoomPresentationSlot: LoomLayerSlot {
         slotView.surface = self
     }
 
-    package func trackExit(of target: NSView) -> LoomEventMonitor { LoomExitMonitor(target, owner: view) }
     open func resize(from previous: CGSize) {}
     public var route: ((NSView, CGPoint) -> NSView?)?
 }

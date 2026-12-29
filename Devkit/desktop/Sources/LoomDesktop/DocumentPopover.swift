@@ -122,7 +122,7 @@ final class DocumentPopover: OpenedDocument {
             let body = Self.floating.evaluate("popover", [
                 .double(room.width), .double(room.height), .double(width), .double(height),
                 .double(control.minX - margin), .double(control.minY - margin), .double(control.width), .double(control.height),
-                .string("below"), .double(Self.gap), .int(0),
+                .string("below"), .double(Self.gap),
             ]).frame("body")
             if body.width >= 2, body.height >= 2 { return body.offsetBy(dx: margin, dy: margin) }
         }

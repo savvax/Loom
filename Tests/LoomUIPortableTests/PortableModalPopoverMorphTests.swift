@@ -59,7 +59,7 @@ final class PortableModalPopoverMorphTests: HeldMotionTestCase {
         bubble(in: modal)?.subviews.compactMap { ($0 as? LoomLayerView)?.hosted }.first { $0.contents != nil }
     }
 
-    func testPopoverFlipsTracksUpdatesKeysAndResignKey() throws {
+    func testPopoverLocationFollowsItsElementAndEndsWithItOrItsWindow() throws {
         let source = try page("""
         state shown = true
         state y = 200
@@ -68,34 +68,30 @@ final class PortableModalPopoverMorphTests: HeldMotionTestCase {
         }.background(.accent).fillWidth().fillHeight()
         """)
         host(source)
-        let content = try page()
-        let size = CGSize(width: 112, height: 80)
-        XCTAssertNil(source.presentPopover(content, at: "missing", size: size))
-        let modal = try XCTUnwrap(source.presentPopover(content, at: "target", size: size, animated: false))
-        defer { modal.close(.noneDelayed(0)) }
-        XCTAssertEqual(modal.containerFrame, CGRect(x: 0, y: 112, width: 112, height: 80))
-        let arrow = try XCTUnwrap(modal.popover?.pointer?.layer)
-        XCTAssertEqual(arrow.frame, CGRect(x: 12, y: 80, width: 16, height: 8))
+        XCTAssertNil(source.popoverLocation("missing"))
+        let held = try XCTUnwrap(source.popoverLocation("target"))
+        XCTAssertEqual(held(), CGRect(x: 10, y: 200, width: 20, height: 20))
         source.runtime.set("y", .int(10))
         source.updateNow()
-        XCTAssertEqual(modal.containerFrame.minY, 38)
-        XCTAssertEqual(arrow.frame.minY, -8)
-        modal.onPopoverKey = { $0 == 125 }
-        XCTAssertTrue(modal.routeKey(125))
-        XCTAssertFalse(modal.routeKey(36))
+        XCTAssertEqual(held(), CGRect(x: 10, y: 10, width: 20, height: 20))
+        source.isHidden = true
+        XCTAssertNil(held())
+        source.isHidden = false
+        XCTAssertNotNil(held())
         source.runtime.set("shown", .bool(false))
         source.updateNow()
-        XCTAssertFalse(modal.isPresented)
-        XCTAssertNil(source.anchoredPopover)
-        XCTAssertNil(content.superview)
+        XCTAssertNil(held())
         source.runtime.set("shown", .bool(true))
         source.updateNow()
-        let next = try XCTUnwrap(source.presentPopover(content, at: "target", size: size, animated: false))
-        NotificationCenter.default.post(name: LoomViewWindow.didResignKeyNotification, object: window)
-        XCTAssertTrue(next.isClosing)
+        XCTAssertNil(held())
+        let again = try XCTUnwrap(source.popoverLocation("target"))
+        XCTAssertNotNil(again())
+        source.removeFromSuperview()
+        root.addSubview(source)
+        XCTAssertNil(again())
     }
 
-    func testPopoverTracksVisiblePartOfScrolledAnchor() throws {
+    func testPopoverLocationIsOnlyTheVisiblePartOfAScrolledAnchor() throws {
         let source = try page("""
         ZStack(alignment: .topLeading) {
             ScrollView {
@@ -108,130 +104,49 @@ final class PortableModalPopoverMorphTests: HeldMotionTestCase {
         """)
         host(source)
         let list = try XCTUnwrap(source.element(id: "list"))
-        let content = try page()
-        let size = CGSize(width: 64, height: 40)
-        let modal = try XCTUnwrap(source.presentPopover(content, at: "target", size: size, edge: .right, animated: false))
-        defer { modal.close(.noneDelayed(0)) }
+        let held = try XCTUnwrap(source.popoverLocation("target"))
         let top = source.rect(of: list).minY
-        XCTAssertEqual(modal.containerFrame.midY, top + 10)
+        XCTAssertEqual(held()?.midY, top + 10)
         source.scroll(list, by: 10)
-        XCTAssertEqual(modal.containerFrame.midY, top + 5)
+        XCTAssertEqual(held()?.midY, top + 5)
         source.scroll(list, by: 20)
-        XCTAssertFalse(modal.isPresented)
-        XCTAssertNil(content.superview)
-        XCTAssertNil(source.presentPopover(try page(), at: "target", size: size, animated: false))
-        source.scroll(list, by: -30)
-        let reopened = try XCTUnwrap(source.presentPopover(content, at: "target", size: size, animated: false))
-        reopened.close(.noneDelayed(0))
-    }
-
-    func testClippedAnchorCannotReplaceAnOpenPopover() throws {
-        let source = try page("""
-        ZStack(alignment: .topLeading) {
-            ZStack(alignment: .topLeading) {
-                Rect().frame(width: 20, height: 20).offset(x: 80).id("clipped")
-            }.frame(width: 60, height: 40).clip()
-            ZStack(alignment: .topLeading) {
-                Rect().frame(width: 20, height: 20).offset(x: 80).id("visible")
-            }.frame(width: 60, height: 40).offset(y: 80)
-        }.fillWidth().fillHeight()
-        """)
-        host(source)
-        let size = CGSize(width: 80, height: 40)
-        let modal = try XCTUnwrap(source.presentPopover(try page(), at: "visible", size: size, animated: false))
-        defer { modal.close(.noneDelayed(0)) }
-        XCTAssertNil(source.presentPopover(try page(), at: "clipped", size: size, animated: false))
-        XCTAssertTrue(modal.isPresented)
-    }
-
-    func testPopoverFollowsHostMoveResizeHideAndDetachWithoutConsumingMorphOwner() throws {
-        let source = try page("Rect().fill(.accent).frame(width: 20, height: 20).id(\"target\")", frame: CGRect(x: 80, y: 30, width: 60, height: 40))
-        root.addSubview(source)
-        source.updateNow()
-        let owner = LoomPresentationHost(frame: source.bounds)
-        root.addSubview(owner)
-        LoomModalMorphContext.registerOwner(owner)
-        defer { LoomModalMorphContext.clearOwner(owner) }
-        let modal = try XCTUnwrap(source.presentPopover(try page(), at: "target", size: CGSize(width: 80, height: 40), animated: false))
-        XCTAssertTrue(LoomModalMorphContext.consumeOwner() === owner)
-        let start = modal.containerFrame
-        source.setFrameOrigin(CGPoint(x: 120, y: 50))
-        XCTAssertEqual(modal.containerFrame, start.offsetBy(dx: 40, dy: 20))
-        source.isHidden = true
-        XCTAssertFalse(modal.isPresented)
-        source.isHidden = false
-        let detached = try XCTUnwrap(source.presentPopover(try page(), at: "target", size: CGSize(width: 80, height: 40), animated: false))
-        let held = try source.requiredPopoverLocation("target")
-        source.removeFromSuperview()
-        XCTAssertFalse(detached.isPresented)
-        root.addSubview(source)
         XCTAssertNil(held())
+        XCTAssertNil(source.popoverLocation("target"))
+        source.scroll(list, by: -30)
+        XCTAssertNotNil(source.popoverLocation("target"))
     }
 
-    func testPopoverStaysAtItsAnchorAcrossSingleStepWindowResizes() throws {
+    func testPopoverLocationFollowsSingleStepWindowResizes() throws {
         for width in [160, 600] as [CGFloat] {
             let source = try page("""
             HStack { Spacer(); Rect().frame(width: 40, height: 20).id("target") }.fillWidth()
             """)
             window.setFrame(CGRect(x: 0, y: 0, width: 320, height: 240), display: true)
             host(source)
-            let modal = try XCTUnwrap(source.presentPopover(try page(), at: "target", size: CGSize(width: 80, height: 40), transient: false, animated: false))
+            let held = try XCTUnwrap(source.popoverLocation("target"))
             window.setFrame(CGRect(x: 0, y: 0, width: width, height: 240), display: true)
             RunLoop.current.run(until: Date().addingTimeInterval(0.05))
-            XCTAssertTrue(modal.isPresented)
-            modal.close(.noneDelayed(0))
+            XCTAssertEqual(held()?.maxX, width)
             source.removeFromSuperview()
         }
     }
 
-    func testPopoverExitAndWindowRouterBackdropBlocking() throws {
-        let source = try page(#"ZStack(alignment: .topLeading) { Rect().frame(width: 20, height: 20).id("target") }.fillWidth().fillHeight()"#)
+    func testAModalWithoutADimStillBlocksTheWindowBehindIt() throws {
+        let source = try page()
         host(source)
         var backgroundPresses = 0
         source.onHostPrimaryPointer = { event, _ in
             if event.eventKind == .primaryDown { backgroundPresses += 1 }
             return true
         }
-        for closes in [false, true] {
-            let modal = try XCTUnwrap(source.presentPopover(try page(), at: "target", size: CGSize(width: 112, height: 80),
-                                                            transient: false, closeOnMouseExit: closes, animated: false))
-            defer { modal.close(.noneDelayed(0)) }
-            XCTAssertEqual(modal.popover?.exitArea != nil, closes)
-            let inside = CGPoint(x: modal.containerFrame.midX, y: modal.containerFrame.midY)
-            let outside = CGPoint(x: 300, y: 220)
-            _ = window.send(HostEvent(.moved, in: window, at: inside))
-            XCTAssertFalse(modal.isClosing)
-            _ = window.send(HostEvent(.moved, in: window, at: outside))
-            XCTAssertEqual(modal.isClosing, closes)
-            XCTAssertNil(modal.popover?.exitArea)
-        }
-        let exitWindowModal = try XCTUnwrap(source.presentPopover(try page(), at: "target", size: CGSize(width: 112, height: 80),
-                                                                  transient: false, closeOnMouseExit: true, animated: false))
-        _ = window.send(HostEvent(.moved, in: window, at: CGPoint(x: exitWindowModal.containerFrame.midX, y: exitWindowModal.containerFrame.midY)))
-        _ = window.send(HostEvent(.exited, in: window, at: CGPoint(x: -1, y: -1)))
-        XCTAssertTrue(exitWindowModal.isClosing)
-        pass(0.5)
-
-        let transientModal = try XCTUnwrap(source.presentPopover(try page(), at: "target", size: CGSize(width: 112, height: 80),
-                                                                 transient: true, animated: false))
+        let modal = LoomModalView.present(try page(), size: CGSize(width: 112, height: 80), in: root, style: .init(dim: nil), appear: .alpha, animated: false)
         let outside = CGPoint(x: 300, y: 220)
         XCTAssertTrue(window.send(HostEvent(.scroll, in: window, at: outside)))
         XCTAssertTrue(window.send(HostEvent(.primaryDown, in: window, at: outside)))
         XCTAssertTrue(window.send(HostEvent(.primaryUp, in: window, at: outside)))
         XCTAssertEqual(backgroundPresses, 0)
-        XCTAssertTrue(transientModal.isClosing)
-        pass(0.5)
-    }
-
-    func testHorizontalEdgeAndNonTransientEscape() throws {
-        let source = try page("ZStack(alignment: .topLeading) { Rect().frame(width: 20, height: 20).id(\"target\") }.fillWidth().fillHeight()")
-        host(source)
-        let modal = try XCTUnwrap(source.presentPopover(try page(), at: "target", size: CGSize(width: 500, height: 200), edge: .left, arrow: false, transient: false, animated: false))
-        XCTAssertEqual(modal.containerFrame, CGRect(x: 20, y: 0, width: 300, height: 200))
-        NotificationCenter.default.post(name: LoomViewWindow.didResignKeyNotification, object: window)
-        XCTAssertFalse(modal.isClosing)
-        XCTAssertTrue(modal.routeKey(53))
         XCTAssertTrue(modal.isClosing)
+        pass(0.5)
     }
 
     func testModalMorphsFromSourceRetargetsOnResizeAndReturnsToMovedSource() throws {

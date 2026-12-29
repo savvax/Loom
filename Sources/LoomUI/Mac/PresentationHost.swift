@@ -239,7 +239,6 @@ extension LoomNativeContainerView {
 }
 
 public final class LoomModalView: LoomPresentationSlot, ModalHost {
-    var anchorPending: Bool { popover?.source?.rustPage?.awaitingResize == true }
     public struct WindowTarget {
         public let window: NSWindow
         public let parent: NSView?
@@ -308,7 +307,6 @@ public final class LoomModalView: LoomPresentationSlot, ModalHost {
     public let style: Style
     public internal(set) var overlayPresentation: LoomModalOverlayPresentation?
     public var onBackgroundClick: (() -> Void)?
-    public var onPopoverKey: ((UInt16) -> Bool)?
     public var onEscape: (() -> Bool)?
     public var onAppear: (() -> Void)?
     public var onDisappear: (() -> Void)?
@@ -354,7 +352,6 @@ public final class LoomModalView: LoomPresentationSlot, ModalHost {
         cursor = { LoomDocumentModal.host.arrowCursor() }
         press = { [weak self] event in self.map { $0.pressBegan(at: $0.point(of: event)) } }
         release = { [weak self] event in self.map { $0.pressEnded(at: $0.point(of: event)) } }
-        exited = { [weak self] _ in self.map { $0.pointerExited(tracked: $0.popover?.exitArea != nil) } }
         layer?.backgroundColor = style.fullScreen ? style.background : style.dim
         layer?.cornerRadius = style.inset
         if let effect {
@@ -502,8 +499,6 @@ final class ModalViewSurface: ModalSurface {
         objc_setAssociatedObject(view, &key, surface, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
         return surface
     }
-
-    static func footer(_ view: NSView) -> ModalViewSurface { of(view) }
 
     var bounds: CGRect { view?.bounds ?? .zero }
     var displayedBounds: CGRect { view.map(LoomModalMorph.displayedBounds) ?? .zero }

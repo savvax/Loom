@@ -41,24 +41,16 @@ Skip explicit transitions. An empty batch does nothing. Omit the closure to prep
 Route a horizontal gesture through `LoomSwipeTracker.fingerDelta` with the device and interface directions. For back, begin a `LoomSwipeBack` with the active and previous pages. Feed the tracker's distance to `update` and the returned displacement to `settle(at:)`.
 On release use `shouldCommit` with a positive stage width. Fling projection follows the chosen direction. On cancellation call `cancel` and keep the stack. On commit pop once, pass the previous page's current logical x as `interactiveX`, and remove the underlays when handing off to the transition.
 
-### Sheets and anchored popovers
+### Sheets
 
 Present a sheet with `LoomModalView.present(body, size: desired, in: parent, style: .init(sheet: .bottom), appear: .alpha)`. Choose `.top`, `.bottom` or `.center`. A sheet shrinks to fit its parent and restores its requested size when there is room. Call `modal.resize(_:animated:)` when the content's preferred size changes.
 
-`modal.setFooter(footer, height: 48)` keeps the body at full height and floats a separate Loom document above its bottom edge. The first scroll adds the footer height to the latest bottom inset, including changes made while the footer is visible. A document with explicit content insets owns its own clearance. Remove the footer with `modal.setFooter(nil)`.
-
-`source.presentPopover(content, at: "button", size: size, edge: .below)` returns a `LoomModalView` for an attached source and a visible element. Supply an unattached content document. Use `.above`, `.below`, `.left` or `.right`.
-The popover flips to the roomier side when needed, fits the window, and keeps its arrow on the visible anchor as the document changes or scrolls. Set `arrow: false` to omit the arrow.
-
-Pointer exit is independent of transient dismissal. With the default `closeOnMouseExit: false`, leaving the popover background keeps it open. Set it to true for a hover panel that closes after the pointer leaves its body.
-
-Moving the host repositions the popover. Hiding the host or removing the anchor closes it. A transient popover also closes on outside clicks and when its window loses key status. Pass `transient: false` to keep it open.
-The top popover offers key codes to `onPopoverKey` first. Return true for consumed keys. Escape falls through to `onEscape` and dismissal, and unhandled keys pass through to the responder chain. While an input method is composing text, all keys go to it.
+Escape goes to `onEscape` first and then closes the modal; other keys pass through to the responder chain. While an input method is composing text, all keys go to it.
 
 ### Noninteractive previews
 
 Use `LoomModalView.present(preview, size: size, for: window, style: .init(dim: nil), options: .preserveFocus)` to preview while someone keeps typing. It attaches directly to the requested window without activating it or consuming the next implicit morph. All hits, including on the preview, pass through.
-While attached, the preview's body and footer return nil from `firstTextInputResponder()` and `textInputResponder(id:)`. Bound secret fields also decline focus. While attached, `KeyEntry`, `TimePicker` and `CodeField` decline accessibility focus and reject focus through previously obtained responders.
+While attached, the preview's body returns nil from `firstTextInputResponder()` and `textInputResponder(id:)`. Bound secret fields also decline focus. While attached, `KeyEntry`, `TimePicker` and `CodeField` decline accessibility focus and reject focus through previously obtained responders.
 Removing the preview restores normal focus handling. It installs no key handlers and leaves `hasModals(in:)` and Escape routing to the interactive presentation below it.
 
 Close the returned handle explicitly when the preview ends. Window closure still removes it. This option keeps content inside the preview and disables the separate visual effect view, `.contentBelowBackground` and `.redirectMouseAfterClosing`, which would intercept input.

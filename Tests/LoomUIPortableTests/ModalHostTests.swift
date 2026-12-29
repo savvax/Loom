@@ -87,7 +87,6 @@ final class ModalHostTests: XCTestCase {
         var input: ((UInt16?) -> Bool)?
         var watchesPresses = false
         var bindingsReleased: [String] = []
-        var anchor: CGRect? = CGRect(x: 5, y: 6, width: 50, height: 40)
     }
 
     private final class Modal: ModalHost {
@@ -116,7 +115,6 @@ final class ModalHostTests: XCTestCase {
         var content: Surface { surfaces.content }
         var isComposingText = false
         var onBackgroundClick: (() -> Void)?
-        var onPopoverKey: ((UInt16) -> Bool)?
         var onEscape: (() -> Bool)?
         var onAppear: (() -> Void)?
         var onDisappear: (() -> Void)?
@@ -124,7 +122,6 @@ final class ModalHostTests: XCTestCase {
 
         var log: [String] = []
         var handover: ModalDimHandover?
-        var footerInset: CGFloat = 0
         var morphs: [(flight: ModalMorphFlight<Surface>, morph: Morph, completion: () -> Void)] = []
 
         var window: Window? { view.window }
@@ -146,10 +143,7 @@ final class ModalHostTests: XCTestCase {
         }
 
         func isPresented(in window: Window) -> Bool { self.window === window }
-        func anchorFrame(for size: CGSize) -> CGRect? { Self.stage.anchor }
-        func detachAnchor() { log.append("detach") }
         func changeBorder(to size: CGSize, duration: Double?) { log.append("border \(Int(size.width))x\(Int(size.height))") }
-        func insetContent(by footerHeight: CGFloat) { footerInset = footerHeight }
         func growContainer() { log.append("grow") }
         func paintDim(visible: Bool, handover: ModalDimHandover?, duration: Double) {
             log.append("dim \(visible) \(duration)")
@@ -459,23 +453,11 @@ final class ModalHostTests: XCTestCase {
         XCTAssertNil(modal.root.parent)
     }
 
-    func testTheFooterStaysAtTheBottomAndLeavesWithTheModal() {
+    func testResizingABorderedModalResizesItsBorder() {
         let modal = present()
-        let footer = Surface()
-        modal.replaceFooter(with: footer, height: 40)
-        XCTAssertEqual(footer.frame, CGRect(x: 0, y: 160, width: 300, height: 40))
-        XCTAssertEqual(modal.footerInset, 40)
         modal.resizeContent(to: CGSize(width: 200, height: 100), animated: false)
-        XCTAssertEqual(footer.frame, CGRect(x: 0, y: 60, width: 200, height: 40))
+        XCTAssertEqual(modal.containerView.frame, CGRect(x: 149, y: 149, width: 202, height: 102))
         XCTAssertEqual(modal.log, ["border 202x102"])
-        modal.replaceFooter(with: modal.content, height: 10)
-        XCTAssertTrue(modal.state.footer === footer)
-        let next = Surface()
-        modal.replaceFooter(with: next, height: 20)
-        XCTAssertNil(footer.parent)
-        modal.dismiss(.after(0))
-        XCTAssertNil(next.parent)
-        XCTAssertEqual(modal.footerInset, 0)
     }
 
     func testAFullScreenModalFollowsItsParent() {
@@ -489,31 +471,6 @@ final class ModalHostTests: XCTestCase {
         XCTAssertEqual(sizes, [CGSize(width: 600, height: 500)])
         modal.resizeContent(to: CGSize(width: 10, height: 10), animated: false)
         XCTAssertEqual(modal.containerView.frame.size, CGSize(width: 600, height: 500))
-    }
-
-    func testAnAnchoredModalFollowsItsAnchorAndLeavesWithIt() {
-        let modal = present(traits { $0.anchored = true })
-        XCTAssertEqual(modal.containerView.frame, CGRect(x: 5, y: 6, width: 50, height: 40))
-        stage.anchor = nil
-        modal.refreshAnchor(settled: false)
-        XCTAssertFalse(modal.isClosing)
-        stage.anchor = CGRect(x: 9, y: 9, width: 50, height: 40)
-        awaitMain()
-        XCTAssertEqual(modal.containerView.frame.origin, CGPoint(x: 9, y: 9))
-        stage.anchor = nil
-        modal.refreshAnchor()
-        XCTAssertTrue(modal.isClosing)
-        XCTAssertTrue(modal.log.contains("detach"))
-        XCTAssertNil(modal.content.parent)
-    }
-
-    func testAModalWhoseAnchorIsGoneNeverAppears() {
-        stage.anchor = nil
-        var appeared = false
-        let modal = present(traits { $0.anchored = true }, animated: true) { $0.onAppear = { appeared = true } }
-        XCTAssertFalse(modal.isShown)
-        XCTAssertFalse(appeared)
-        XCTAssertNil(stage.input)
     }
 
     func testKeysReachOnlyTheTopModal() {
@@ -577,19 +534,6 @@ final class ModalHostTests: XCTestCase {
         XCTAssertFalse(modal.isClosing)
         modal.onBackgroundClick = nil
         press(outside, outside)
-        XCTAssertTrue(modal.isClosing)
-    }
-
-    func testAPermanentPopoverIgnoresPressesBesideItAndATrackedOneClosesOnExit() {
-        let modal = present(traits { $0.anchored = true; $0.transient = false })
-        modal.pressBegan(at: CGPoint(x: 400, y: 300))
-        modal.pressEnded(at: CGPoint(x: 400, y: 300))
-        modal.pointerExited(tracked: false)
-        XCTAssertFalse(modal.isClosing)
-        modal.onPopoverKey = { $0 == 36 }
-        XCTAssertTrue(modal.routeKey(36))
-        XCTAssertFalse(modal.routeKey(48))
-        modal.pointerExited(tracked: true)
         XCTAssertTrue(modal.isClosing)
     }
 

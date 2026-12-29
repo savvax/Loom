@@ -26,46 +26,39 @@ final class ModalInteractionPolicyTests: XCTestCase {
     }
 
     func testBranches() {
-        XCTAssertEqual(ModalInteractionPolicy.centerBranch(fullScreen: true, contentBelow: false, hasSheet: false, hasAnchor: false), .fullScreen)
-        XCTAssertEqual(ModalInteractionPolicy.centerBranch(fullScreen: false, contentBelow: false, hasSheet: true, hasAnchor: false), .anchored)
-        XCTAssertEqual(ModalInteractionPolicy.centerBranch(fullScreen: false, contentBelow: true, hasSheet: true, hasAnchor: true), .centered)
-        XCTAssertEqual(ModalInteractionPolicy.centerBranch(fullScreen: false, contentBelow: false, hasSheet: false, hasAnchor: false), .centered)
-        XCTAssertTrue(ModalInteractionPolicy.resizeBranch(hasAnchor: true))
-        XCTAssertFalse(ModalInteractionPolicy.resizeBranch(hasAnchor: false))
+        XCTAssertEqual(ModalInteractionPolicy.centerBranch(fullScreen: true, contentBelow: false, hasSheet: false), .fullScreen)
+        XCTAssertEqual(ModalInteractionPolicy.centerBranch(fullScreen: false, contentBelow: false, hasSheet: true), .sheet)
+        XCTAssertEqual(ModalInteractionPolicy.centerBranch(fullScreen: false, contentBelow: true, hasSheet: true), .centered)
+        XCTAssertEqual(ModalInteractionPolicy.centerBranch(fullScreen: false, contentBelow: false, hasSheet: false), .centered)
     }
 
     func testEventBindingEarlyExit() {
-        let bound = ModalInteractionPolicy.eventBindingPlan(inputBound: true, hasOverlayPresentation: false, hasWindow: true, passive: false, redirectsMouse: false, anchored: false)
+        let bound = ModalInteractionPolicy.eventBindingPlan(inputBound: true, hasOverlayPresentation: false, hasWindow: true, passive: false, redirectsMouse: false)
         XCTAssertFalse(bound.installWindowCloseObserver)
         XCTAssertFalse(bound.tryWindowEscapeHandler)
         XCTAssertNil(bound.localMonitorMask)
     }
 
     func testEventBindingBranches() {
-        let passive = ModalInteractionPolicy.eventBindingPlan(inputBound: false, hasOverlayPresentation: true, hasWindow: true, passive: true, redirectsMouse: false, anchored: false)
+        let passive = ModalInteractionPolicy.eventBindingPlan(inputBound: false, hasOverlayPresentation: true, hasWindow: true, passive: true, redirectsMouse: false)
         XCTAssertFalse(passive.installWindowCloseObserver)
         XCTAssertFalse(passive.tryWindowEscapeHandler)
         XCTAssertNil(passive.localMonitorMask)
-        let window = ModalInteractionPolicy.eventBindingPlan(inputBound: false, hasOverlayPresentation: false, hasWindow: true, passive: false, redirectsMouse: false, anchored: false)
+        let window = ModalInteractionPolicy.eventBindingPlan(inputBound: false, hasOverlayPresentation: false, hasWindow: true, passive: false, redirectsMouse: false)
         XCTAssertTrue(window.installWindowCloseObserver)
         XCTAssertTrue(window.tryWindowEscapeHandler)
         XCTAssertEqual(window.localMonitorMask, .keyDown)
-        let redirect = ModalInteractionPolicy.eventBindingPlan(inputBound: false, hasOverlayPresentation: false, hasWindow: true, passive: false, redirectsMouse: true, anchored: false)
+        let redirect = ModalInteractionPolicy.eventBindingPlan(inputBound: false, hasOverlayPresentation: false, hasWindow: true, passive: false, redirectsMouse: true)
         XCTAssertTrue(redirect.installWindowCloseObserver)
         XCTAssertFalse(redirect.tryWindowEscapeHandler)
         XCTAssertEqual(redirect.localMonitorMask, .keyDownAndLeftMouseDown)
-        let anchored = ModalInteractionPolicy.eventBindingPlan(inputBound: false, hasOverlayPresentation: false, hasWindow: true, passive: false, redirectsMouse: false, anchored: true)
-        XCTAssertFalse(anchored.tryWindowEscapeHandler)
-        XCTAssertEqual(anchored.localMonitorMask, .keyDown)
-        let noWindow = ModalInteractionPolicy.eventBindingPlan(inputBound: false, hasOverlayPresentation: false, hasWindow: false, passive: false, redirectsMouse: false, anchored: false)
+        let noWindow = ModalInteractionPolicy.eventBindingPlan(inputBound: false, hasOverlayPresentation: false, hasWindow: false, passive: false, redirectsMouse: false)
         XCTAssertFalse(noWindow.installWindowCloseObserver)
         XCTAssertFalse(noWindow.tryWindowEscapeHandler)
         XCTAssertEqual(noWindow.localMonitorMask, .keyDown)
     }
 
-    func testFooterAndCloseRules() {
-        XCTAssertEqual(ModalInteractionPolicy.footerHeight(contentBelow: false, isClosing: false, height: -2, sameAsContent: false, isSameOrDetached: true), 0)
-        XCTAssertNil(ModalInteractionPolicy.footerHeight(contentBelow: true, isClosing: false, height: 2, sameAsContent: false, isSameOrDetached: true))
+    func testCloseRules() {
         XCTAssertTrue(ModalInteractionPolicy.canStartClose(isClosing: false))
         XCTAssertFalse(ModalInteractionPolicy.canStartClose(isClosing: true))
         XCTAssertTrue(ModalInteractionPolicy.shouldTryCloseMorph(isCommon: true))

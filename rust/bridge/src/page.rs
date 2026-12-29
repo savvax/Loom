@@ -2055,18 +2055,6 @@ pub(crate) fn scroll_instance(id: u64, name: Option<&str>) -> Option<isize> {
     guard.as_ref()?.page.scroll_instance(name).map(|i| i as isize)
 }
 
-pub(crate) fn popover_anchor(id: u64, name: &str, visible: crate::scroll::ControlRect) -> Option<crate::scroll::ControlRect> {
-    let handle = find::<PageHandle>(id)?;
-    let mut guard = handle.try_lock().ok()?;
-    let f = guard.as_mut()?.page.popover_anchor(name).ok()??;
-    Some(crate::menu::clip(crate::scroll::ControlRect {
-        x: f.x,
-        y: f.y,
-        width: f.width,
-        height: f.height,
-    }, visible))
-}
-
 pub(crate) fn menu_frame(id: u64, row: usize) -> Option<crate::scroll::ControlRect> {
     let handle = find::<PageHandle>(id)?;
     let mut guard = handle.try_lock().ok()?;

@@ -8585,12 +8585,12 @@ VStack(alignment: .leading, spacing: 0) {
         ("below", None),
         ("nobody", None),
     ] {
-        assert_eq!(page.popover_anchor(name).unwrap(), seen, "{name}");
+        assert_eq!(page.named_instance(name).and_then(|at| page.visible_frame(at, None, 0.).unwrap()), seen, "{name}");
     }
     assert_eq!(page.hosted_popover_anchor(2, Frame { x: 20., y: 5., width: 30., height: 5. }).unwrap(), place(20., 20., 40., 10.));
     for (slot, value) in [(0, Input::Bool(true)), (1, Input::Int(0))] {
         page.step(&[Event::Set(SlotId(0), Input::Bool(false)), Event::Set(SlotId(1), Input::Int(1)), Event::Set(SlotId(slot), value)], &[], surface, &mut Room).unwrap();
-        assert_eq!(page.popover_anchor("held").unwrap(), None);
+        assert_eq!(page.named_instance("held").and_then(|at| page.visible_frame(at, None, 0.).unwrap()), None);
     }
 }
 

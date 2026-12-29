@@ -10840,15 +10840,13 @@ mod search_field {
     }
 }
 
-use loom_runtime::controls::{menu as keyboard_menu, menu_events};
+use loom_runtime::controls::menu_events;
 
 control_calls! {
     fn loom_menu_route(code:u32,context:menu::Context,interacted:bool) -> menu::Route = menu::Route::default(), menu::route(code,context,interacted);
     fn loom_menu_handoff(blocks:bool,expanded:bool,inside:bool,parent:bool,code:u32) -> bool = false, menu_events::hands_off(blocks,expanded,inside,parent,menu::event(code));
     fn loom_menu_monitor(same:bool,drag:bool,up:bool) -> u32 = 0, menu::monitor(same,drag,up);
     fn loom_menu_activate(flags:u8,mouse:bool) -> u32 = 0, menu::activate(flags,mouse);
-    fn loom_popover_present(parent:bool,descendant:bool,superview:bool,anchor:bool,width:f64,height:f64) -> bool = false, keyboard_menu::can_present_popover(parent,descendant,superview,anchor,width,height);
-    fn loom_popover_clip(rect:ControlRect,bounds:ControlRect) -> ControlRect = ControlRect::default(), menu::clip(rect,bounds);
 }
 
 fn menu_rows<T>(rows: *const u8, count: usize, missing: T, work: impl FnOnce(&[u8]) -> T) -> T {
@@ -12018,20 +12016,6 @@ control_calls! {
     fn loom_scroll_stretches(edges:ScrollEdges,vertical:bool,offset:f64,delta:f64) -> bool = false, scroll::stretches(edges,vertical,offset,delta);
 }
 
-#[unsafe(no_mangle)]
-extern "C" fn loom_popover_open(data:*const u8,count:usize)->LoomBridgeAnswer{
-    guard(FAILED_ANSWER,||{
-        if count>1048576{return FAILED_ANSWER;}
-        lend(data,count,|bytes|bytes.map_or(FAILED_ANSWER,menu::open_floating))
-    })
-}
-
-control_calls! {
-    fn loom_popover_position(id:u64,width:f64,height:f64,anchor:ControlRect,w:f64,h:f64,edge:u8,arrow:bool,radius:f64) -> menu::Popover = menu::Popover::default(), menu::place_popover(id,width,height,anchor,w,h,edge,arrow,radius).unwrap_or_default();
-    fn loom_popover_origin(body:ControlRect,arrow:ControlRect) -> ControlRect = ControlRect::default(), menu::arrow_origin(body,arrow);
-    fn loom_popover_source(window:bool,same:bool) -> bool = false, menu::source(window,same);
-}
-
 control_calls! {
     fn loom_menu_pose(opened:f64,closed:f64,time:f64,still:bool,radius:f64,width:f64,height:f64) -> menu::Bubble = menu::Bubble::default(), menu::pose(opened,closed,time,still,radius,width,height);
     fn loom_panel_look(wants_glass:bool,veil:bool,glass:bool,dark:bool,hosts:bool,raster:bool) -> menu::Panel = menu::Panel::default(), menu::panel(wants_glass,veil,glass,dark,hosts,raster);
@@ -12323,11 +12307,6 @@ control_calls! {
 #[unsafe(no_mangle)]
 extern "C" fn loom_scroll_instance(page:u64,id:*const u8,count:usize,named:bool)->isize{
     guard(-1, || shown_string(id,count,|name|crate::page::scroll_instance(page,named.then_some(name))).unwrap_or(-1))
-}
-
-#[unsafe(no_mangle)]
-extern "C" fn loom_popover_anchor(page:u64,id:*const u8,count:usize,visible:ControlRect)->ControlRect {
-    guard(ControlRect::default(), || shown_string(id,count,|name|crate::page::popover_anchor(page,name,visible)).unwrap_or_default())
 }
 
 #[unsafe(no_mangle)]

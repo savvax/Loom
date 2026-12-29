@@ -377,8 +377,6 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     public var onHostLayout: (() -> Void)?
     public var onWindowChange: ((LoomWindowChange) -> Void)?
     var windowAttachment: UInt64 = 0
-    weak var anchoredPopover: LoomModalView?
-    private var lastLayoutSize = CGSize.zero
     public var hostHitTest: ((CGPoint, () -> LoomHostView?) -> LoomHostView?)?
     public var hostedLayers: LoomHostedLayerFactory? { didSet { unmountHostedLayers(); mountMedia(); observeVisibleRect() } }
     public var hostedLayerFilter: LoomHostedLayerFilter? { didSet { if hostedLayers != nil { mountMedia() } } }
@@ -517,8 +515,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     public var onUnconsumedScrollWheel: ((LoomInputEvent) -> Bool)?
     public var onScroll: ((Element) -> Void)? { didSet { followScroll() } }
     private var scrollFollower: Int?
-    var scrollInsets: (top: CGFloat, bottom: CGFloat)?
-    var footerInset: CGFloat = 0 { didSet { footerInsetDidChange(from: oldValue) } }
+    package var scrollInsets: (top: CGFloat, bottom: CGFloat)?
     public var hostedViewsFollowScroll = true
     public var aboveNativesInScrolls = false { didSet { if aboveNativesInScrolls != oldValue { raisesAgain() } } }
     public var mediaFollowsScroll = false { didSet { if mediaFollowsScroll != oldValue { raisesAgain() } } }
@@ -635,9 +632,6 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         controlFocus.map(NotificationCenter.default.removeObserver)
         visibleRects.removeObservers()
         pendingReveal?.finishPlacement()
-        if let popover = anchoredPopover {
-            if Thread.isMainThread { popover.close(.noneDelayed(0)) } else { DispatchQueue.main.async { popover.close(.noneDelayed(0)) } }
-        }
         guard runtime.hasLazyRowResources else { return }
         let runtime = runtime
         let teardown = {
@@ -677,7 +671,6 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     func visibleRectDidChange() { if hostedLayers != nil { refreshInlinePlayback() } }
 
     public override func viewDidHide() {
-        anchoredPopover?.close(.noneDelayed(0))
         onHostHide?()
         surface.resetPointerTransforms()
         refreshInlinePlayback()
@@ -789,8 +782,6 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         guard !isUpdating, surface.measuresText else { return }
         isUpdating = true
         needsLayout = false
-        let contentResized = committed && frame.size != lastLayoutSize
-        lastLayoutSize = frame.size
         syncThemeSources()
         if imageSourceChanged || measuredImageScale != imageScale {
             imageSourceChanged = false
@@ -833,7 +824,6 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         layOutHost()
         plugins.forEach { $0.didRender(self) }
         guard retireRemovedRows() else { return }
-        anchoredPopover?.refreshAnchor(settled: !contentResized)
         hostIsBehind = false
         onUpdate?(metrics)
         if surface.session.listsChanged {
@@ -1408,7 +1398,6 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         if runtime.publishGeometry(feedback: .heldUntilSettled) { return updateNow() }
         followPlaces()
         _ = retireRemovedRows()
-        anchoredPopover?.refreshAnchor()
     }
 
     private func followPlaces() {
@@ -1469,20 +1458,12 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
             .placed(at: bounds.origin, scale: scale)
     }
 
-    public override func frameOriginDidChange(from previous: CGPoint) {
-        super.frameOriginDidChange(from: previous)
-        anchoredPopover?.refreshAnchor(settled: false)
-    }
-
     public override func frameSizeDidChange(from previous: CGSize) {
         super.frameSizeDidChange(from: previous)
         runtime.publishViewSize(frame.size)
         let change = LoomSizeChange(keepsLayout: keepsLayoutOnResize, committed: committed, passes: renderPasses)
         onFrameSizeChange?(previous, frame.size)
-        guard committed, !keepsLayoutOnResize, change.needsUpdate(hasHost: onFrameSizeChange != nil, passes: renderPasses) else {
-            anchoredPopover?.refreshAnchor(settled: false)
-            return
-        }
+        guard committed, !keepsLayoutOnResize, change.needsUpdate(hasHost: onFrameSizeChange != nil, passes: renderPasses) else { return }
         if isUpdating { needsLayout = true } else { updateNow() }
     }
 
@@ -1563,7 +1544,6 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
             if explicitLayoutDirection != nil { registerLiveView() }
             updateIfPending()
         } else {
-            anchoredPopover?.close(.noneDelayed(0))
             endActionsOutsideAWindow()
             endPaging()
             closeWindowOverlays()

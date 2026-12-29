@@ -281,24 +281,6 @@ impl MenuKeyboard {
     }
 }
 
-pub fn can_present_popover(
-    parent: bool,
-    descendant: bool,
-    has_superview: bool,
-    anchor: bool,
-    width: f64,
-    height: f64,
-) -> bool {
-    parent
-        && !descendant
-        && !has_superview
-        && anchor
-        && width.is_finite()
-        && height.is_finite()
-        && width > 0.
-        && height > 0.
-}
-
 pub fn shown(closed: bool, excluded: bool) -> bool {
     !closed && !excluded
 }

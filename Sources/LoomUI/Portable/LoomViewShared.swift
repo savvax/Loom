@@ -245,10 +245,6 @@ extension LoomView {
         FocusPlan.publish(focusedInputElement, after: publishedFocusedField, in: runtime) { publishedFocusedField = $0 }
     }
 
-    func footerInsetDidChange(from oldValue: CGFloat) {
-        if footerInset != oldValue, committed, applyScrollInsets(reset: oldValue > 0) { forceUpdate() }
-    }
-
     func resumeRetiredRowUpdate() {
         rowRetirement.resume { update(context: $0.context, document: $0.document, bindLazyRowResources: $0.binder) }
     }

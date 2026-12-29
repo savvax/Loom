@@ -100,10 +100,9 @@ final class ModalClosingTests: XCTestCase {
     }
 
     func testContentLeavesOnlyBorrowedContainers() {
-        XCTAssertTrue(ModalClosing.dropsContent(anchored: true, preservesFocus: false, isInside: true))
-        XCTAssertTrue(ModalClosing.dropsContent(anchored: false, preservesFocus: true, isInside: true))
-        XCTAssertFalse(ModalClosing.dropsContent(anchored: false, preservesFocus: false, isInside: true))
-        XCTAssertFalse(ModalClosing.dropsContent(anchored: true, preservesFocus: true, isInside: false))
+        XCTAssertTrue(ModalClosing.dropsContent(preservesFocus: true, isInside: true))
+        XCTAssertFalse(ModalClosing.dropsContent(preservesFocus: false, isInside: true))
+        XCTAssertFalse(ModalClosing.dropsContent(preservesFocus: true, isInside: false))
     }
 
     func testALiveLandingNeitherDimsNorFades() {
@@ -119,33 +118,25 @@ final class ModalClosingTests: XCTestCase {
     private let bounds = CGSize(width: 400, height: 300)
 
     private func resize(_ place: ModalResize.Place, bordered: Bool = false) -> ModalResize {
-        ModalResize(content: CGSize(width: 100, height: 50), bordered: bordered, footerHeight: 10, place: place)
+        ModalResize(content: CGSize(width: 100, height: 50), bordered: bordered, place: place)
     }
 
     func testResizingMovesToTheCentreAndKeepsAnEqualFrame() {
         let centre = CGRect(x: 150, y: 125, width: 100, height: 50)
-        let layout = ModalContainerLayout(container: centre, bordered: false, footerHeight: 10)
+        let layout = ModalContainerLayout(container: centre, bordered: false)
         let resize = resize(.centered)
-        XCTAssertEqual(resize.outcome(from: .zero, in: bounds, animated: true, morphing: false, anchor: { _ in nil }), .move(layout, duration: 0.2))
-        XCTAssertEqual(resize.outcome(from: .zero, in: bounds, animated: true, morphing: true, anchor: { _ in nil }), .move(layout, duration: nil))
-        XCTAssertEqual(resize.outcome(from: .zero, in: bounds, animated: false, morphing: false, anchor: { _ in nil }), .move(layout, duration: nil))
-        XCTAssertEqual(resize.outcome(from: centre, in: bounds, animated: true, morphing: false, anchor: { _ in nil }), .keep)
-    }
-
-    func testAnAnchorIsAskedForTheOuterSizeAndClosesWhenItIsGone() {
-        var asked: [CGSize] = []
-        let frame = CGRect(x: 5, y: 6, width: 102, height: 52)
-        let resize = resize(.anchored, bordered: true)
-        XCTAssertEqual(resize.outcome(from: .zero, in: bounds, animated: false, morphing: false) { asked.append($0); return frame },
-                       .move(ModalContainerLayout(container: frame, bordered: true, footerHeight: 10), duration: nil))
-        XCTAssertEqual(asked, [CGSize(width: 102, height: 52)])
-        XCTAssertEqual(resize.outcome(from: frame, in: bounds, animated: true, morphing: false, anchor: { _ in nil }), .dismiss)
+        XCTAssertEqual(resize.outcome(from: .zero, in: bounds, animated: true, morphing: false), .move(layout, duration: 0.2))
+        XCTAssertEqual(resize.outcome(from: .zero, in: bounds, animated: true, morphing: true), .move(layout, duration: nil))
+        XCTAssertEqual(resize.outcome(from: .zero, in: bounds, animated: false, morphing: false), .move(layout, duration: nil))
+        XCTAssertEqual(resize.outcome(from: centre, in: bounds, animated: true, morphing: false), .keep)
+        XCTAssertEqual(self.resize(.centered, bordered: true).outcome(from: .zero, in: bounds, animated: false, morphing: false),
+                       .move(ModalContainerLayout(container: centre.insetBy(dx: -1, dy: -1), bordered: true), duration: nil))
     }
 
     func testASheetSticksToItsEdge() {
         let sheet = ModalContainerLayout.sheet(CGSize(width: 100, height: 50), in: bounds, edge: "bottom")
         XCTAssertNotEqual(sheet, ModalContainerLayout.centered(CGSize(width: 100, height: 50), in: bounds))
-        XCTAssertEqual(resize(.sheet(edge: "bottom")).outcome(from: .zero, in: bounds, animated: false, morphing: false, anchor: { _ in XCTFail(); return nil }),
-                       .move(ModalContainerLayout(container: sheet, bordered: false, footerHeight: 10), duration: nil))
+        XCTAssertEqual(resize(.sheet(edge: "bottom")).outcome(from: .zero, in: bounds, animated: false, morphing: false),
+                       .move(ModalContainerLayout(container: sheet, bordered: false), duration: nil))
     }
 }
