@@ -33,19 +33,6 @@ final class NumericBoundsHardeningTests: XCTestCase {
         XCTAssertEqual(hover.frame(at: .nan), 0)
     }
 
-    func testStepSliderStateHandlesNonFiniteAndExtremePositions() {
-        var state = LoomStepSliderState()
-        _ = state.show(1, count: 4, changed: true, at: 0)
-        let geometry = LoomStepSliderGeometry(size: CGSize(width: 120, height: 40), count: 4, insets: Insets(), titled: false, markerWidths: [], scale: 1)
-        _ = state.press(at: CGPoint(x: 60, y: 20), in: geometry, lifts: false, reduceMotion: true, time: 0.1)
-        XCTAssertTrue(state.drag(toX: 1e20, in: geometry))
-        XCTAssertEqual(state.current, 3)
-        XCTAssertTrue(state.drag(toX: -1e20, in: geometry))
-        XCTAssertEqual(state.current, 0)
-        let released = state.release(reduceMotion: true, time: 0.2)
-        XCTAssertEqual(released?.index, 0)
-    }
-
     func testPointerTransformColorIndexClampsExtremeValues() {
         var motion = LoomPointerTransformState()
         let spec = LoomPointerTransformSpec(value: .record(["raw": .bool(true)]))

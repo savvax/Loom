@@ -11917,15 +11917,11 @@ use loom_runtime::controls::step_slider::{Geometry, StepSlider};
 control_calls! {
     fn loom_step_track(size:LoomVectorPoint,count:isize,edges:Edges,titled:bool,markers:*const f64,length:usize,scale:f64) -> Track = Default::default(),
         lend(markers, length, |markers| Track::new(size,count,edges,titled,markers.unwrap_or_default(),scale));
-    fn loom_step_same(a:Track,b:Track) -> bool = false, a == b;
     fn loom_step_index(value:f64,count:isize) -> isize = 0, StepSlider::index(value,step_slider::step(count)) as isize;
     fn loom_step_passed(index:isize,position:f64) -> bool = false, Geometry::passed(step_slider::step(index),position);
     fn loom_step_marks(track:Track) -> isize = 0, track.geometry().marks().end as isize;
     fn loom_step_stride(track:Track) -> isize = 1, track.geometry().stride() as isize;
     fn loom_step_center(track:Track,index:isize) -> f64 = 0., track.geometry().center(step_slider::step(index));
-    fn loom_step_center_at(track:Track,position:f64) -> f64 = 0., track.geometry().center_x(position);
-    fn loom_step_remainder(track:Track,position:f64) -> f64 = 0., track.geometry().remainder(position);
-    fn loom_step_position(track:Track,x:f64) -> f64 = 0., track.geometry().position(x);
     fn loom_step_line(track:Track) -> ControlRect = Default::default(), track.geometry().line().into();
     fn loom_step_square(track:Track,index:isize) -> ControlRect = Default::default(), track.geometry().square(step_slider::step(index)).into();
     fn loom_step_dot(track:Track,index:isize) -> ControlRect = Default::default(), track.geometry().dot(step_slider::step(index)).into();
@@ -11936,17 +11932,9 @@ control_calls! {
     fn loom_step_title(track:Track,index:isize,title:LoomVectorPoint,image:LoomVectorPoint,has_image:bool,room:LoomVectorPoint,has_room:bool) -> step_slider::Title = Default::default(),
         track.title(index,title,has_image.then_some(image),has_room.then_some(room));
     fn loom_step_thumb(track:Track,position:f64) -> ControlRect = Default::default(), track.geometry().thumb(position).into();
-    fn loom_step_lifted(rest:ControlRect) -> ControlRect = rest, Geometry::lifted(rest.into()).into();
-    fn loom_step_press_area(track:Track) -> ControlRect = Default::default(), track.press_area();
     fn loom_step_rect(track:Track,index:isize) -> ControlRect = Default::default(), track.step_rect(index);
     fn loom_step_place(state:State,time:f64) -> f64 = 0., state.slider().position(time);
-    fn loom_step_pose(state:State,track:Track,previous:ControlRect,has_previous:bool) -> step_slider::Pose = Default::default(),
-        state.pose(track,has_previous.then_some(previous));
     fn loom_step_show(state:State,value:f64,count:isize,changed:bool,time:f64) -> Change = state.rejected(), state.show(value,count,changed,time);
-    fn loom_step_press(state:State,track:Track,point:LoomVectorPoint,lifts:bool,reduce_motion:bool,time:f64) -> Change = state.rejected(),
-        state.press(track,point,lifts,reduce_motion,time);
-    fn loom_step_drag(state:State,track:Track,x:f64) -> Change = state.rejected(), state.drag(track,x);
-    fn loom_step_release(state:State,reduce_motion:bool,time:f64) -> Change = state.rejected(), state.release(reduce_motion,time);
     fn loom_step_nudge(state:State,delta:isize) -> Change = state.rejected(), state.nudge(delta);
 }
 

@@ -1,9 +1,8 @@
 use crate::{scroll::ControlRect, vectors::LoomVectorPoint};
+#[cfg(test)]
+use loom_runtime::controls::Point;
 use loom_runtime::{
-    controls::{
-        Point,
-        step_slider::{Geometry, Settle, StepSlider},
-    },
+    controls::step_slider::{Geometry, Settle, StepSlider},
     layout::box_model::{Insets, Size},
 };
 
@@ -97,7 +96,8 @@ impl Track {
         Title { title: title.into(), image: image.map_or_else(ControlRect::default, Into::into) }
     }
 
-    pub fn press_area(self) -> ControlRect {
+    #[cfg(test)]
+    fn press_area(self) -> ControlRect {
         self.geometry().press_area().map_or(NOWHERE, Into::into)
     }
 
@@ -142,9 +142,8 @@ pub struct Change {
     index: isize,
 }
 
-#[derive(Clone, Copy, Default)]
-#[repr(C)]
-pub struct Pose {
+#[cfg(test)]
+struct Pose {
     start: ControlRect,
     frame: ControlRect,
     lifted: bool,
@@ -202,6 +201,7 @@ impl State {
         change
     }
 
+    #[cfg(test)]
     fn counted(slider: &mut StepSlider, accepted: bool) -> bool {
         if accepted {
             slider.current = StepSlider::index(slider.target(), slider.count);
@@ -213,7 +213,8 @@ impl State {
         self.change(|s, _| s.show(value, step(count), changed, time))
     }
 
-    pub fn press(self, track: Track, point: LoomVectorPoint, lifts: bool, reduce_motion: bool, time: f64) -> Change {
+    #[cfg(test)]
+    fn press(self, track: Track, point: LoomVectorPoint, lifts: bool, reduce_motion: bool, time: f64) -> Change {
         self.change(|s, change| {
             let from = s.press(Point { x: point.x, y: point.y }, &track.geometry(), lifts, reduce_motion, time);
             change.from = from.unwrap_or_default();
@@ -221,14 +222,16 @@ impl State {
         })
     }
 
-    pub fn drag(self, track: Track, x: f64) -> Change {
+    #[cfg(test)]
+    fn drag(self, track: Track, x: f64) -> Change {
         self.change(|s, _| {
             let moved = s.drag(x, &track.geometry());
             Self::counted(s, moved)
         })
     }
 
-    pub fn release(self, reduce_motion: bool, time: f64) -> Change {
+    #[cfg(test)]
+    fn release(self, reduce_motion: bool, time: f64) -> Change {
         self.change(|s, change| {
             let Some(release) = s.release(reduce_motion, time) else { return false };
             (change.from, change.index, change.changes) = (release.from, release.index as isize, release.changes);
@@ -275,7 +278,8 @@ impl State {
         }
     }
 
-    pub fn pose(self, track: Track, previous: Option<ControlRect>) -> Pose {
+    #[cfg(test)]
+    fn pose(self, track: Track, previous: Option<ControlRect>) -> Pose {
         let pose = self.slider().lens_pose(&track.geometry(), previous.map(Into::into));
         Pose { start: pose.start.into(), frame: pose.frame.into(), lifted: pose.lifted }
     }

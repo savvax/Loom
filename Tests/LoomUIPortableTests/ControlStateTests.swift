@@ -44,18 +44,4 @@ final class ControlStateTests: XCTestCase {
         ])
         XCTAssertEqual(LoomStepOption.markers(.list([.int(12), .int(20)])), [12, 20])
     }
-
-    func testStepSliderSnapsSpacingToPixelsAndKeepsTheLiftedThumbCentered() {
-        let geometry = LoomStepSliderGeometry(size: CGSize(width: 201, height: 60), count: 4,
-                                              insets: Insets(leading: 6, bottom: 4, trailing: 8),
-                                              titled: true, markerWidths: [10, 12], scale: 2)
-        XCTAssertEqual(geometry.minX, 44.5)
-        XCTAssertEqual(geometry.per, 36)
-        XCTAssertEqual(geometry.centerX(at: 1.5), 98.5)
-        XCTAssertEqual(geometry.position(atX: 98.5), 1.5)
-        XCTAssertEqual(geometry.position(atX: 201), 3)
-        let rest = geometry.thumbRect(at: 1.5)
-        XCTAssertEqual(rest, CGRect(x: 82.5, y: 40, width: 32, height: 20))
-        XCTAssertEqual(geometry.liftedRect(around: rest), CGRect(x: 75.5, y: 36, width: 46, height: 28))
-    }
 }

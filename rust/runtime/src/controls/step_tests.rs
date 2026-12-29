@@ -422,3 +422,53 @@ fn a_drag_moves_the_thumb_and_track_together_until_release_or_cancel() {
         }
     }
 }
+
+#[test]
+fn the_lens_lifts_from_the_old_place_and_lands_on_the_thumb() {
+    let g = geometry(4, true, 400., 1., 14., 14., &[]);
+    let mut s = shown(1.);
+    let from = g.thumb(1.);
+    assert_eq!(s.lens_pose(&g, None), LensPose { start: from, frame: from, lifted: false });
+    assert_eq!(press(&mut s, 3, false, 1.), Some(1.));
+    let lifted = LensPose { start: from, frame: Geometry::lifted(g.thumb(3.)), lifted: true };
+    assert_eq!(s.lens_pose(&g, Some(from)), lifted);
+}
+
+#[test]
+fn a_drag_far_outside_stops_at_the_end_steps() {
+    let mut s = StepSlider::default();
+    s.show(1., 4, true, 0.);
+    let g = Geometry::new(size(120., 40.), 4, Insets::default(), false, &[], 1.);
+    s.press(Point { x: 60., y: 20. }, &g, false, true, 0.1);
+    assert!(s.drag(1e20, &g));
+    assert_eq!(s.current, 3);
+    assert!(s.drag(-1e20, &g));
+    assert_eq!(s.current, 0);
+    assert_eq!(s.release(true, 0.2).map(|r| r.index), Some(0));
+}
+
+#[test]
+fn spacing_snaps_to_pixels_and_the_lifted_thumb_stays_centered() {
+    let insets = Insets { top: 0., leading: 6., bottom: 4., trailing: 8. };
+    let g = Geometry::new(size(201., 60.), 4, insets, true, &[10., 12.], 2.);
+    assert_eq!((g.min_x, g.per), (44.5, 36.));
+    assert_eq!(g.center_x(1.5), 98.5);
+    assert_eq!(g.position(98.5), 1.5);
+    assert_eq!(g.position(201.), 3.);
+    let rest = g.thumb(1.5);
+    assert_eq!(rest, frame(82.5, 40., 32., 20.));
+    assert_eq!(Geometry::lifted(rest), frame(75.5, 36., 46., 28.));
+}
+
+#[test]
+fn a_release_after_the_steps_shrink_stays_on_the_last_step() {
+    let g = track(5);
+    let mut s = StepSlider::default();
+    assert!(s.show(0., 5, false, 0.));
+    s.press(Point { x: g.center(4), y: 47. }, &g, true, false, 10.);
+    assert_eq!(s.current, 4);
+    assert!(s.show(0., 3, true, 10.1));
+    let release = s.release(false, 11.).unwrap();
+    assert_eq!((release.index, release.changes), (2, true));
+    assert_eq!((s.current, s.target()), (2, 2.));
+}

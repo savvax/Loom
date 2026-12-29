@@ -33,36 +33,26 @@ public struct LoomStepSliderPalette<Color: Equatable>: Equatable {
     }
 }
 
-public struct LoomStepSliderGeometry: Equatable {
-    public static let thumbSize = CGSize(width: 32, height: 20)
+public struct LoomStepSliderGeometry {
     public static let liftedThumbSize = CGSize(width: 46, height: 28)
     public static let dot: CGFloat = 4
 
     public let size: CGSize
     public let count: Int
-    package let markerWidths: [CGFloat]
     let track: LoomStepTrack
 
     public init(size: CGSize, count: Int, insets: Insets, titled: Bool, markerWidths: [CGFloat], scale: CGFloat) {
         self.size = size
         self.count = count
-        self.markerWidths = markerWidths
         let edges = LoomStepEdges(leading: insets.leading, trailing: insets.trailing, top: insets.top, bottom: insets.bottom)
         let markers = markerWidths.map { Double($0) }
         track = loom_step_track(Self.point(size), count, edges, titled, markers, markers.count, scale)
     }
 
-    public static func == (a: LoomStepSliderGeometry, b: LoomStepSliderGeometry) -> Bool {
-        a.size == b.size && a.count == b.count && a.markerWidths == b.markerWidths && loom_step_same(a.track, b.track)
-    }
-
     private static func point(_ size: CGSize) -> LoomVectorPoint { LoomVectorPoint(x: size.width, y: size.height) }
     static func rect(_ r: LoomControlRect) -> CGRect { CGRect(x: r.x, y: r.y, width: r.width, height: r.height) }
 
-    public var minX: CGFloat { track.minX }
-    package var lineWidth: CGFloat { track.lineWidth }
     public var per: CGFloat { track.per }
-    package var lineEnd: CGFloat { minX + lineWidth }
 
     public var marks: Range<Int> { 0..<loom_step_marks(track) }
 
@@ -72,13 +62,7 @@ public struct LoomStepSliderGeometry: Equatable {
 
     public static func index(of value: Double, count: Int) -> Int { loom_step_index(value, count) }
 
-    package func centerX(at position: CGFloat) -> CGFloat { loom_step_center_at(track, position) }
-
     public static func isPassed(_ index: Int, at position: CGFloat) -> Bool { loom_step_passed(index, position) }
-
-    package func remainder(after position: CGFloat) -> CGFloat { loom_step_remainder(track, position) }
-
-    public func position(atX x: CGFloat) -> CGFloat { loom_step_position(track, x) }
 
     public var lineRect: CGRect { Self.rect(loom_step_line(track)) }
 
@@ -104,10 +88,6 @@ public struct LoomStepSliderGeometry: Equatable {
     }
 
     public func thumbRect(at position: CGFloat) -> CGRect { Self.rect(loom_step_thumb(track, position)) }
-
-    package func liftedRect(around rest: CGRect) -> CGRect { Self.rect(loom_step_lifted(LoomControlRect(rest))) }
-
-    public var pressArea: CGRect { Self.rect(loom_step_press_area(track)) }
 
     public var stepRects: [CGRect] { (0..<track.count).map { Self.rect(loom_step_rect(track, $0)) } }
 }

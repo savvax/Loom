@@ -89,8 +89,7 @@ extension Screen {
         endGlassPull(animated: true)
         if let e = segmenting { painter.glassControl(e)?.cancel() }
         if painter.toggleDrag?.motion.isDragged == true { painter.pressed = nil }
-        var dropped = dropToggle()
-        for thumb in painter.stepThumbs.values where thumb.state.lifted && thumb.lens.isInstalled { (thumb.lens, dropped) = (ThumbLens(), true) }
+        let dropped = dropToggle()
         if pulled || segmenting != nil || dropped { loom_host_redraw() }
         segmenting = nil
     }

@@ -99,9 +99,6 @@ extension Painter {
                 write(block, frames.title, colors.secondary, on: c)
             }
         }
-        func drawThumb(_ c: Canvas) { c.fill(place(knob), Radii(10), Ink(1, 1, 1), border: 0.5, borderInk: colors.border) }
-        guard let lens = stepThumbs[ObjectIdentifier(e)]?.lens.look(at: time) else { return drawThumb(c) }
-        drawThumb(c.opaque(c.alpha * lens.thumb))
-        if !drawsLens(lens, of: e, c, at: place(lens.glass.frame)) { drawThumb(c) }
+        c.fill(place(knob), Radii(10), Ink(1, 1, 1), border: 0.5, borderInk: colors.border)
     }
 }
