@@ -32,7 +32,6 @@ class LoomPageLayers: LoomHostedMediaHost, LoomSurfaceHost, LoomTextLayerHost, L
     var counters = LoomRenderCounters()
     func didDrawLiveText() { counters.liveTextDrawn &+= 1 }
     static var skipsStableHostedPlayback = true
-    var cubeSettles: [ObjectIdentifier: CGFloat] = [:]
     private(set) lazy var revivableLayers = NSHashTable<CALayer>.weakObjects()
     let gradientSpaces = LoomGradientSpaces<CAGradientLayer>()
 

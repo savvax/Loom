@@ -351,7 +351,8 @@ fn record(page: &mut Page<'_>, at: u32, controls: bool, presented: &[Input<'_>],
     w.byte(item.kind)?; w.put(&item.identity.0.to_le_bytes())?;
     if !controls && item.kind == Kind::TextField as u8 { return Some(()) }
     let mut found = ancestry_within(&page.snapshot().ok()?, at, presented)?;
-    let media = controls && item.kind == Kind::Media as u8;
+    let is_media = item.kind == Kind::Media as u8;
+    let media = controls && is_media;
     if media && found.clips.iter().any(|clip| clip.kind == 1) {
         let detached = page.is_on_hidden_page(at as u32, false);
         let layout = page.snapshot().ok()?.layout;
@@ -362,7 +363,7 @@ fn record(page: &mut Page<'_>, at: u32, controls: bool, presented: &[Input<'_>],
         }
     }
     let layout = page.snapshot().ok()?.layout;
-    let cube = if media && !found.raised && found.scrolls.is_empty() {
+    let cube = if is_media && !found.raised && found.scrolls.is_empty() {
         layout.cube_container(layout.element(at)?).and_then(|(container, side)| Some((layout.instance(container)?, side)))
     } else {
         None
@@ -553,6 +554,32 @@ fn a_slot_in_a_presented_element_is_placed_inside_it() {
     slot(&[window], [20., 30., 100., 60., 0.5], &[1, 0, 0, 0, 3, 0, 0, 0, 0]);
     slot(&[inner], [20., 30., 100., 60., 1.], &[1, 0, 0, 0, 3, 0, 0, 0, 0]);
     slot(&[inner, window], [20., 30., 100., 60., 0.5], &[1, 0, 0, 0, 3, 1, 0, 0, 0]);
+    assert!(crate::free(id));
+}
+
+#[test]
+fn every_host_learns_which_side_of_a_cube_its_view_is_on() {
+    use super::{motion_tests::test_page, queries};
+    let id = test_page(r#"ZStack(alignment: .topLeading) {
+        ZStack(alignment: .topLeading) {
+            for side in ["a", "b"] key side { Media(side).frame(width: 200, height: 120).id(side) }
+        }.frame(width: 200, height: 120).cube(["progress": 0.3, "direction": "left", "settle": true]).margin(leading: 50, top: 40).id("cube")
+    }"#);
+    let cube = {
+        let handle = super::find::<super::PageHandle>(id).unwrap();
+        let mut guard = handle.lock().unwrap();
+        let page = &mut guard.as_mut().unwrap().page;
+        let at = page.named_instance("cube").unwrap();
+        page.snapshot().unwrap().session.instances()[at as usize].identity.0
+    };
+    let kinds = [Input::Int(Kind::Media as i64)];
+    for controls in [false, true] {
+        let sent = queries::query(id, &[Input::Text("mediaSlots"), Input::List(&kinds), Input::Int(0), Input::Bool(controls)]).unwrap();
+        for side in [0u32, 1] {
+            let face = [&cube.to_le_bytes()[..], &side.to_le_bytes(), &[50., 40., 200., 120.].map(f64::to_le_bytes).concat()].concat();
+            assert_eq!(sent.windows(face.len()).filter(|bytes| *bytes == face).count(), 1, "{controls} {side}");
+        }
+    }
     assert!(crate::free(id));
 }
 

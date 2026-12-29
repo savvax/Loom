@@ -318,7 +318,7 @@ final class LoomRustPage: LoomRustSessionHost, LoomSegmentsWheelTarget, LoomPage
         movedMedia.removeAll()
         for slot in media.mounts.values { retireSlot(slot.element) }
         mediaStale = true
-        media = LoomPageSlots(); mediaHosts.removeAll(); mediaRaised.removeAll(); lifted.removeAll(); mediaScrolls.removeAll(); mediaPins.removeAll(); mediaOrder = nil
+        media = LoomPageSlots(); view.followCubes(media); mediaHosts.removeAll(); mediaRaised.removeAll(); lifted.removeAll(); mediaScrolls.removeAll(); mediaPins.removeAll(); mediaOrder = nil
     }
     private func retireSlot(_ element: Element) {
         view.controlElements[ObjectIdentifier(element)] = nil
@@ -327,6 +327,7 @@ final class LoomRustPage: LoomRustSessionHost, LoomSegmentsWheelTarget, LoomPage
     }
     private func placeMediaSlots() -> Bool {
         guard view.rustMediaSlots || !media.mounts.isEmpty else { return true }
+        defer { view.followCubes(media) }
         let moved = mediaShift != shown
         if !mediaStale { if moved { mediaShift = shown; view.syncFields(resizeOnly: true) }; return true }
         mediaShift = shown
@@ -350,9 +351,10 @@ final class LoomRustPage: LoomRustSessionHost, LoomSegmentsWheelTarget, LoomPage
             if let element = route.host?.element { visitMedia(in: mediaTarget(element)) { mediaHosts[ObjectIdentifier($0)] = route } }
         }
         if !mediaRaised.isEmpty, view.raisedView == nil { raisePlane() }
+        view.leaveCubes(media)
         view.syncFields(reordered: previousOrder != mediaOrder)
         var moving: [ObjectIdentifier: LoomNativeControl] = [:]
-        for slot in media.mounts.values {
+        for slot in media.mounts.values where slot.cube == nil {
             guard let control = view.nativeControl(for: slot.element) else { continue }
             if control.followsAncestorOpacity { view.followStaticOpacity(control, slot.element, nil, level: slot.level) }
             else if let opacity = slot.pathOpacity { view.followedOpacity.apply(Float(opacity), to: control.view) }
