@@ -4,13 +4,9 @@ import Metal
 @objc(LoomGPUIMetal)
 final class MetalBridge: ValueTransformer {
     override func transformedValue(_ value: Any?) -> Any? {
-        if let input = value as? [Any], let operation = input.first as? String {
-            if operation == "glass" || operation == "glassWarm" { return glass(input, warming: operation == "glassWarm") }
-#if DEBUG
-            return BridgeV2.transform(operation, input)
-#endif
-        }
-        return nil
+        guard let input = value as? [Any], let operation = input.first as? String,
+              operation == "glass" || operation == "glassWarm" else { return nil }
+        return glass(input, warming: operation == "glassWarm")
     }
 
     private func glass(_ input: [Any], warming: Bool) -> Bool {

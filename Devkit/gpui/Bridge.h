@@ -1,8 +1,9 @@
 #include <CoreFoundation/CoreFoundation.h>
 #include <stdint.h>
+#include <stddef.h>
 #include <stdbool.h>
 
-#include "BridgeV2.h"
+typedef struct { const uint8_t *data; size_t length; } LoomBytes;
 
 struct LoomCommandBuffer;
 struct LoomTexture;
@@ -19,5 +20,3 @@ static inline bool loom_gpui_glass_warm_submit(uintptr_t commands, uintptr_t fra
     return loom_gpui_glass_warm((const struct LoomCommandBuffer *)commands, (const struct LoomTexture *)frame,
                                 (LoomBytes){CFDataGetBytePtr(program), (size_t)CFDataGetLength(program)});
 }
-
-bool loom_gpui_v2_submit(LoomSurface surface, CFArrayRef parts, bool draws);

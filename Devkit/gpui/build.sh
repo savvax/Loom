@@ -1,11 +1,6 @@
 set -eu
 unset CDPATH
 cd "$(dirname "$0")"
-flags="-D DEBUG"
-if [ "${1:-}" = release ]; then
-    flags=""
-    shift
-fi
 if [ $# = 0 ]; then
     set -- --locked
 fi
@@ -15,8 +10,7 @@ bundle=target/LoomGPUI.bundle/Contents
 binary="$bundle/MacOS/LoomGPUI"
 dsym=target/LoomGPUI.bundle.dSYM
 mkdir -p "$bundle/MacOS"
-clang -O2 -c BridgeV2.c -o target/BridgeV2.o
-swiftc $flags -O -emit-library -import-objc-header Bridge.h Bridge.swift BridgeV2.swift target/BridgeV2.o "$library" \
+swiftc -O -emit-library -import-objc-header Bridge.h Bridge.swift "$library" \
     -Xlinker -dead_strip \
     -framework Metal -framework CoreVideo -framework CoreGraphics -framework QuartzCore -framework AppKit \
     -o "$binary"
