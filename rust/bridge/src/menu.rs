@@ -471,6 +471,177 @@ mod keyboard_tests {
         assert_eq!(found(tones, &["\u{e19}", "\u{e49}", "\u{e33}"]), Some(1));
         assert_eq!(found(["Αποδοχή", "Αποστολή"], &["Α", "Π", "Ο", "Σ"]), Some(1));
     }
+
+    fn row(searchable: &str, bits: u8) -> MenuEntry<'_> {
+        MenuEntry { searchable, ..item(bits) }
+    }
+    fn key<'a>(name: &'a str, characters: &'a str) -> MenuKey<'a> {
+        MenuKey { name, characters, return_flags: Some(0), ..Default::default() }
+    }
+    fn command<'a>(name: &'a str, characters: &'a str) -> MenuKey<'a> {
+        MenuKey { flags: COMMAND, return_flags: Some(COMMAND), ..key(name, characters) }
+    }
+    type Place = (Option<usize>, Option<usize>, Option<usize>);
+    #[track_caller]
+    fn check(
+        keyboard: &mut MenuKeyboard,
+        rows: &[MenuEntry<'_>],
+        key: MenuKey<'_>,
+        at: Place,
+        rtl: bool,
+        action: MenuAction<'_>,
+    ) {
+        assert_eq!(keyboard.press(&Search, key, rows, at.0, at.1, at.2, rtl).unwrap(), action);
+    }
+
+    #[test]
+    fn escape_leaves_an_open_submenu_before_it_closes_the_menu() {
+        for (submenus, at, action) in [
+            (false, (None, None, Some(2)), MenuAction::Close),
+            (true, (None, None, Some(2)), MenuAction::Back(2)),
+            (true, (Some(0), None, None), MenuAction::Close),
+        ] {
+            check(&mut MenuKeyboard::new(submenus), &[row("Copy", 4)], key("escape", ""), at, false, action);
+        }
+    }
+
+    #[test]
+    fn side_arrows_follow_the_reading_direction() {
+        let rows = [row("Copy", 4), row("More", 12)];
+        let (mut plain, mut nested) = (MenuKeyboard::new(false), MenuKeyboard::new(true));
+        for (forward, back, rtl) in [("right", "left", false), ("left", "right", true)] {
+            check(&mut nested, &rows, key(forward, ""), (Some(1), None, Some(0)), rtl, MenuAction::Activate(1));
+            check(&mut nested, &rows, key(back, ""), (Some(1), None, Some(0)), rtl, MenuAction::Back(0));
+            check(&mut nested, &rows, key(back, ""), (Some(1), None, None), rtl, MenuAction::Pass);
+        }
+        check(&mut plain, &rows[1..], key("right", ""), (Some(0), None, None), false, MenuAction::Pass);
+        check(&mut plain, &rows[1..], key("left", ""), (Some(0), None, Some(0)), false, MenuAction::Pass);
+    }
+
+    #[test]
+    fn the_forward_arrow_opens_the_selected_row_or_else_the_hovered_one() {
+        let rows = [row("Copy", 4), row("Folders", 12)];
+        let mut keyboard = MenuKeyboard::new(true);
+        for (selected, hovered, action) in [
+            (None, Some(1), MenuAction::Activate(1)),
+            (Some(0), Some(1), MenuAction::Consume),
+            (Some(2), None, MenuAction::Consume),
+            (None, None, MenuAction::Consume),
+        ] {
+            check(&mut keyboard, &rows, key("right", ""), (selected, hovered, None), false, action);
+        }
+    }
+
+    #[test]
+    fn vertical_arrows_wrap_from_the_hovered_row_only_with_submenu_keys() {
+        let rows = [row("Copy", 4), row("Paste", 0), row("", 5), row("More", 12)];
+        for (submenus, name, selected, hovered, next) in [
+            (false, "down", None, Some(1), 0),
+            (false, "down", Some(0), None, 1),
+            (false, "down", Some(3), None, 3),
+            (false, "up", None, None, 3),
+            (true, "down", None, Some(0), 3),
+            (true, "down", Some(3), Some(0), 0),
+            (true, "up", Some(0), None, 3),
+        ] {
+            let action = MenuAction::Select(Some(next));
+            check(&mut MenuKeyboard::new(submenus), &rows, key(name, ""), (selected, hovered, None), false, action);
+        }
+        let place = (Some(0), None, None);
+        check(&mut MenuKeyboard::new(true), &rows[1..3], key("down", ""), place, false, MenuAction::Select(None));
+    }
+
+    #[test]
+    fn typing_extends_the_search_until_it_ends() {
+        let rows = [row("New Window", 4), row("New Folder", 4), row("Folder", 4)];
+        let mut keyboard = MenuKeyboard::new(false);
+        for (key, selected, action) in [
+            (key("space", " "), None, MenuAction::Consume),
+            (command("space", " "), None, MenuAction::Pass),
+            (key("", "n"), None, MenuAction::Search(Some(0))),
+            (key("", "E"), None, MenuAction::Search(Some(0))),
+            (key("", "w"), None, MenuAction::Search(Some(0))),
+            (key("space", " "), Some(0), MenuAction::Search(Some(0))),
+            (key("", "f"), Some(0), MenuAction::Search(Some(1))),
+            (key("", "x"), Some(1), MenuAction::Search(None)),
+            (key("", "f"), Some(1), MenuAction::Search(None)),
+        ] {
+            check(&mut keyboard, &rows, key, (selected, None, None), false, action);
+        }
+        keyboard = MenuKeyboard::new(false);
+        check(&mut keyboard, &rows, key("", "f"), (Some(1), None, None), false, MenuAction::Search(Some(2)));
+        check(&mut keyboard, &rows, key("", "."), (Some(2), None, None), false, MenuAction::Pass);
+    }
+
+    #[test]
+    fn entering_or_leaving_a_submenu_starts_a_new_search() {
+        let rows = [row("Mute", 0), row("Mark", 4), row("More", 12)];
+        let child = [row("Rename", 4)];
+        let mut plain = MenuKeyboard::new(false);
+        check(&mut plain, &rows, key("", "m"), (None, None, None), false, MenuAction::Search(Some(0)));
+        let mut nested = MenuKeyboard::new(true);
+        for (rows, key, selected, parent, action) in [
+            (&rows[..], key("", "m"), None, None, MenuAction::Search(Some(1))),
+            (&rows, key("right", ""), Some(1), None, MenuAction::Consume),
+            (&rows, key("", "o"), Some(1), None, MenuAction::Search(Some(2))),
+            (&rows, key("right", ""), Some(2), None, MenuAction::Activate(2)),
+            (&child, key("", "r"), Some(0), Some(2), MenuAction::Search(Some(0))),
+            (&child, key("left", ""), Some(0), Some(2), MenuAction::Back(2)),
+            (&rows, key("", "m"), Some(2), None, MenuAction::Search(Some(1))),
+        ] {
+            check(&mut nested, rows, key, (selected, None, parent), false, action);
+        }
+    }
+
+    #[test]
+    fn a_pause_in_typing_starts_a_new_search() {
+        let rows = ["Cut", "Copy", "Paste", "Paste as Text"].map(|title| row(title, 4));
+        let mut keyboard = MenuKeyboard::new(true);
+        for (text, time, action) in [
+            ("c", 10., MenuAction::Search(Some(0))),
+            ("o", 10.25, MenuAction::Search(Some(1))),
+            ("p", 10.5, MenuAction::Search(Some(1))),
+            ("p", 10.75, MenuAction::Search(None)),
+            ("p", 11.25, MenuAction::Search(Some(2))),
+            ("paste", 12., MenuAction::Search(Some(2))),
+            (" ", 12.125, MenuAction::Search(Some(3))),
+            ("a", 12.25, MenuAction::Search(Some(3))),
+            (" ", 13., MenuAction::Consume),
+            (".", 13., MenuAction::Pass),
+            ("c", 13., MenuAction::Search(Some(0))),
+        ] {
+            assert_eq!(keyboard.type_text(&Search, text, time, &rows, None).unwrap(), action, "{text} at {time}");
+        }
+    }
+
+    #[test]
+    fn return_runs_the_selected_row_and_is_never_passed_on() {
+        let rows = [row("Copy", 4), row("Paste", 0), MenuEntry { equivalent: "⌘↩", ..row("Send", 4) }];
+        let mut keyboard = MenuKeyboard::new(false);
+        for (key, selected, action) in [
+            (key("return", "\r"), Some(0), MenuAction::Activate(0)),
+            (key("return", "\r"), Some(1), MenuAction::Consume),
+            (key("return", "\r"), None, MenuAction::Consume),
+            (command("return", "\r"), Some(0), MenuAction::Activate(2)),
+            (MenuKey { repeat: true, ..command("return", "\r") }, Some(0), MenuAction::Consume),
+            (MenuKey { return_flags: None, ..key("return", "\r") }, Some(0), MenuAction::Consume),
+        ] {
+            check(&mut keyboard, &rows, key, (selected, None, None), false, action);
+        }
+    }
+
+    #[test]
+    fn shortcuts_run_before_the_search_and_other_command_keys_pass() {
+        let mut keyboard = MenuKeyboard::new(false);
+        for (key, action) in [
+            (MenuKey { shortcut: Some("⌘C"), ..command("", "c") }, MenuAction::Shortcut("⌘C")),
+            (command("", "c"), MenuAction::Pass),
+            (key("home", ""), MenuAction::Pass),
+            (key("", "c"), MenuAction::Search(Some(0))),
+        ] {
+            check(&mut keyboard, &[row("Copy", 4)], key, (None, None, None), false, action);
+        }
+    }
 }
 
 use loom_motion::{Point as MenuPoint, Rect as MenuRect, Size as MenuSize};
@@ -801,9 +972,52 @@ mod motion_tests {
             let drawn = frame(f * time, 0.42, 12., 200., 61.);
             assert!((key.scale - drawn.scale).abs() < 1e-10);
             assert!((key.radius - drawn.radius).abs() < 1e-10);
+            assert!((key.opacity - drawn.opacity).abs() < 1e-10);
         }
+        let at = |time| {
+            let Bubble { fraction, scale, opacity, radius } = frame(time, 0.42, 12., 200., 61.);
+            [fraction, scale, opacity, radius]
+        };
+        let scale = |i| bubble(open(i, count), 0., 0.42, 30., 12.).scale;
+        let between = at(time * 1.5 / (count - 1) as f64)[1];
+        assert!((between - (scale(1) + scale(2)) / 2.).abs() < 1e-9);
+        assert_eq!(at(-1.), at(0.));
+        assert_eq!([at(0.)[1], at(0.)[3]], [0.42, 30.]);
         assert!(frame(time, 0.42, 12., 200., 61.).fraction < 0.);
         assert_eq!(open(count - 1, count), 1.);
+    }
+
+    #[test]
+    fn the_default_clip_grows_from_the_chosen_corner_and_fades_in_before_it_finishes() {
+        assert_eq!([frame_count(0.25, 0), frame_count(0.001, 0)], [31, 2]);
+        let shape = ControlRect { x: 10., y: 20., width: 200., height: 100. };
+        let at = |i| {
+            let r = reveal(i, 31, shape, false, true, false, ControlRect::default());
+            (r.fraction, r.rect.menu_rect(), r.opacity)
+        };
+        assert_eq!(at(0), (0., MenuRect::new(110., 20., 100., 30.), 0.));
+        let (fraction, rect, opacity) = at(9);
+        assert_eq!((fraction, opacity), (0.3, 1.));
+        assert!((rect.width() - 186.60254).abs() <= 1e-5 && (rect.height() - 82.17492).abs() <= 1e-5);
+        assert_eq!(at(30).1, shape.menu_rect());
+    }
+
+    #[test]
+    fn a_document_clip_keeps_its_limits_and_ends_complete() {
+        let one = [1.; 4];
+        for (frames, band, valid) in [
+            (vec![one; 120], 0., true),
+            (vec![one; 120], 1., true),
+            (vec![one; 121], 0.25, false),
+            (vec![one], 0.25, false),
+            (vec![one, [1., 1.1, 1., 1.], one], 0.25, false),
+            (vec![one, [1., 1., 1., -0.1], one], 0.25, false),
+            (vec![one, [1., 1., 1., 0.9]], 0.25, false),
+            (vec![one, one], 1.1, false),
+        ] {
+            assert_eq!(reveal_valid(frames.as_flattened(), band), valid, "{} {band}", frames.len());
+        }
+        assert_eq!(frame_count(0.25, 120), 120);
     }
 }
 
@@ -1025,9 +1239,48 @@ mod levels_tests {
     }
     #[test]
     fn separators_are_only_between_groups() {
-        let mut kept = [0; 7];
-        assert!(purify(&[1, 0, 1, 1, 0, 1, 1], &mut kept));
-        assert_eq!(kept, [0, 1, 1, 0, 1, 0, 0]);
+        for (rows, expected) in [
+            (&[1, 0, 1, 1, 0, 1, 1][..], &[0, 1, 1, 0, 1, 0, 0][..]),
+            (&[1, 0, 1, 1, 0, 1], &[0, 1, 1, 0, 1, 0]),
+            (&[1, 1], &[0, 0]),
+        ] {
+            let mut kept = vec![0; rows.len()];
+            assert!(purify(rows, &mut kept));
+            assert_eq!(kept, expected);
+        }
+    }
+    #[test]
+    fn arrows_skip_inert_rows_and_wrap_only_through_enabled_ones() {
+        let rows = [6, 4, 5, 0, 4];
+        for (from, forward, wrap, to) in [
+            (-1, true, false, 1),
+            (1, true, false, 3),
+            (4, true, false, 4),
+            (1, false, false, 1),
+            (1, true, true, 4),
+            (4, true, true, 1),
+            (1, false, true, 4),
+        ] {
+            assert_eq!(step(&rows, from, forward, wrap), to, "{from} {forward} {wrap}");
+        }
+        assert_eq!(step(&[6, 0, 5], -1, true, true), -1);
+    }
+    #[test]
+    fn a_key_runs_the_last_enabled_match_and_return_the_first_leaf() {
+        for (rows, kind, selected, repeat, plain, row) in [
+            (&[68, 68][..], 2, -1, false, true, 1),
+            (&[68, 64], 2, -1, false, true, 0),
+            (&[64], 2, -1, false, true, -1),
+            (&[64, 76, 68, 68], 4, 3, false, false, 2),
+            (&[64, 76, 68, 68], 4, 3, true, false, -1),
+            (&[4], 4, 0, false, false, -1),
+            (&[12], 4, 0, false, true, 0),
+            (&[12], 4, 1, false, true, -1),
+            (&[12, 68], 4, 0, false, true, 1),
+            (&[12, 68], 4, 0, true, true, -1),
+        ] {
+            assert_eq!(match_index(rows, kind, selected, repeat, plain), row, "{rows:?} {selected}");
+        }
     }
 }
 

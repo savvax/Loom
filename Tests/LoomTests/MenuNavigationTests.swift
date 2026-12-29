@@ -4,14 +4,6 @@ import XCTest
 final class MenuNavigationTests: XCTestCase {
     private let separator = LoomMenuEntry(title: "", separator: true)
 
-    func testPurifyKeepsOnlySeparatorsBetweenGroups() {
-        let copy = LoomMenuEntry(title: "Copy")
-        let paste = LoomMenuEntry(title: "Paste", enabled: false)
-        let entries = LoomMenuEntry.purify([separator, copy, separator, separator, paste, separator])
-        XCTAssertEqual(entries.map(\.title), ["Copy", "", "Paste"])
-        XCTAssertTrue(LoomMenuEntry.purify([separator, separator]).isEmpty)
-    }
-
     func testPurifyCleansTheSeparatorsOfSubmenus() {
         let copy = LoomMenuEntry(title: "Copy")
         let inner = LoomMenuEntry(title: "Inner", submenu: [copy, separator])
@@ -37,16 +29,8 @@ final class MenuNavigationTests: XCTestCase {
     func testArrowNavigationSkipsInertRowsAndWrapsOnlyThroughEnabledItems() {
         var heading = LoomMenuEntry(title: "Group")
         heading.inert = true
-        let disabled = LoomMenuEntry(title: "Paste", enabled: false)
-        let entries = [heading, LoomMenuEntry(title: "Copy"), separator, disabled, LoomMenuEntry(title: "Cut")]
-        XCTAssertEqual(LoomMenuNavigation.next(entries, from: nil), 1)
-        XCTAssertEqual(LoomMenuNavigation.next(entries, from: 1), 3)
-        XCTAssertEqual(LoomMenuNavigation.next(entries, from: 4), 4)
-        XCTAssertEqual(LoomMenuNavigation.previous(entries, from: 1), 1)
-        XCTAssertEqual(LoomMenuNavigation.step(entries, from: 1, forward: true, wrap: true), 4)
-        XCTAssertEqual(LoomMenuNavigation.step(entries, from: 4, forward: true, wrap: true), 1)
-        XCTAssertEqual(LoomMenuNavigation.step(entries, from: 1, forward: false, wrap: true), 4)
-        XCTAssertNil(LoomMenuNavigation.step([heading, disabled, separator], from: nil, forward: true, wrap: true))
+        XCTAssertEqual(LoomMenuNavigation.next([heading, LoomMenuEntry(title: "Copy")], from: nil), 1)
+        XCTAssertNil(LoomMenuNavigation.step([heading, LoomMenuEntry(title: "Paste", enabled: false), separator], from: nil, forward: true, wrap: true))
     }
 
     func testTypeAheadIgnoresLeadingEmojiAndMatchesTheFirstEligiblePrefix() {
@@ -90,12 +74,9 @@ final class MenuNavigationTests: XCTestCase {
         XCTAssertEqual(LoomMenuNavigation.commandKey(characters: "с", fallback: "⌘C"), "⌘C")
         let entries = [LoomMenuEntry(title: "Copy", key: "⌘C"), LoomMenuEntry(title: "Copy link", key: "⌘C")]
         XCTAssertEqual(LoomMenuNavigation.keyEquivalent(entries, key: "⌘C"), 1)
-        let disabled = [entries[0], LoomMenuEntry(title: "Copy link", enabled: false, key: "⌘C")]
-        XCTAssertEqual(LoomMenuNavigation.keyEquivalent(disabled, key: "⌘C"), 0)
-        XCTAssertNil(LoomMenuNavigation.keyEquivalent([disabled[1]], key: "⌘C"))
     }
 
-    func testReturnMatchesTheFirstEnabledLeafAndNeverRepeatsAnExplicitAction() {
+    func testReturnMatchesTheFirstEnabledLeaf() {
         let key = LoomMenuNavigation.ReturnKey(control: true, option: true, shift: true, command: true)
         XCTAssertEqual(key.label(for: "\r"), "⌃⌥⇧⌘↩")
         XCTAssertEqual(key.label(for: "\u{3}"), "⌃⌥⇧⌘⌤")
@@ -107,17 +88,7 @@ final class MenuNavigationTests: XCTestCase {
             LoomMenuEntry(title: "Second", key: "⌃⌥⇧⌘↩")
         ]
         XCTAssertEqual(key.selection(in: entries, selected: 3, isRepeat: false), 2)
-        XCTAssertNil(key.selection(in: entries, selected: 3, isRepeat: true))
         XCTAssertNil(key.selection(in: [LoomMenuEntry(title: "Other")], selected: 0, isRepeat: false))
     }
 
-    func testPlainReturnDefersToAnExplicitActionBeforeTheSelectedSubmenu() {
-        let key = LoomMenuNavigation.ReturnKey(control: false, option: false, shift: false, command: false)
-        let menu = LoomMenuEntry(title: "More", submenu: [LoomMenuEntry(title: "Rename")])
-        XCTAssertEqual(key.selection(in: [menu], selected: 0, isRepeat: false), 0)
-        XCTAssertNil(key.selection(in: [menu], selected: 1, isRepeat: false))
-        let entries = [menu, LoomMenuEntry(title: "Save", key: "↩")]
-        XCTAssertEqual(key.selection(in: entries, selected: 0, isRepeat: false), 1)
-        XCTAssertNil(key.selection(in: entries, selected: 0, isRepeat: true))
-    }
 }

@@ -1,6 +1,6 @@
 #![forbid(unsafe_code)]
 #![allow(non_snake_case)]
-use loom_motion::{Point, Rect, Size, menu::*};
+use loom_motion::{Point, Rect, Size, menu::*, menu_bubble::*};
 fn p(x: f64, y: f64) -> Point {
     Point { x, y }
 }
@@ -180,4 +180,42 @@ fn testAMenuTurnsBackAtTheEdgeOfItsWindow() {
 #[test]
 fn testFlippedTopPanelContentCentersHorizontally() {
     assert_eq!(top_panel_content_frame(r(0., 0., 200., 110.), s(120., 40.), 30., true), r(40., 40., 120., 40.))
+}
+fn bubbles(scale: f64, radius: f64, size: Size) -> Vec<Bubble> {
+    let count = frame_count(duration(), 0);
+    let pill = pill(radius, size.width, size.height);
+    (0..count).map(|i| bubble(open(i, count), i as f64 / (count - 1) as f64, scale, pill, radius)).collect()
+}
+#[test]
+fn testBubbleOvershootsAndSettlesExactlyAtFullSize() {
+    let count = frame_count(duration(), 0);
+    let values = (0..count).map(|i| open(i, count)).collect::<Vec<_>>();
+    assert!((duration() - 1. / 3.).abs() <= 1e-10);
+    assert_eq!([values[0], values[count - 1]], [0., 1.]);
+    assert!((values.into_iter().fold(0., f64::max) - 1.00772).abs() <= 1e-5);
+    assert_eq!([-0.1, 0.175, 0.5].map(opacity), [0., 0.5, 1.])
+}
+#[test]
+fn testBubbleFramesGrowFromTheGivenScaleAndSettleOnTheRestingCorner() {
+    let frames = bubbles(0.4, 12., s(200., 61.));
+    let first = frames[0];
+    assert_eq!(first.fraction, 0.);
+    for (value, expected) in [(first.scale, 0.4), (first.opacity, 0.), (first.radius, 30.)] {
+        assert!((value - expected).abs() <= 1e-6, "{value} {expected}")
+    }
+    assert_eq!(frames.last(), Some(&Bubble { fraction: 1., scale: 1., opacity: 1., radius: 12. }))
+}
+#[test]
+fn testBubbleKeepsTheCornerWhenThePanelIsNoTallerThanItsRounding() {
+    for height in [10., 24., 25.] {
+        assert_eq!(pill(12., 200., height), 12.);
+        assert!(bubbles(0.4, 12., s(200., height)).iter().all(|frame| frame.radius == 12.))
+    }
+    assert!(pill(12., 26., 200.) > 12.)
+}
+#[test]
+fn testAClosedMenuFadesOnceAndIsGone() {
+    assert_eq!([fade(0.), fade(0.2)], [Some(1.), None]);
+    let [early, late] = [0.05, 0.15].map(|time| fade(time).unwrap());
+    assert!(early > late && late > 0.)
 }
