@@ -12631,7 +12631,6 @@ control_calls! {
     fn loom_chain_status(state:scroll::ChainState,time:f64) -> u8 = 0, state.status(time);
     fn loom_chain_route(state:scroll::ChainState,targets:*mut scroll::ChainTarget,count:usize,dx:f64,dy:f64,precise:bool,time:f64) -> scroll::ChainResult = Default::default(),
         lend_written(targets,count,|rows|rows.map_or_else(Default::default,|rows|state.route(rows,dx,dy,precise,time)));
-    fn loom_chain_page(offset:f64,limit:f64,viewport:f64,direction:f64) -> f64 = 0., loom_runtime::controls::chain::Router::page_offset(offset,limit,viewport,direction);
 }
 
 impl Number for scroll::SwipeLabel {}
