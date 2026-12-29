@@ -1921,53 +1921,58 @@ final class TiltShiftPipelines {
 final class TiltShiftPass {
     private(set) var levels: [MTLTexture] = []
     private(set) var pending = false
-    private var targetSize = SIMD2<Int>(0, 0)
+    private var passes: [LoomTiltPass] = []
+    private var planned = (F4.zero, SIMD2<Int>.zero)
     private let pass = MTLRenderPassDescriptor()
 
     init() {
         pass.colorAttachments[0].storeAction = .store
     }
 
+    static func focus(_ value: Value?) -> SIMD3<Float>? {
+        guard let list = value?.asList, list.count == 3 else { return nil }
+        let blur = Scene3DModel.float(list[2], 0)
+        return blur > 0 ? SIMD3(Scene3DModel.float(list[0], 0.5), Scene3DModel.float(list[1], 0.1), blur) : nil
+    }
+
     var textureBytes: Int { levels.reduce(0) { $0 + $1.width * $1.height * 4 } }
 
     func release() {
         levels = []
-        targetSize = .zero
         pending = false
     }
 
-    private func prepare(device: MTLDevice, size: SIMD2<Int>, count: Int) -> Bool {
-        if size != targetSize {
-            levels = []
-            targetSize = size
-        }
-        if levels.count > count { levels.removeLast(levels.count - count) }
-        var w = size.x, h = size.y
-        for k in 0 ..< count {
-            w = (w + 1) / 2
-            h = (h + 1) / 2
-            guard k >= levels.count else { continue }
-            guard let texture = device.sceneTexture(.bgra8Unorm, w, h) else {
+    private func plan(_ focus: F4, size: SIMD2<Int>) {
+        guard planned != (focus, size) else { return }
+        planned = (focus, size)
+        let limit = Int(LOOM_TILT_PASSES)
+        passes = Array(repeating: LoomTiltPass(), count: limit)
+        passes.removeLast(limit - loom_tilt_passes(focus.x, focus.y, focus.z, focus.w, size.x, size.y, &passes, limit))
+    }
+
+    private func prepare(device: MTLDevice) -> Bool {
+        if let level = levels.first, let first = passes.first, level.width != first.width || level.height != first.height { levels = [] }
+        levels.removeLast(max(0, levels.count - passes.count))
+        for next in passes.dropFirst(levels.count) {
+            guard let texture = device.sceneTexture(.bgra8Unorm, next.width, next.height) else {
                 release()
                 return false
             }
             levels.append(texture)
         }
-        return levels.count == count
+        return true
     }
 
-    func encode(_ commands: MTLCommandBuffer, target: MTLTexture, frame: TiltShiftFrame, device: MTLDevice, sampler: MTLSamplerState, wait: Bool) -> Int {
+    func encode(_ commands: MTLCommandBuffer, target: MTLTexture, focus: F4, device: MTLDevice, sampler: MTLSamplerState, wait: Bool) -> Int {
         pending = false
         guard target.usage.contains(.shaderRead), target.pixelFormat == .bgra8Unorm, target.sampleCount == 1 else { return 0 }
-        let effect = frame.effect
-        let sigma = effect.blur * frame.pixelsPerPoint
-        let count = TiltShift3D.levelCount(sigma: sigma, width: target.width, height: target.height)
-        guard count > 0 else { return 0 }
+        plan(focus, size: SIMD2(target.width, target.height))
+        guard !passes.isEmpty else { return 0 }
         guard let pipelines = TiltShiftPipelines.shared(device, wait: wait) else {
             pending = !TiltShiftPipelines.unavailable(on: device)
             return 0
         }
-        guard prepare(device: device, size: SIMD2(target.width, target.height), count: count) else { return 0 }
+        guard prepare(device: device) else { return 0 }
         var calls = 0
         var source = target
         for level in levels {
@@ -1982,8 +1987,8 @@ final class TiltShiftPass {
             calls += 1
             source = level
         }
-        let shape = F4(effect.focus, effect.band, sigma, Float(count))
-        for k in stride(from: count - 1, through: 0, by: -1) {
+        for k in passes.indices.reversed() {
+            var step = passes[k]
             let destination = k == 0 ? target : levels[k - 1]
             pass.colorAttachments[0].texture = destination
             pass.colorAttachments[0].loadAction = .load
@@ -1991,10 +1996,9 @@ final class TiltShiftPass {
             enc.setRenderPipelineState(pipelines.up)
             enc.setFragmentTexture(levels[k], index: 0)
             enc.setFragmentSamplerState(sampler, index: 0)
-            let params: [F4] = [shape, F4(Float(k), k == 0 ? 1 : 0, 0, 0)]
-            enc.setFragmentBytes(params, length: params.count * MemoryLayout<F4>.stride, index: 0)
-            for rows in effect.blurredRows(height: destination.height) {
-                enc.setScissorRect(MTLScissorRect(x: 0, y: rows.lowerBound, width: destination.width, height: rows.count))
+            enc.setFragmentBytes(&step.params, length: MemoryLayout.size(ofValue: step.params), index: 0)
+            for (top, bottom) in [(0, step.top), (step.bottom, destination.height)] where top < bottom {
+                enc.setScissorRect(MTLScissorRect(x: 0, y: top, width: destination.width, height: bottom - top))
                 enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
                 calls += 1
             }
@@ -2367,7 +2371,7 @@ final class SceneRenderer {
         return 1
     }
 
-    func draw(_ scene: Scene3DModel, uniforms: inout Uniforms3D, planes: [F4], clear: MTLClearColor, shadows: Bool, triangleCap: Int, panels: [PanelDraw] = [], snapshot: MTLTexture? = nil, ascii asciiFrame: AsciiFrame? = nil, textureCap: Int = 0, tiltShift: TiltShiftFrame? = nil) -> Bool {
+    func draw(_ scene: Scene3DModel, uniforms: inout Uniforms3D, planes: [F4], clear: MTLClearColor, shadows: Bool, triangleCap: Int, panels: [PanelDraw] = [], snapshot: MTLTexture? = nil, ascii asciiFrame: AsciiFrame? = nil, textureCap: Int = 0, tiltShift: F4? = nil) -> Bool {
         if scene.linear { return drawLinear(scene, uniforms: uniforms, planes: planes, clear: clear, triangleCap: triangleCap, snapshot: snapshot) }
         defer { asciiSets.reset() }
         guard let relay = relayedDrawable(snapshot) else { return false }
@@ -2835,7 +2839,7 @@ final class SceneRenderer {
             calls += asciiRenderer.encode(commands, target: target, config: frame.config, background: frame.background, fogColor: frame.fogColor, time: frame.time, fineRects: frame.fineRects, fineLevel: frame.fineLevel, nodeSets: asciiSets.sets, nodeTints: asciiSets.tints)
         }
         if let tiltShift, let sampler = metal.linearSampler {
-            calls += tiltShiftPass.encode(commands, target: target, frame: tiltShift, device: metal.device, sampler: sampler, wait: snapshot != nil)
+            calls += tiltShiftPass.encode(commands, target: target, focus: tiltShift, device: metal.device, sampler: sampler, wait: snapshot != nil)
         }
         return finish(commands, target: drawable, calls: calls, instances: placed + placedModels, triangles: triangles - fringeTriangles + grassCards * 2, culled: culled)
     }

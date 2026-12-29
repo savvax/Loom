@@ -279,7 +279,7 @@ extension LoomScenePlugin {
             frame?.fineLevel = level
         }
         let targetWidth = snapshot.map { CGFloat($0.width) } ?? r.layer.drawableSize.width
-        let tiltShift = tiltShift.map { TiltShiftFrame(effect: $0, pixelsPerPoint: Float(targetWidth / size.width)) }
+        let tiltShift = tiltShift.map { F4($0, Float(targetWidth / size.width)) }
         r.relaysDrawables = ScenePluginPolicy.relaysDrawables(ticking: stopFrames != nil, clockFps: clockFps)
         let drew = r.draw(scene, uniforms: &uniforms, planes: planes, clear: clear, shadows: shadows, triangleCap: scene.limits.triangles, panels: panels, snapshot: snapshot, ascii: frame, textureCap: scene.limits.textureBytes, tiltShift: tiltShift)
         if drew { stats.draws += 1 }

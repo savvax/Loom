@@ -10,15 +10,10 @@
 #define LOOM_ASCII_COMPOSE 4u
 #define LOOM_ASCII_UNIFORMS 5u
 
-typedef struct { float center, band, blur; } LoomTiltFocus;
-typedef struct { intptr_t top, bottom; } LoomTiltRows;
-LoomTiltFocus loom_tilt_focus(float center, float band, float blur);
-bool loom_tilt_enabled(LoomTiltFocus focus);
-float loom_tilt_sigma(LoomTiltFocus focus, float y, float scale);
-float loom_tilt_ramp(LoomTiltFocus focus, float y);
-LoomTiltRows loom_tilt_rows(LoomTiltFocus focus, intptr_t height);
-float loom_tilt_level(float sigma);
-intptr_t loom_tilt_count(float sigma, intptr_t width, intptr_t height);
+#define LOOM_TILT_PASSES 6
+typedef struct { float params[8]; size_t width, height, top, bottom; } LoomTiltPass;
+size_t loom_tilt_passes(float center, float band, float blur, float scale, size_t width, size_t height,
+                        LoomTiltPass *_Nonnull output, size_t length);
 
 typedef struct { float l, a, b; } LoomAsciiLab;
 LoomAsciiLab loom_ascii_3d_lab(float r, float g, float b, bool linear);

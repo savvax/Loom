@@ -64,7 +64,7 @@ public final class LoomScenePlugin: LoomPage3D {
     public var scene: Scene3DModel { core.scene }
     public internal(set) var container: Element? { get { legacyScene?.container } set { core.container = newValue } }
     var config: SceneConfig3D { get { core.config } set { core.config = newValue } }
-    var tiltShift: TiltShift3D?
+    var tiltShift: SIMD3<Float>?
     var configValue: Value { get { core.configValue } set { core.configValue = newValue } }
     lazy var renderer: SceneRenderer? = Loom3D.headless ? nil : SceneRenderer()
     let hostStorage = ScenePluginHostStorage()
@@ -263,7 +263,7 @@ public final class LoomScenePlugin: LoomPage3D {
     }
 
     func applyConfig(_ v: Value) {
-        tiltShift = TiltShift3D(v.asRecord?["tiltShift"])
+        tiltShift = TiltShiftPass.focus(v.asRecord?["tiltShift"])
         core.applyConfig(v, trust: view?.trust ?? .untrusted, ambientFps: Self.ambientFps) { applyTiming($0) }
         stats.paused = config.paused
         slowFrames = 0

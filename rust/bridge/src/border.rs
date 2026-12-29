@@ -2379,39 +2379,24 @@ extern "C" fn loom_tiled_read(
     })
 }
 
-#[unsafe(no_mangle)]
-extern "C" fn loom_tilt_focus(center: f32, band: f32, blur: f32) -> ascii_3d::tilt::Focus {
-    guard(ascii_3d::tilt::Focus::default(), || ascii_3d::tilt::Focus::new(center, band, blur))
-}
+numbers!(ascii_3d::tilt::Pass);
 
 #[unsafe(no_mangle)]
-extern "C" fn loom_tilt_enabled(focus: ascii_3d::tilt::Focus) -> bool {
-    guard(false, || focus.enabled())
-}
-
-#[unsafe(no_mangle)]
-extern "C" fn loom_tilt_sigma(focus: ascii_3d::tilt::Focus, y: f32, scale: f32) -> f32 {
-    guard(0., || focus.sigma(y, scale))
-}
-
-#[unsafe(no_mangle)]
-extern "C" fn loom_tilt_ramp(focus: ascii_3d::tilt::Focus, y: f32) -> f32 {
-    guard(0., || focus.ramp(y))
-}
-
-#[unsafe(no_mangle)]
-extern "C" fn loom_tilt_rows(focus: ascii_3d::tilt::Focus, height: isize) -> ascii_3d::tilt::Rows {
-    guard(ascii_3d::tilt::Rows::default(), || focus.rows(height))
-}
-
-#[unsafe(no_mangle)]
-extern "C" fn loom_tilt_level(sigma: f32) -> f32 {
-    guard(0., || ascii_3d::tilt::level(sigma))
-}
-
-#[unsafe(no_mangle)]
-extern "C" fn loom_tilt_count(sigma: f32, width: isize, height: isize) -> isize {
-    guard(0, || ascii_3d::tilt::count(sigma, width, height))
+extern "C" fn loom_tilt_passes(
+    center: f32,
+    band: f32,
+    blur: f32,
+    scale: f32,
+    width: usize,
+    height: usize,
+    output: *mut ascii_3d::tilt::Pass,
+    length: usize,
+) -> usize {
+    guard(0, || {
+        lend_written(output, length, |out| {
+            out.map_or(0, |out| ascii_3d::tilt::passes([center, band, blur, scale], [width, height], out))
+        })
+    })
 }
 
 #[unsafe(no_mangle)]

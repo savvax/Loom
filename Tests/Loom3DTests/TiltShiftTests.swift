@@ -15,48 +15,13 @@ final class TiltShiftTests: Loom3DTestCase {
         }
 
         func list(_ values: Double...) -> Value { .list(values.map(Value.double)) }
-        XCTAssertEqual(TiltShift3D(list(0.55, 0.12, 6)), TiltShift3D(focus: 0.55, band: 0.12, blur: 6))
-        XCTAssertEqual(TiltShift3D(list(2, -1, 99)), TiltShift3D(focus: 1, band: 0, blur: 24))
-        XCTAssertEqual(TiltShift3D(.list([.double(.nan), .double(.infinity), .int(5)])), TiltShift3D(focus: 0.5, band: 0.1, blur: 5))
-        XCTAssertNil(TiltShift3D(nil))
-        XCTAssertNil(TiltShift3D(.null))
-        XCTAssertNil(TiltShift3D(.double(6)))
-        XCTAssertNil(TiltShift3D(list(0.5, 0.1)))
-        XCTAssertNil(TiltShift3D(list(0.5, 0.1, 0)), "no blur is off")
-        XCTAssertNil(TiltShift3D(list(0.5, 0.5, 6)), "a band over the whole height blurs nothing")
-
-        let effect = TiltShift3D(focus: 0.625, band: 0.125, blur: 8)
-        for y: Float in [0.5, 0.55, 0.625, 0.7, 0.75] { XCTAssertEqual(effect.ramp(atY: y), 0, "y \(y) is in the sharp band") }
-        XCTAssertEqual(effect.ramp(atY: 0), 1)
-        XCTAssertEqual(effect.ramp(atY: 1), 1)
-        XCTAssertEqual(effect.sigma(atY: 0, pixelsPerPoint: 2), 16)
-        var previous: Float = 0
-        for step in 1...50 {
-            let up = effect.ramp(atY: 0.5 - 0.5 * Float(step) / 50), down = effect.ramp(atY: 0.75 + 0.25 * Float(step) / 50)
-            XCTAssertGreaterThan(up, previous)
-            XCTAssertEqual(up, down, accuracy: 1e-5, "both sides reach full blur at their edge along the same curve")
-            previous = up
-        }
-
-        XCTAssertEqual(TiltShift3D.level(forSigma: 0), 0)
-        XCTAssertEqual(TiltShift3D.level(forSigma: 1), 0.25, accuracy: 1e-5, "half the radius of the first level is a quarter of its variance")
-        XCTAssertEqual(TiltShift3D.level(forSigma: 2), 1, accuracy: 1e-5)
-        XCTAssertEqual(TiltShift3D.level(forSigma: 4.47), 2, accuracy: 1e-4)
-        var level: Float = 0
-        for sigma in stride(from: Float(0.25), through: 70, by: 0.25) {
-            let next = TiltShift3D.level(forSigma: sigma)
-            XCTAssertGreaterThan(next, level)
-            level = next
-        }
-        XCTAssertEqual(TiltShift3D.levelCount(sigma: 0, width: 2200, height: 1400), 0)
-        XCTAssertEqual(TiltShift3D.levelCount(sigma: 1.5, width: 2200, height: 1400), 1)
-        XCTAssertEqual(TiltShift3D.levelCount(sigma: 12, width: 2200, height: 1400), 4)
-        XCTAssertEqual(TiltShift3D.levelCount(sigma: 48, width: 2200, height: 1400), 6)
-        XCTAssertEqual(TiltShift3D.levelCount(sigma: 48, width: 16, height: 40), 3, "levels stop at a few pixels")
-
-        XCTAssertEqual(TiltShift3D(focus: 0.5, band: 0.25, blur: 6).blurredRows(height: 100), [0 ..< 26, 74 ..< 100])
-        XCTAssertEqual(TiltShift3D(focus: 0.25, band: 0.25, blur: 6).blurredRows(height: 100), [0 ..< 1, 49 ..< 100])
-        XCTAssertEqual(TiltShift3D(focus: 0.5, band: 0, blur: 6).blurredRows(height: 10), [0 ..< 10])
+        XCTAssertEqual(TiltShiftPass.focus(list(0.55, 0.12, 6)), [0.55, 0.12, 6])
+        XCTAssertEqual(TiltShiftPass.focus(.list([.double(.nan), .double(.infinity), .int(5)])), [0.5, 0.1, 5])
+        XCTAssertNil(TiltShiftPass.focus(nil))
+        XCTAssertNil(TiltShiftPass.focus(.null))
+        XCTAssertNil(TiltShiftPass.focus(.double(6)))
+        XCTAssertNil(TiltShiftPass.focus(list(0.5, 0.1)))
+        XCTAssertNil(TiltShiftPass.focus(list(0.5, 0.1, 0)), "no blur is off")
     }
 
     private static let source = """
@@ -188,11 +153,10 @@ final class TiltShiftTests: Loom3DTestCase {
         print(String(format: "tiltshift pipelines compile %.1f ms", Double(DispatchTime.now().uptimeNanoseconds - compileStart) / 1e6))
         for (focus, band, blur) in [(0.55, 0.12, 3.0), (0.55, 0.12, 6.0), (0.55, 0.12, 12.0), (0.5, 0.0, 24.0)] {
             let pass = TiltShiftPass()
-            let frame = TiltShiftFrame(effect: TiltShift3D(focus: Float(focus), band: Float(band), blur: Float(blur)), pixelsPerPoint: 2)
             var buffers: [MTLCommandBuffer] = []
             for _ in 0 ..< 120 {
                 guard let commands = s.renderer.metal.queue.makeCommandBuffer() else { continue }
-                _ = pass.encode(commands, target: s.target, frame: frame, device: s.renderer.metal.device, sampler: sampler, wait: true)
+                _ = pass.encode(commands, target: s.target, focus: F4(Float(focus), Float(band), Float(blur), 2), device: s.renderer.metal.device, sampler: sampler, wait: true)
                 commands.commit()
                 buffers.append(commands)
             }
