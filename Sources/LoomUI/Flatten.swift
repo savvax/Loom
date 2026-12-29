@@ -44,41 +44,11 @@ final class FlatLayer: LoomLayer {
     override var contents: Any? {
         get { super.contents }
         set {
-            dropScene()
             super.contents = newValue
             displayedGeneration = newValue == nil ? nil : generation
             (renderer?.hostView as? LoomView)?.invalidateRenderedText()
         }
     }
-
-    #if (DEBUG || LOOM_BENCH) && os(macOS)
-    private var scene: GPUIFlatScene? { didSet { if scene !== oldValue { GPUIMirrorChanges.shared.touch(self, .contents) } } }
-    override var gpuiDrawing: GPUIDrawing? { scene }
-    override var shownContents: AnyObject? { contents as AnyObject? ?? scene }
-
-    private func dropScene() { scene = nil }
-
-    func show(_ ops: [DrawOp], size: CGSize, scale: CGFloat) -> Bool {
-        guard GPUIFlatScene.enabled, shader == nil else { return false }
-        generation += 1
-        if super.contents != nil { super.contents = nil }
-        scene = GPUIFlatScene(ops, size: size, scale: scale, space: rasterSpace)
-        displayedGeneration = generation
-        (renderer?.hostView as? LoomView)?.invalidateRenderedText()
-        return true
-    }
-
-    override func render(in context: CGContext) {
-        guard let scene, let picture = scene.picture else { return super.render(in: context) }
-        LoomLayerTransaction.begin(animated: false)
-        super.contents = picture
-        super.render(in: context)
-        super.contents = nil
-        LoomLayerTransaction.commit()
-    }
-    #else
-    private func dropScene() {}
-    #endif
 
     private(set) var overlays: [FlatLayer?] = []
 
@@ -189,17 +159,6 @@ extension Flattener {
             }
         }
     }
-}
-
-enum BareFlatTextKey: Hashable {
-    static let cache = LoomImageCache<BareFlatTextKey>(byteLimit: 8 << 20, countLimit: 256)
-    #if (DEBUG || LOOM_BENCH) && os(macOS)
-    private static var scenes: [BareFlatTextKey: GPUIFlatScene] = [:]
-
-    static func purgeScenes() {
-        scenes.removeAll(keepingCapacity: true)
-    }
-    #endif
 }
 
 struct FlatImageKey: Hashable {

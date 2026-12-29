@@ -16,14 +16,11 @@ final class CaptureNodePolicyTests: XCTestCase {
         let reusable = Contents()
         let unsupported = Contents()
         let rendered = Contents()
-        let picture = Contents()
-        let cases: [(shown: Contents?, drawn: Contents?, fallback: Contents?, expected: Contents?, calls: [String])] = [
-            (reusable, rendered, picture, reusable, ["canReuse"]),
-            (unsupported, rendered, picture, rendered, ["canReuse", "draw"]),
-            (unsupported, nil, picture, picture, ["canReuse", "draw", "fallback"]),
-            (unsupported, nil, nil, nil, ["canReuse", "draw", "fallback"]),
-            (nil, rendered, picture, picture, ["fallback"]),
-            (nil, rendered, nil, nil, ["fallback"])
+        let cases: [(shown: Contents?, drawn: Contents?, expected: Contents?, calls: [String])] = [
+            (reusable, rendered, reusable, ["canReuse"]),
+            (unsupported, rendered, rendered, ["canReuse", "draw"]),
+            (unsupported, nil, nil, ["canReuse", "draw"]),
+            (nil, rendered, nil, [])
         ]
         for sample in cases {
             var calls: [String] = []
@@ -36,10 +33,6 @@ final class CaptureNodePolicyTests: XCTestCase {
                 draw: {
                     calls.append("draw")
                     return sample.drawn
-                },
-                fallback: {
-                    calls.append("fallback")
-                    return sample.fallback
                 }
             )
             XCTAssertTrue(contents === sample.expected)

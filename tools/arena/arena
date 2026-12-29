@@ -172,14 +172,6 @@ class Suite:
         path.write_text(made.stdout)
         return str(path)
 
-    def environment(self, backend):
-        if backend == "ca":
-            return {**os.environ, "LOOM_BACKEND": "ca"}
-        bundle = os.environ.get("LOOM_GPUI_BUNDLE") or str(self.root / self.config["gpuiBundle"])
-        if not pathlib.Path(bundle).exists():
-            fail(f"no GPUI bundle at {bundle}; run bash Devkit/gpui/build.sh")
-        return {**os.environ, "LOOM_BACKEND": "gpui", "LOOM_GPUI_BUNDLE": bundle}
-
     def execute(self, names, backend, runs, snapshots=None, quick=False):
         if backend == "desktop":
             return {name: self.desktop(name, runs) for name in names}
@@ -198,7 +190,7 @@ class Suite:
                     commands.append(([name], [str(self.binary), "bench", *self.screens(bench), "--runs", str(runs), "--output", f"{folder}/out.json", *fixture, *shots], screen_tracks))
             for members, command, read in commands:
                 pathlib.Path(folder, "out.json").unlink(missing_ok=True)
-                done = subprocess.run(confined(command, self.root), env=self.environment(backend), cwd=self.root, capture_output=True, text=True)
+                done = subprocess.run(confined(command, self.root), cwd=self.root, capture_output=True, text=True)
                 if not pathlib.Path(folder, "out.json").exists():
                     fail(f"{', '.join(members)} did not run\n" + (done.stdout + done.stderr)[-3000:])
                 result.update(read(load(f"{folder}/out.json"), members, backend))
@@ -731,7 +723,7 @@ def main():
 
     def measuring(sub, runs):
         sub.add_argument("benches", nargs="*")
-        sub.add_argument("--backend", choices=["ca", "gpui", "desktop"], default="ca")
+        sub.add_argument("--backend", choices=["ca", "desktop"], default="ca")
         sub.add_argument("--runs", type=int, default=runs)
         sub.add_argument("--json")
         sub.add_argument("--quiet", action="store_true", help="wait until no heavy job runs on this machine")
@@ -749,7 +741,7 @@ def main():
     sub.add_argument("--base", required=True)
     sub.add_argument("--head", default=root)
     sub.add_argument("--records", default=places)
-    sub.add_argument("--auto", type=int, metavar="N", help="first count instructions everywhere, then measure the N benches that moved most (ca and gpui only)")
+    sub.add_argument("--auto", type=int, metavar="N", help="first count instructions everywhere, then measure the N benches that moved most (ca only)")
     sub.add_argument("--keep", help="keep the pictures and both reports here")
     sub = command("compare", lambda o: sys.stdout.write(markdown(compare(load(o.before), load(o.after), records=load(o.records) if pathlib.Path(o.records).exists() else None))), "judge two reports of one machine")
     sub.add_argument("before")

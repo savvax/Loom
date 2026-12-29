@@ -188,9 +188,6 @@ package final class TextBox {
     #if (DEBUG || LOOM_BENCH) && os(macOS) && !LOOM_PORTABLE
     var canReuseWrappedLines = false
     weak var highlightBase: TextBox?
-    var gpuiPlainSpots: GPUIText.PlainSpots?
-    var gpuiText: GPUITextNote?
-    var gpuiPlaced: GPUIText.Placed?
     #endif
     var piece: TextPieceRange?
     var pieceSource: UInt64 = 0

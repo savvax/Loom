@@ -85,8 +85,8 @@ package struct FlatDrawing<Theme: FlatTheme> {
         guard let first = ops.first else { return nil }
         var u = first.rect
         for op in ops.dropFirst() { u = u.union(op.rect) }
-        let aligned = LoomGPUIFlatScenePlan.alignedDrawBounds(minX: u.minX, minY: u.minY, maxX: u.maxX, maxY: u.maxY, scale: scale)
-        let box = CGRect(x: aligned.left, y: aligned.top, width: aligned.width, height: aligned.height)
+        let left = (u.minX * scale).rounded(.down) / scale, top = (u.minY * scale).rounded(.down) / scale
+        let box = CGRect(x: left, y: top, width: (u.maxX * scale).rounded(.up) / scale - left, height: (u.maxY * scale).rounded(.up) / scale - top)
         return (box, ops.map { $0.offsetBy(dx: -box.minX, dy: -box.minY) })
     }
 

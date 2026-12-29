@@ -43,7 +43,6 @@ A target track pays once, when the bench reaches its target. Commits, submission
 
 ```sh
 tools/arena/arena run chat-fling-live                        # JSON on stdout
-bash Devkit/gpui/build.sh && tools/arena/arena run chat-fling-live --backend gpui
 Devkit/desktop/package.sh && tools/arena/arena run chat-fling-live --backend desktop
 git worktree add ../loom-base origin/main
 tools/arena/arena duel --base ../loom-base chat-fling-live   # base, yours, yours, base, then the verdict
@@ -60,7 +59,7 @@ A maintainer comments `/arena`, or `/arena chat-fling-live search-typing`, on yo
 | Platform | Reference machine | State |
 |---|---|---|
 | `macos-ca` (Core Animation) | Mac Studio, M5 Ultra | open |
-| `macos-gpui` | Mac Studio, M5 Ultra | open |
+| `macos-gpui` | none: the Mac draws with Core Animation only | closed, the records stay |
 | `linux-x11`, `linux-wayland` | none that is fixed yet: a shared ARM VM | provisional records |
 | `windows` | none that is fixed yet: a shared ARM VM | provisional records |
 | Android, iOS | none | not open yet |

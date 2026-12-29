@@ -6,7 +6,7 @@ public enum LoomCaches {
 
     public static var textBytes: Int { TextRasterizer.shared.cacheBytes }
     public static var imageBytes: Int {
-        ImageLayer.cache.bytes + ImageLayer.placeholders.bytes + LoomDrawnBox.cache.bytes + FlatImageKey.cache.bytes + BareFlatTextKey.cache.bytes + LoomImagePipeline.cachedBytes
+        ImageLayer.cache.bytes + ImageLayer.placeholders.bytes + LoomDrawnBox.cache.bytes + FlatImageKey.cache.bytes + LoomImagePipeline.cachedBytes
     }
 
     public static func purge() {
@@ -18,11 +18,6 @@ public enum LoomCaches {
         ImageLayer.placeholders.removeAll()
         LoomDrawnBox.cache.removeAll()
         FlatImageKey.cache.removeAll()
-        BareFlatTextKey.cache.removeAll()
-        #if (DEBUG || LOOM_BENCH) && os(macOS)
-        BareFlatTextKey.purgeScenes()
-        GPUIText.purge()
-        #endif
         LoomImagePipeline.purge()
         LoomVectorRender.cache.removeAll()
         LoomIconRaster.shared.removeAll()
@@ -44,11 +39,7 @@ public enum LoomCaches {
     }
 
     static func relievesAllocator(closedLayers: Int) -> Bool {
-        #if (DEBUG || LOOM_BENCH) && os(macOS)
-        return LoomAllocatorRelief.paysOff(closedLayers: closedLayers, drawsWithGPUI: LoomGPUIHost.enabled)
-        #else
-        return LoomAllocatorRelief.paysOff(closedLayers: closedLayers, drawsWithGPUI: false)
-        #endif
+        LoomAllocatorRelief.paysOff(closedLayers: closedLayers)
     }
 
     static func watchMemoryPressure() {

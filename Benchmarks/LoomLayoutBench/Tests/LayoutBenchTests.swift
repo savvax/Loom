@@ -15,7 +15,7 @@ final class LayoutBenchTests: XCTestCase {
 
     func testBaselinesCoverEveryScenario() throws {
         let names = Set(Scenario.all.map(\.name))
-        for baseline in ["work", "ca", "gpui"] {
+        for baseline in ["work", "ca"] {
             XCTAssertEqual(Set(try BenchReport.load(Self.baseline(baseline)).scenarios.keys), names, baseline)
         }
     }
@@ -31,16 +31,6 @@ final class LayoutBenchTests: XCTestCase {
         try check(["--runs", "3"], against: "ca")
     }
 
-    func testMirrorStagesReportEachStageOnItsOwn() {
-        let frames = (1...100).map { FrameSample(copying: Double($0), recording: Double($0) / 10) }
-        XCTAssertEqual(MirrorStages(frames, encodingTimes: (1...60).map(Double.init)).lines("chat still").map { $0.split(separator: " ").joined(separator: " ") }, [
-            "chat still copying 50000.0 95000.0 99000.0",
-            "chat still recording 5000.0 9500.0 9900.0",
-            "chat still encoding 10000.0 55000.0 59000.0 drew 60 of 100 frames",
-        ])
-        XCTAssertNil(MirrorStages(frames, encodingTimes: nil).encodingMicros)
-    }
-
     func testTheWindowOfASceneAddsNoCommit() throws {
         let report = FileManager.default.temporaryDirectory.appendingPathComponent("layout-bench-\(UUID().uuidString).json")
         defer { try? FileManager.default.removeItem(at: report) }
@@ -51,15 +41,6 @@ final class LayoutBenchTests: XCTestCase {
         try process.run()
         process.waitUntilExit()
         XCTAssertEqual(try BenchReport.load(report).scenarios["still-spinner"]?.maxCommitsInFrame, 0)
-    }
-
-    func testAGPUIRunThatDrawsNothingFails() {
-        func result(submissions: Double) -> ScenarioResult {
-            let run = RunRecord(frames: [FrameSample()], counters: RunCounters(submissions: submissions))
-            return ScenarioResult([run], counted: run, settled: nil)
-        }
-        XCTAssertNoThrow(try result(submissions: 1).requireSubmissions(of: "chat"))
-        XCTAssertThrowsError(try result(submissions: 0).requireSubmissions(of: "chat"))
     }
 
     private static func baseline(_ name: String) -> URL { folder.appendingPathComponent("Baselines/\(name).json") }

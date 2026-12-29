@@ -16,7 +16,6 @@ public final class LayoutBench {
     }
 
     public static var isOptimized: Bool { !_isDebugAssertConfiguration() }
-    public static var usesMirror: Bool { LoomBenchDriver.gpuiAvailable }
     private let options: Options
     private let activity = LoomBenchCounters.holdFullSpeed()
 
@@ -41,9 +40,7 @@ public final class LayoutBench {
         }
         let runs = (0..<max(1, options.runs)).map { _ in autoreleasepool { run(scenario, document, probes: !options.warmsUp) } }
         let settled = options.warmsUp && options.paced ? runs.indices.compactMap { _ in autoreleasepool { run(scenario, document, settles: true) }.settled } : nil
-        let result = ScenarioResult(runs, counted: counted ?? runs[0], settled: settled)
-        if Self.usesMirror { try result.requireSubmissions(of: scenario.name) }
-        return result
+        return ScenarioResult(runs, counted: counted ?? runs[0], settled: settled)
     }
 
     public func loop(_ scenario: Scenario, seconds: Double) throws {
@@ -70,14 +67,12 @@ public final class LayoutBench {
             start += Stage.period
             stage.advance(to: start)
             CATransaction.flush()
-            _ = stage.presentMirror()
             _ = MainLoop.shared.run(until: options.paced ? max(start, CACurrentMediaTime() + Stage.period / 2) : 0)
         }
         stage.view.waitForBackgroundWork()
         _ = MainLoop.shared.run(until: CACurrentMediaTime() + 0.02)
 
         let gpu = options.paced && !probes ? GPUClock.milliseconds() : nil
-        _ = stage.takeEncodingTimes()
         let recorder = Recorder(stage.view)
         let meter = ProcessMeter()
         var samples: [FrameSample] = []
@@ -96,10 +91,7 @@ public final class LayoutBench {
         var counters = recorder.finish(frames: options.frames)
         meter.finish(frames: options.frames, into: &counters)
         if let gpu { counters.gpu = max(0, GPUClock.milliseconds() - gpu) / Double(options.frames) }
-        let encodingTimes = stage.takeEncodingTimes()
-        if probes, options.paced { counters.idleSubmissions = idleSubmissions(stage, from: origin + Double(options.frames) * Stage.period) }
-        let settled = counters.idleSubmissions < 0 ? nil : still(stage)
-        return RunRecord(frames: samples, counters: counters, encodingTimes: encodingTimes, still: settled, settled: settles ? settledMemory(stage) : nil)
+        return RunRecord(frames: samples, counters: counters, settled: settles ? settledMemory(stage) : nil)
     }
 
     private func measureFrame(_ stage: Stage, _ scenario: Scenario, _ frame: Int, target: CFTimeInterval, deadline: CFTimeInterval, _ recorder: Recorder) -> FrameSample {
@@ -127,13 +119,6 @@ public final class LayoutBench {
             metered = committing - updated
             CATransaction.flush()
             sample.commit = (CACurrentMediaTime() - committing) * 1000
-            if let pass = stage.presentMirror() {
-                sample.mirror = pass.walk + pass.encode
-                sample.copying = pass.walk
-                sample.recording = pass.encode
-                sample.submit = pass.submit
-                recorder.submitted(pass.submissions)
-            }
         }
         sample.frame = (CACurrentMediaTime() - began - metered) * 1000
         sample.runLoop = MainLoop.shared.run(until: deadline)
@@ -146,33 +131,6 @@ public final class LayoutBench {
         return sample
     }
 
-    private func idleSubmissions(_ stage: Stage, from time: CFTimeInterval) -> Double {
-        let start = time + settle(stage, from: time)
-        guard !stage.playsAtRest, let before = stage.presentMirror()?.submissions else { return -1 }
-        var after = before
-        for frame in 1...60 {
-            stage.advance(to: start + Double(frame) * Stage.period)
-            CATransaction.flush()
-            after = stage.presentMirror()?.submissions ?? after
-            _ = MainLoop.shared.run(until: 0)
-        }
-        return Double(after - before) / 60
-    }
-
-    private func still(_ stage: Stage) -> MirrorStages {
-        let start = stage.now
-        _ = stage.takeEncodingTimes()
-        let samples = (1...options.frames).compactMap { frame -> FrameSample? in
-            let deadline = CACurrentMediaTime() + Stage.period
-            stage.advance(to: start + Double(frame) * Stage.period)
-            CATransaction.flush()
-            let pass = stage.presentMirror()
-            _ = MainLoop.shared.run(until: deadline)
-            return pass.map { FrameSample(copying: $0.walk, recording: $0.encode) }
-        }
-        return MirrorStages(samples, encodingTimes: stage.takeEncodingTimes())
-    }
-
     private func settledMemory(_ stage: Stage) -> SettledMemory {
         let start = stage.now
         var footprints = [LoomBenchCounters.footprintKB() / 1024]
@@ -182,7 +140,6 @@ public final class LayoutBench {
             autoreleasepool {
                 stage.advance(to: start + Double(frame) * Stage.period)
                 CATransaction.flush()
-                _ = stage.presentMirror()
                 _ = MainLoop.shared.run(until: deadline)
             }
             footprints.append(LoomBenchCounters.footprintKB() / 1024)
@@ -234,9 +191,6 @@ final class Recorder {
     private var prepare = 0.0
     private var layerCounts: [(Double, Double)] = []
     private var peak = 0.0
-    private var submissions = 0.0
-    private var maxSubmissions = 0.0
-    private var lastSubmission: Int?
 
     init(_ view: LoomView) {
         self.view = view
@@ -254,13 +208,6 @@ final class Recorder {
     }
 
     static func threadMilliseconds() -> Double { Double(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)) / 1e6 }
-
-    func submitted(_ total: Int) {
-        let count = Double(total - (lastSubmission ?? total - 1))
-        lastSubmission = total
-        submissions += count
-        maxSubmissions = max(maxSubmissions, count)
-    }
 
     func beginFrame() {
         update = 0
@@ -305,8 +252,6 @@ final class Recorder {
         result.effectLayers = layerCounts.map(\.1).max() ?? 0
         result.peakMegabytes = peak
         result.grownMegabytes = max(0, peak - baseFootprint)
-        result.submissions = submissions
-        result.maxSubmissions = maxSubmissions
         return result
     }
 }

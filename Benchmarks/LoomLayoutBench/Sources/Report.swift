@@ -28,8 +28,6 @@ public struct ScenarioResult: Codable {
     public let prepareMs: Spread
     public let commitMs: Spread
     public let runLoopMs: Spread
-    public let mirrorMs: Spread
-    public let submitMs: Spread
     public let commitsPerFrame: Double
     public let maxCommitsInFrame: Double
     public let layers: Double
@@ -45,14 +43,8 @@ public struct ScenarioResult: Codable {
     public let peakMegabytes: Double
     public let grownMegabytes: Double
     public let gpuMsPerFrame: Double
-    public let submissions: Double
-    public let submissionsPerFrame: Double?
-    public let maxSubmissionsInFrame: Double?
-    public let idleSubmissionsPerFrame: Double?
     public let perRun: [RunSummary]?
     public let settled: [SettledMemory]?
-    public let mirrorStages: MirrorStages?
-    public let stillMirrorStages: MirrorStages?
 
     init(_ runs: [RunRecord], counted: RunRecord, settled: [SettledMemory]?) {
         self.settled = settled
@@ -69,8 +61,6 @@ public struct ScenarioResult: Codable {
         prepareMs = Spread(frames.map(\.prepare))
         commitMs = Spread(frames.map(\.commit))
         runLoopMs = Spread(frames.map(\.runLoop))
-        mirrorMs = Spread(frames.map(\.mirror))
-        submitMs = Spread(frames.map(\.submit))
         commitsPerFrame = Spread.rounded(Statistics.mean(counted.frames.map(\.commits)))
         maxCommitsInFrame = counted.frames.map(\.commits).max() ?? 0
         layers = counters.layers
@@ -86,18 +76,7 @@ public struct ScenarioResult: Codable {
         peakMegabytes = Spread.rounded(counters.peakMegabytes)
         grownMegabytes = Spread.rounded(counters.grownMegabytes)
         gpuMsPerFrame = Spread.rounded(counters.gpu)
-        submissions = counters.submissions
-        submissionsPerFrame = Spread.rounded(counted.counters.submissions / Double(max(1, counted.frames.count)))
-        maxSubmissionsInFrame = counted.counters.maxSubmissions
-        idleSubmissionsPerFrame = counted.counters.idleSubmissions < 0 ? nil : Spread.rounded(counted.counters.idleSubmissions)
         perRun = runs.map(RunSummary.init)
-        let encodingTimes = runs.compactMap(\.encodingTimes)
-        mirrorStages = LayoutBench.usesMirror ? MirrorStages(frames, runs: runs.count, encodingTimes: encodingTimes.isEmpty ? nil : encodingTimes.flatMap { $0 }) : nil
-        stillMirrorStages = counted.still
-    }
-
-    func requireSubmissions(of scenario: String) throws {
-        guard submissions > 0 else { throw LayoutBenchError.unavailable("GPUI drew no frame of \(scenario), its window stayed on Core Animation") }
     }
 }
 
@@ -138,13 +117,13 @@ public struct BenchReport: Codable {
         try (encoder.encode(self) + Data("\n".utf8)).write(to: url, options: .atomic)
     }
 
-    public static let header = "scenario                   p50    p95    p99    max  drop | update layout prepar commit rnloop mirror submit (p95) | Minstr p95 | commits layers  peakMB"
+    public static let header = "scenario                   p50    p95    p99    max  drop | update layout prepar commit rnloop (p95) | Minstr p95 | commits layers  peakMB"
 
     public static func line(_ name: String, _ r: ScenarioResult) -> String {
         let label = name.padding(toLength: 22, withPad: " ", startingAt: 0)
-        return label + String(format: " %6.2f %6.2f %6.2f %6.2f %5d | %6.2f %6.2f %6.2f %6.2f %6.2f %6.2f %6.2f       | %10.1f | %7.2f %6.0f %7.0f",
+        return label + String(format: " %6.2f %6.2f %6.2f %6.2f %5d | %6.2f %6.2f %6.2f %6.2f %6.2f       | %10.1f | %7.2f %6.0f %7.0f",
                               r.frameMs.p50, r.frameMs.p95, r.frameMs.p99, r.frameMs.max, r.droppedFrames, r.updateMs.p95, r.layoutMs.p95, r.prepareMs.p95,
-                              r.commitMs.p95, r.runLoopMs.p95, r.mirrorMs.p95, r.submitMs.p95, r.megaInstructions.p95, r.commitsPerFrame, r.layers, r.peakMegabytes)
+                              r.commitMs.p95, r.runLoopMs.p95, r.megaInstructions.p95, r.commitsPerFrame, r.layers, r.peakMegabytes)
     }
 
     private static let ceilings: [(name: String, slack: Double, timed: Bool, read: (ScenarioResult) -> Double)] = [

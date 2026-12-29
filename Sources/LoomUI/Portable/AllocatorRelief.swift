@@ -13,8 +13,8 @@ final class LoomAllocatorRelief {
         self.release = release
     }
 
-    static func paysOff(closedLayers: Int, drawsWithGPUI: Bool) -> Bool {
-        closedLayers >= 100 && !drawsWithGPUI
+    static func paysOff(closedLayers: Int) -> Bool {
+        closedLayers >= 100
     }
 
     func request(after delay: Double) {

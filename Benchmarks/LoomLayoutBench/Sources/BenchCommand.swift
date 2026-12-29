@@ -20,10 +20,9 @@ public struct BenchCommand {
     }
 
     private static let usage = """
-    swift run LoomLayoutBench [--backend ca|gpui] [--scenario name[,name]] [--json out.json] [--compare base.json]
+    swift run LoomLayoutBench [--scenario name[,name]] [--json out.json] [--compare base.json]
                               [--runs 5] [--frames 240] [--check base.json] [--snapshots folder]
                               [--loop seconds] [--work-only] [--unpaced] [--list]
-                              [--present inertia|touches]
     """
 
     private func value(_ name: String) -> String? {
@@ -40,25 +39,15 @@ public struct BenchCommand {
             return 0
         }
         guard LayoutBench.isOptimized || arguments.contains("--work-only") else { return relaunchOptimized() }
-        let backend = value("--backend") ?? "ca"
-        guard ["ca", "gpui"].contains(backend) else { Self.complain(Self.usage); return 2 }
+        guard (value("--backend") ?? "ca") == "ca" else { Self.complain(Self.usage); return 2 }
         do {
-            if let fling = value("--present") { return try presentTimes(fling, backend: backend) }
             let scenarios = try value("--scenario").map { try $0.split(separator: ",").map { try Scenario.named(String($0)) } } ?? Scenario.all
             if arguments.contains("--child") { return try measureChild(scenarios) }
-            return try measureAll(scenarios, backend: backend)
+            return try measureAll(scenarios)
         } catch {
             Self.complain("\(error)")
             return 1
         }
-    }
-
-    private func presentTimes(_ name: String, backend: String) throws -> Int32 {
-        guard let fling = PresentFling(rawValue: name) else { Self.complain(Self.usage); return 2 }
-        if backend == "gpui", !LayoutBench.usesMirror { throw LayoutBenchError.unavailable("the GPUI renderer did not load") }
-        let report = try PresentBench().measure(fling, runs: options.runs)
-        print(String(decoding: try JSONEncoder().encode(report), as: UTF8.self))
-        return 0
     }
 
     private func relaunchOptimized() -> Int32 {
@@ -80,39 +69,30 @@ public struct BenchCommand {
         return process.terminationStatus
     }
 
-    private func environment(for backend: String) throws -> [String: String] {
-        guard backend == "gpui" else { return ["LOOM_BACKEND": "ca"] }
-        let bundle = ProcessInfo.processInfo.environment["LOOM_GPUI_BUNDLE"] ?? Self.packageRoot.appendingPathComponent("Devkit/gpui/target/LoomGPUI.bundle").path
-        guard FileManager.default.fileExists(atPath: bundle) else { throw LayoutBenchError.unavailable("no GPUI bundle at \(bundle): run bash Devkit/gpui/build.sh or set LOOM_GPUI_BUNDLE") }
-        return ["LOOM_BACKEND": "gpui", "LOOM_GPUI_BUNDLE": bundle]
-    }
-
     private func measureChild(_ scenarios: [Scenario]) throws -> Int32 {
         let bench = LayoutBench(options)
-        if value("--backend") == "gpui", !LayoutBench.usesMirror { throw LayoutBenchError.unavailable("the GPUI renderer did not load") }
         if let seconds = value("--loop").flatMap(Double.init) {
             for scenario in scenarios { try bench.loop(scenario, seconds: seconds) }
             return 0
         }
-        var report = Self.report(backend: value("--backend") ?? "ca", options)
+        var report = Self.report(options)
         for scenario in scenarios { report.scenarios[scenario.name] = try bench.measure(scenario) }
         if let path = value("--json") { try report.write(to: URL(fileURLWithPath: path)) }
         return 0
     }
 
-    private func measureAll(_ scenarios: [Scenario], backend: String) throws -> Int32 {
-        let environment = try environment(for: backend)
+    private func measureAll(_ scenarios: [Scenario]) throws -> Int32 {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("loom-layout-bench-\(getpid())")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
-        var report = Self.report(backend: backend, options)
+        var report = Self.report(options)
         var failures: Int32 = 0
         let kept = ["--runs", "--frames", "--snapshots", "--loop"].flatMap { name in value(name).map { [name, $0] } ?? [] } + ["--work-only", "--unpaced"].filter(arguments.contains)
-        print("\(backend), \(options.runs) runs of \(options.frames) frames at \(Stage.framesPerSecond) Hz, load \(String(format: "%.1f", report.machine.load))")
+        print("ca, \(options.runs) runs of \(options.frames) frames at \(Stage.framesPerSecond) Hz, load \(String(format: "%.1f", report.machine.load))")
         print(BenchReport.header)
         for scenario in scenarios {
             let file = folder.appendingPathComponent(scenario.name + ".json")
-            let status = try Self.launch(executable, ["--child", "--backend", backend, "--scenario", scenario.name, "--json", file.path] + kept, environment: environment)
+            let status = try Self.launch(executable, ["--child", "--scenario", scenario.name, "--json", file.path] + kept, environment: [:])
             if value("--loop") != nil { continue }
             guard status == 0, let result = try? BenchReport.load(file).scenarios[scenario.name] else {
                 Self.complain("\(scenario.name) failed with status \(status)")
@@ -123,7 +103,6 @@ public struct BenchCommand {
             print(BenchReport.line(scenario.name, result))
             fflush(stdout)
         }
-        if backend == "gpui", !report.scenarios.isEmpty { print("\n" + report.mirrorStages) }
         if let path = value("--json") { try report.write(to: URL(fileURLWithPath: path)) }
         if let path = value("--compare") { print("\n" + report.comparison(with: try BenchReport.load(URL(fileURLWithPath: path)))) }
         if let path = value("--check") {
@@ -134,12 +113,12 @@ public struct BenchCommand {
         return failures == 0 ? 0 : 1
     }
 
-    private static func report(backend: String, _ options: LayoutBench.Options) -> BenchReport {
+    private static func report(_ options: LayoutBench.Options) -> BenchReport {
         var load = [0.0, 0, 0]
         getloadavg(&load, 3)
         let machine = Machine(model: text("machdep.cpu.brand_string"), cores: ProcessInfo.processInfo.activeProcessorCount, system: ProcessInfo.processInfo.operatingSystemVersionString,
                               load: Spread.rounded(load[0]), scale: Double(NSScreen.main?.backingScaleFactor ?? 1), optimized: LayoutBench.isOptimized)
-        return BenchReport(backend: backend, commit: revision(), machine: machine, runs: options.runs, frames: options.frames)
+        return BenchReport(backend: "ca", commit: revision(), machine: machine, runs: options.runs, frames: options.frames)
     }
 
     private static func text(_ name: String) -> String { output("/usr/sbin/sysctl", ["-n", name]) }

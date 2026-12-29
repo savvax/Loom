@@ -69,9 +69,8 @@ final class AllocatorReliefTests: XCTestCase {
         XCTAssertEqual(bench.released, (101 ... 110).map(Double.init))
     }
 
-    func testOnlyALargeScreenOnCoreAnimationAsksForIt() {
-        XCTAssertTrue(LoomAllocatorRelief.paysOff(closedLayers: 100, drawsWithGPUI: false))
-        XCTAssertFalse(LoomAllocatorRelief.paysOff(closedLayers: 99, drawsWithGPUI: false))
-        XCTAssertFalse(LoomAllocatorRelief.paysOff(closedLayers: 5_000, drawsWithGPUI: true))
+    func testOnlyALargeScreenAsksForIt() {
+        XCTAssertTrue(LoomAllocatorRelief.paysOff(closedLayers: 100))
+        XCTAssertFalse(LoomAllocatorRelief.paysOff(closedLayers: 99))
     }
 }

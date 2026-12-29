@@ -52,7 +52,7 @@ extension CALayer {
         actions = ["bounds": NSNull(), "position": NSNull(), "sublayers": NSNull()]
     }
 
-    @objc var shownContents: AnyObject? { contents as AnyObject? }
+    var shownContents: AnyObject? { contents as AnyObject? }
 }
 
 class LoomMotionLayer: CALayer {
@@ -198,9 +198,6 @@ class LoomLayer: LoomMotionLayer, LoomThemeBoundLayer {
         get { ownerLink?.element }
         set { ownerLink = newValue?.link }
     }
-    #if (DEBUG || LOOM_BENCH) && os(macOS)
-    var gpuiDrawing: GPUIDrawing? { nil }
-    #endif
     final var themeSlot: Int32 = -1
     final var themeBits: ThemeBits = []
     final var animating = false
@@ -1405,7 +1402,6 @@ final class TextLayer: LoomLayer {
     var image: Any? {
         get { (glyphs ?? self).contents }
         set {
-            dropGPUIText()
             dropBands()
             if newValue != nil, rectangularSelectionLayer != nil, glyphs == nil { liftGlyphs(true) }
             if glyphs != nil || !sampledContents { (glyphs ?? self).contents = newValue }
@@ -1417,7 +1413,6 @@ final class TextLayer: LoomLayer {
         let lift = requested || textTrack != nil || (rectangularSelectionLayer != nil && glyphs != nil)
         guard lift != (glyphs != nil) else { return }
         if lift {
-            showGPUIPicture()
             let g = LoomLayer()
             g.anchorPoint = .zero
             g.contentsGravity = contentsGravity
@@ -1465,7 +1460,7 @@ final class TextLayer: LoomLayer {
             }
         }
         LoomLayerTransaction.begin(animated: false)
-        if contents != nil || shownContents != nil || !bands.isEmpty { liftGlyphs(true) }
+        if contents != nil || !bands.isEmpty { liftGlyphs(true) }
         let layer = rectangularSelectionLayer ?? CAShapeLayer()
         if selectsOverTiles {
             let frame = path.isEmpty ? CGRect.zero : path.boundingBoxOfPath
@@ -1521,7 +1516,6 @@ final class TextLayer: LoomLayer {
         LoomLayerTransaction.begin(animated: false)
         generation += 1
         lettersSaved = contents
-        dropGPUIText()
         contents = nil
         live?.isHidden = true
         glyphs?.isHidden = true
@@ -1578,7 +1572,7 @@ final class TextLayer: LoomLayer {
         return true
     }
 
-    var hasGlyphs: Bool { image != nil || shownContents != nil || live != nil || hasTiles || !bands.isEmpty }
+    var hasGlyphs: Bool { image != nil || contents != nil || live != nil || hasTiles || !bands.isEmpty }
 
     static func sameInk(_ a: CGColor, _ b: CGColor) -> Bool {
         let space = LoomRasterSpace.sRGB
@@ -1613,7 +1607,7 @@ final class TextLayer: LoomLayer {
             if let overlay { insertSublayer(l, below: overlay) } else { addSublayer(l) }
             live = l; spareLive = nil
         }
-        dropGPUIText(); dropBands()
+        dropBands()
         if contents != nil { contents = nil }
         if l.contentsScale != contentsScale { l.contentsScale = contentsScale }
         l.updateSelection(rasterSelection, box: box, bounds: bounds, inset: inset, align: align)
@@ -1642,57 +1636,11 @@ final class TextLayer: LoomLayer {
     }
 
     private var wholePicture: CGImage? {
-        #if (DEBUG || LOOM_BENCH) && os(macOS)
-        if let picture = gpuiText?.picture { return picture }
-        #endif
         guard glyphs == nil, bands.contains(where: { !$0.isHidden }) else { return nil }
         return StreamedText.join(bands.compactMap { $0.contents.map { $0 as! CGImage } }, space: renderedKey?.space ?? rasterSpace)
     }
 
-    #if (DEBUG || LOOM_BENCH) && os(macOS)
-    private(set) var gpuiText: GPUIText? { didSet { if gpuiText !== oldValue { GPUIMirrorChanges.shared.touch(self, .contents) } } }
-
-    override var gpuiDrawing: GPUIDrawing? { gpuiText }
-
-    override var shownContents: AnyObject? { contents as AnyObject? ?? gpuiText }
-
-    private func dropGPUIText() { gpuiText = nil }
-
-    private func showGPUIPicture() {
-        guard let text = gpuiText else { return }
-        gpuiText = nil
-        contents = text.picture
-    }
-
-    private func showGPUIText(_ box: TextBox, size: CGSize, scale: CGFloat) -> Bool {
-        guard GPUIText.enabled, rasterSelection == nil, rectangularSelectionLayer == nil, glyphs == nil, shader == nil, !textTrackOnSelf, !sampledContents,
-              (size.height + box.outset.height * 2) * scale <= CGFloat(LoomRuntimeLimits.bitmapSide - 1) else { return false }
-        let plan = TextRasterizer.plan(box, color: color, size: size, scale: scale, inset: inset, align: align, space: rasterSpace, ink: { self.boxInk(box) })
-        if gpuiText != nil, plan.key == renderedKey { return true }
-        guard let text = GPUIText.make(box, color: color, plan: plan, scale: scale, reusing: gpuiText) else {
-            if gpuiText != nil { renderedKey = nil }
-            dropGPUIText()
-            return false
-        }
-        applyGravity(plan.mode)
-        dropLive()
-        dropTiles()
-        dropBands()
-        generation += 1
-        renderedKey = plan.key
-        if contents != nil { contents = nil }
-        gpuiText = text
-        setDisplayedBox(box)
-        return true
-    }
-    #else
-    private func dropGPUIText() {}
-    private func showGPUIPicture() {}
-    private func showGPUIText(_ box: TextBox, size: CGSize, scale: CGFloat) -> Bool { false }
-    #endif
-
     private func dropLive() {
-        dropGPUIText()
         guard let l = live else { return }
         l.removeFromSuperlayer()
         live = nil
@@ -1979,7 +1927,6 @@ final class TextLayer: LoomLayer {
     }
 
     private func showBands(_ drawn: [StreamedText.Band], at origin: CGPoint, scale: CGFloat) {
-        dropGPUIText()
         var shown = bands
         StreamedText.show(drawn, on: self, layers: &shown, at: origin, scale: scale)
         bands = shown
@@ -2102,7 +2049,6 @@ final class TextLayer: LoomLayer {
             return
         }
         if !dust.isEmpty { removeDust() }
-        if showGPUIText(box, size: size, scale: scale) { return }
         if liveSelection || usesLiveBacking(box) {
             if tileWork != nil || hasTiles { dropTiles() }
             invalidateRaster()

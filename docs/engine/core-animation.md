@@ -87,29 +87,6 @@ Resolve support once per device, scale, appearance and accessibility configurati
 | Blur, backdrop, glass | Distinguish item blur from backdrop sampling and named materials. Host decides availability and reduced transparency. | Fall back from glass to supported backdrop blur plus tint, then an opaque theme fill. For content blur use a prepared filtered surface. For concealed content use an opaque cover if filtering fails. Never expose the original. |
 | Other effects | Native masks, paths, gradients, shadows, shaders, particles, portals or scene surfaces. | Expand simple geometry, pre-render complex paint off-thread within a pixel budget, or use a poster/static color. Omit decorative motion first. No dependency on private classes in the model. |
 
-## Test both renderers on a Mac
-
-Every migrated primitive needs a Mac comparison before replacing its old implementation. Use the same Debug app, document, theme, scale, viewport, animation time and input trace for both backends. Select once at launch. With `LOOM_BACKEND` unset or set to `ca`, the app uses Core Animation. `LOOM_BACKEND=gpui` selects GPUI for the mirrored window content. The switch and loader compile only on macOS in Debug builds and in benchmark builds (`LOOM_BENCH=1`), which the [layout bench](../../Benchmarks/LoomLayoutBench/README.md) uses to time both. Any other Release build ignores both variables. iOS uses CA.
-
-From the Loom root, with rustup and Xcode's Metal toolchain installed, build the optional development bundle and run the mirror tests.
-
-```sh
-bash Devkit/gpui/build.sh
-export LOOM_GPUI_BUNDLE="$PWD/Devkit/gpui/target/LoomGPUI.bundle"
-LOOM_BACKEND=gpui swift test --filter 'GPUIMirrorTests'
-```
-
-Launch the Debug Telegram executable directly or set the same variables in its scheme. Supply an absolute path to the locally built bundle. The app never discovers plug-ins in documents or skins.
-
-```sh
-export TG_ISOLATED_PROFILE=loom-ca
-LOOM_BACKEND=gpui "$TELEGRAM_DEBUG_APP/Contents/MacOS/Telegram"
-```
-
-Capture the same window from Telegram with each backend (`tools/tgdev/tgdev windows`, then `tools/tgdev/tgdev shot --window "$ID" -o gpui.png`, relaunch with `LOOM_BACKEND=ca` for `ca.png`) and compare crops as well as the whole window. A blank or fallback frame fails even if most pixels match. Keep the Release before/after gate separate from this Debug backend comparison.
-
-When the bundle is missing or a window gets no GPUI surface, `LoomGPUIHost.returnToPictures` turns GPUI text and flat scenes off and the window goes back to Core Animation.
-
 First engine task is a Linux or Windows prototype. Submit a two-stop gradient and trimmed ellipse from Swift through the C surface, paint at two fixed phases and compare bounds, direction, coverage and close/reopen resource counts with CA. Use a real window or the pinned headless renderer on the target OS. The macOS lane has neither target runtime.
 
 ## Landing order and the iOS rebase

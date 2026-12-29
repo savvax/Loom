@@ -3722,9 +3722,6 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         super.viewDidMoveToWindow()
         if let window { LoomWindowScale.shared.attach(self, to: window) }
         if window != nil { rustPage?.enterWindow() }
-        #if (DEBUG || LOOM_BENCH) && os(macOS)
-        if let window { LoomGPUIHost.attach(window) }
-        #endif
         if window == nil, gestures.pinchMonitor != nil { updatePinchRouting() }
         updateWindowInputMonitor()
         if window == nil, !windowOverlays.isEmpty { closeWindowOverlays() }

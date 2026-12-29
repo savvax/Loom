@@ -42,7 +42,6 @@ extension CGContext {
     }
 }
 extension TextQuote {
-    func drawBar(in ctx: CGContext) { ctx.placeQuote(bar, radius: TextQuoteMetrics.radius, line: bar.width, tint: color, secondary: secondary, tertiary: tertiary) }
     func drawIcon(_ icon: LoomPixelImage, at rect: CGRect, in ctx: CGContext) {
         ctx.placeRaster(in: rect) { w, h in
             var picture = LoomPictureDrawing(size: CGSize(width: w, height: h), scale: 1)

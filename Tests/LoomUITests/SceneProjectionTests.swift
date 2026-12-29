@@ -64,13 +64,11 @@ final class SceneProjectionTests: LoomUITestCase {
             XCTAssertTrue(plane.superlayer === content)
         }
 
-        let mirror = GPUIMirror()
-        let sink = GPUIRecordingSink()
-        let drawn = mirror.frame(root: try XCTUnwrap(view.layer), size: view.bounds.size, scale: 2, time: 1, sink: sink)
-        XCTAssertTrue(drawn.natives.isEmpty)
-        let red = sink.items.compactMap { item -> CGRect? in
-            if case let .quad(quad) = item, quad.fill == 0xFF00_00FF { return quad.rect }
-            return nil
+        let screen = try XCTUnwrap(view.layer)
+        let red = rows.compactMap { row -> CGRect? in
+            guard let plane = view.sceneProjection(of: row.projectedView) else { return nil }
+            let rect = plane.convert(plane.bounds, to: screen)
+            return rect.intersects(screen.bounds) && !plane.isHidden ? rect : nil
         }
         let shown = rows.compactMap { row -> CGRect? in
             let rect = row.view.convert(row.view.bounds, to: view)

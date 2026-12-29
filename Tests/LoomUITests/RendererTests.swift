@@ -679,9 +679,6 @@ final class DrawnTextBoxTests: XCTestCase {
         view.updateNow()
         let darkBg = try XCTUnwrap(solid.backgroundColor)
         XCTAssertNotEqual(lightBg, darkBg)
-
-        LoomCaches.purge()
-        XCTAssertEqual(BareFlatTextKey.cache.count, 0)
     }
 
     func testShadowFollowsCornersSetWithLabelledArguments() throws {

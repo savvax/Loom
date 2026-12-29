@@ -50,24 +50,6 @@ package enum LoomNativeCapture {
     }
 }
 
-package extension LoomBackdropFilters {
-    static func name(_ filter: Any) -> String { (filter as? String) ?? (filter as? CIFilter)?.name ?? "" }
-}
-
-package struct LoomNativeSurface {
-    private let value: IOSurface
-
-    package init?(_ contents: AnyObject) {
-        guard let value = contents as? IOSurface else { return nil }
-        self.value = value
-    }
-
-    package var generation: UInt64 { UInt64(value.seed) + 1 }
-    package var pixels: CGSize { CGSize(width: value.width, height: value.height) }
-
-    package static func imageSize(_ contents: AnyObject) -> CGSize? { (contents as? NSImage)?.size }
-}
-
 package extension NSView {
     var loomHostWindow: LoomHostWindow? { window }
 

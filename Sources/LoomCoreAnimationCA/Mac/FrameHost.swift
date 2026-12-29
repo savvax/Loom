@@ -152,9 +152,6 @@ package enum LoomBackdropFilter {
     package static func colorControls(saturation: CGFloat, brightness: CGFloat) -> NSObject? {
         CIFilter(name: "CIColorControls", parameters: [kCIInputSaturationKey: saturation, kCIInputBrightnessKey: brightness])
     }
-
-    static func name(of filter: Any) -> String? { (filter as? CIFilter)?.name }
-    static func value(of filter: Any, _ key: String) -> Float? { ((filter as? CIFilter)?.value(forKey: key) as? NSNumber)?.floatValue }
 }
 
 public enum LoomAlphaFilter {
@@ -201,11 +198,6 @@ public extension CALayer {
             if #available(macOS 10.15, *) { cornerCurve = newValue ? .continuous : .circular }
         }
     }
-
-    package static let loomContinuousCornerExpansion: CGFloat = {
-        if #available(macOS 10.15, *) { return CALayer.cornerCurveExpansionFactor(.continuous) }
-        return 1
-    }()
 
     func loomCopyCornerCurve(from other: CALayer) {
         if #available(macOS 10.15, *) { cornerCurve = other.cornerCurve }

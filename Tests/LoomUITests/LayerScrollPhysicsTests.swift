@@ -1131,18 +1131,6 @@ final class LayerScrollPhysicsTests: VisibleWindowTestCase {
         XCTAssertLessThan(glide.unused, 4)
     }
 
-    func testWithGPUIAGlideDrawsNothingAhead() throws {
-        GPUIText.enabled = true
-        defer { GPUIText.enabled = false }
-        TextRasterizer.shared.purge()
-        let (view, _) = try makeHistory(names: false, height: 800, underlined: true)
-        let list = try XCTUnwrap(view.runtime.lazyForEaches.first)
-        try flick(view, speed: 12000)
-        let (created, drawn) = rowsOfTheGlide(view, list)
-        XCTAssertGreaterThan(created, 16)
-        XCTAssertGreaterThanOrEqual(drawn, created)
-    }
-
     func testAPictureDrawnAheadNeverOutlivesItsThemeOrWidth() throws {
         let changes: [(String, (LoomView) -> Void)] = [("theme", { $0.theme = .dark }), ("width", { $0.setFrameSize(NSSize(width: 260, height: 400)) }), ("scale", { $0.renderer.scale = 1 })]
         for (label, change) in changes {

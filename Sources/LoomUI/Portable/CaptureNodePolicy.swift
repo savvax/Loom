@@ -15,13 +15,9 @@ enum LoomCaptureNodePolicy {
     static func resolveContents<Contents>(
         _ contents: Contents?,
         canReuse: (Contents) -> Bool,
-        draw: () -> Contents?,
-        fallback: () -> Contents?
+        draw: () -> Contents?
     ) -> Contents? {
-        if let contents {
-            if canReuse(contents) { return contents }
-            if let drawn = draw() { return drawn }
-        }
-        return fallback()
+        guard let contents else { return nil }
+        return canReuse(contents) ? contents : draw()
     }
 }

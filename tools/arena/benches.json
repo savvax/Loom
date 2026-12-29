@@ -1,7 +1,6 @@
 {
  "repository": "TelegramMessenger/Loom",
  "build": {"package": ".", "scratch": ".build/bench", "product": "LoomLayoutBench"},
- "gpuiBundle": "Devkit/gpui/target/LoomGPUI.bundle",
  "fixed": ["Benchmarks/LoomLayoutBench/Sources", "Benchmarks/LoomLayoutBench/Scenes/ProcessMemory.swift", "Benchmarks/LoomLayoutBench/Scenes/SettledMemory.swift", "Devkit/desktop/Sources/LoomDesktop/Bench.swift", "Sources/LoomBenchSupport", "Sources/LoomTools/Developer/Bench.swift", "tools/arena/arena", "tools/arena/benches.json"],
  "paths": ["Sources/LoomCore/", "Sources/LoomUI/", "Sources/LoomCompiler/", "Sources/LoomGeometry/", "Sources/LoomSIMD/", "Sources/LoomAtomic/", "Sources/LoomCoreAnimation/", "Sources/LoomCoreAnimationCA/", "Sources/LoomLayoutPlans/", "Sources/LoomNavigation/", "Devkit/gpui/"],
  "benches": {

@@ -9,10 +9,6 @@ struct FrameSample {
     var layout = 0.0
     var prepare = 0.0
     var commit = 0.0
-    var mirror = 0.0
-    var copying = 0.0
-    var recording = 0.0
-    var submit = 0.0
     var runLoop = 0.0
     var commits = 0.0
     var heapBlocks = 0.0
@@ -20,7 +16,7 @@ struct FrameSample {
     var footprint = 0.0
 
     static let fields: [WritableKeyPath<FrameSample, Double>] = [
-        \.frame, \.cpu, \.instructions, \.update, \.layout, \.prepare, \.commit, \.mirror, \.copying, \.recording, \.submit, \.runLoop, \.commits, \.heapBlocks, \.heapBytes, \.footprint,
+        \.frame, \.cpu, \.instructions, \.update, \.layout, \.prepare, \.commit, \.runLoop, \.commits, \.heapBlocks, \.heapBytes, \.footprint,
     ]
 
     static func medians(_ runs: [[FrameSample]]) -> [FrameSample] {
@@ -45,15 +41,12 @@ struct RunCounters {
     var peakMegabytes = 0.0
     var grownMegabytes = 0.0
     var gpu = 0.0
-    var submissions = 0.0
-    var idleSubmissions = -1.0
-    var maxSubmissions = 0.0
     var megaInstructions = 0.0
     var megaCycles = 0.0
     var millijoules = 0.0
 
     static let fields: [WritableKeyPath<RunCounters, Double>] = [
-        \.evaluations, \.measures, \.textLayouts, \.createdLayers, \.paintedLayers, \.rasterizedTexts, \.layers, \.effectLayers, \.peakMegabytes, \.grownMegabytes, \.gpu, \.submissions,
+        \.evaluations, \.measures, \.textLayouts, \.createdLayers, \.paintedLayers, \.rasterizedTexts, \.layers, \.effectLayers, \.peakMegabytes, \.grownMegabytes, \.gpu,
         \.megaInstructions, \.megaCycles, \.millijoules,
     ]
 
@@ -67,8 +60,6 @@ struct RunCounters {
 public struct RunRecord {
     var frames: [FrameSample]
     var counters: RunCounters
-    var encodingTimes: [Double]?
-    var still: MirrorStages?
     var settled: SettledMemory?
 }
 
