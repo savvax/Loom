@@ -1,8 +1,7 @@
 use crate::{scroll::ControlRect, vectors::LoomVectorPoint};
 use loom_runtime::{
     controls::{
-        Point,
-        step_slider::{Geometry, Lens, Settle, StepSlider},
+        step_slider::{Geometry, Settle, StepSlider},
     },
     layout::box_model::{Insets, Size},
 };
@@ -97,10 +96,6 @@ impl Track {
         Title { title: title.into(), image: image.map_or_else(ControlRect::default, Into::into) }
     }
 
-    pub fn press_area(self) -> ControlRect {
-        self.geometry().press_area().map_or(NOWHERE, Into::into)
-    }
-
     pub fn step_rect(self, index: isize) -> ControlRect {
         self.geometry().step_rects().nth(step(index)).map_or(NOWHERE, Into::into)
     }
@@ -137,17 +132,7 @@ pub struct State {
 pub struct Change {
     state: State,
     accepted: bool,
-    changes: bool,
-    from: f64,
     index: isize,
-}
-
-#[derive(Clone, Copy, Default)]
-#[repr(C)]
-pub struct Pose {
-    start: ControlRect,
-    frame: ControlRect,
-    lifted: bool,
 }
 
 impl From<&StepSlider> for State {
@@ -202,56 +187,8 @@ impl State {
         change
     }
 
-    fn counted(slider: &mut StepSlider, accepted: bool) -> bool {
-        if accepted {
-            slider.current = StepSlider::index(slider.target(), slider.count);
-        }
-        accepted
-    }
-
     pub fn show(self, value: f64, count: isize, changed: bool, time: f64) -> Change {
         self.change(|s, _| s.show(value, step(count), changed, time))
-    }
-
-    pub fn press(self, track: Track, point: LoomVectorPoint, lifts: bool, reduce_motion: bool, time: f64) -> Change {
-        self.change(|s, change| {
-            let from = s.press(Point { x: point.x, y: point.y }, &track.geometry(), lifts, reduce_motion, time);
-            change.from = from.unwrap_or_default();
-            Self::counted(s, from.is_some())
-        })
-    }
-
-    pub fn drag(self, track: Track, x: f64) -> Change {
-        self.change(|s, _| {
-            let moved = s.drag(x, &track.geometry());
-            Self::counted(s, moved)
-        })
-    }
-
-    pub fn release(self, reduce_motion: bool, time: f64) -> Change {
-        self.change(|s, change| {
-            let Some(release) = s.release(reduce_motion, time) else { return false };
-            (change.from, change.index, change.changes) = (release.from, release.index as isize, release.changes);
-            true
-        })
-    }
-
-    pub fn cancel(self) -> Change {
-        self.change(|s, _| s.cancel())
-    }
-
-    pub fn drop_commit(self) -> Change {
-        self.change(|s, _| {
-            s.drop_commit();
-            true
-        })
-    }
-
-    pub fn report(self, index: isize) -> Change {
-        self.change(|s, _| {
-            s.report(index as usize);
-            true
-        })
     }
 
     pub fn nudge(self, delta: isize) -> Change {
@@ -261,38 +198,17 @@ impl State {
             next.is_some()
         })
     }
-
-    pub fn lens(self, installed: bool, reduce_motion: bool, enabled: bool) -> i8 {
-        match self.slider().lens(installed, reduce_motion, || enabled) {
-            Lens::Unchanged => 0,
-            Lens::Remove => 1,
-            Lens::Update => 2,
-        }
-    }
-
-    pub fn pose(self, track: Track, previous: Option<ControlRect>) -> Pose {
-        let pose = self.slider().lens_pose(&track.geometry(), previous.map(Into::into));
-        Pose { start: pose.start.into(), frame: pose.frame.into(), lifted: pose.lifted }
-    }
-}
-
-pub fn settled(from: f64, to: f64, begin: f64, time: f64) -> f64 {
-    Settle { from, to, begin }.position(time)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use loom_runtime::controls::Point;
 
     fn shown(value: f64, count: isize) -> State {
         let change = State::default().show(value, count, false, 0.);
         assert!(change.accepted);
         change.state
-    }
-
-    fn at(track: Track, index: usize) -> LoomVectorPoint {
-        let area = track.press_area();
-        LoomVectorPoint { x: track.geometry().center(index), y: area.y + area.height / 2. }
     }
 
     #[test]
@@ -305,75 +221,24 @@ mod tests {
 
     #[test]
     fn a_state_keeps_every_part_of_the_slider_through_the_border() {
-        let t = track(4, &[]);
-        let pressed = shown(0., 4).press(t, at(t, 2), true, false, 10.);
-        assert!(pressed.accepted);
-        assert_eq!(pressed.from, 0.);
-        let s = pressed.state;
+        let g = track(4, &[]).geometry();
+        let mut slider = shown(0., 4).slider();
+        let point = Point { x: g.center(2), y: g.thumb(2.).y + 10. };
+        assert_eq!(slider.press(point, &g, true, false, 10.), Some(0.));
+        let s = State::from(&slider);
         assert!(s.pressed && s.lifted && s.settles && !s.commits && !s.reports && s.shown);
         assert_eq!((s.current, s.host_current, s.count, s.position), (2, 0, 4, 2.));
         assert_eq!((s.from, s.to, s.begin), (0., 2., 10.));
         let again = State::from(&s.slider());
         assert_eq!((again.current, again.position, again.from, again.to, again.begin), (2, 2., 0., 2., 10.));
-        let released = s.release(false, 11.);
-        assert!(released.accepted && released.changes);
-        assert_eq!((released.index, released.from), (2, 2.));
-        assert!(released.state.commits && !released.state.pressed && !released.state.lifted);
-        assert_eq!((released.state.committed, released.state.until), (2, 11. + 0.42 + 1.));
-        assert!(released.state.slider().held_until() == Some(12.42));
-    }
-
-    #[test]
-    fn a_press_outside_the_track_changes_nothing() {
-        let t = track(4, &[]);
-        let missed = shown(1., 4).press(t, LoomVectorPoint { x: 200., y: -40. }, true, false, 10.);
-        assert!(!missed.accepted);
-        assert!(!missed.state.pressed);
-        assert_eq!(missed.state.current, 1);
-        assert!(!shown(1., 4).drag(t, 100.).accepted);
-        assert!(!shown(1., 4).release(false, 1.).accepted);
-        assert!(!shown(1., 4).cancel().accepted);
-    }
-
-    #[test]
-    fn a_drag_follows_the_pointer_and_a_cancel_returns_to_the_host_value() {
-        let t = track(4, &[]);
-        let pressed = shown(1., 4).press(t, at(t, 3), false, true, 10.).state;
-        assert!(pressed.pressed && !pressed.lifted && !pressed.settles);
-        let g = t.geometry();
-        let dragged = pressed.drag(t, g.center(0) + g.per * 0.25);
-        assert!(dragged.accepted);
-        assert_eq!((dragged.state.position, dragged.state.current), (0.25, 0));
-        let cancelled = dragged.state.cancel();
-        assert!(cancelled.accepted);
-        assert_eq!((cancelled.state.current, cancelled.state.pressed), (1, false));
-    }
-
-    #[test]
-    fn a_press_and_a_drag_stop_at_the_last_step_the_state_was_shown() {
-        let t = track(5, &[]);
-        let pressed = shown(0., 3).press(t, at(t, 4), false, true, 10.);
-        assert!(pressed.accepted);
-        assert_eq!((pressed.state.position, pressed.state.current), (4., 2));
-        let dragged = pressed.state.drag(t, t.geometry().center(3));
-        assert!(dragged.accepted);
-        assert_eq!((dragged.state.position, dragged.state.current), (3., 2));
-        let wide = shown(0., 5).press(track(3, &[]), at(track(3, &[]), 2), false, true, 10.);
-        assert_eq!((wide.state.position, wide.state.current), (2., 2));
-    }
-
-    #[test]
-    fn a_report_and_a_dropped_commit_cross_the_border() {
-        let t = track(4, &[]);
-        let released = shown(0., 4).press(t, at(t, 2), false, true, 10.).state.release(true, 10.).state;
-        assert!(released.commits);
-        let dropped = released.drop_commit();
-        assert!(dropped.accepted && !dropped.state.commits);
-        let reported = released.report(2).state;
-        assert!(reported.reports);
-        assert_eq!(reported.reported, 2);
-        assert_eq!(released.report(-1).state.slider().reported, Some(usize::MAX));
-        assert_eq!(released.report(-1).state.reported, -1);
+        let mut slider = again.slider();
+        let released = slider.release(false, 11.).unwrap();
+        assert_eq!((released.from, released.index, released.changes), (2., 2, true));
+        slider.report(2);
+        let s = State::from(&slider);
+        assert!(s.commits && s.reports && !s.pressed && !s.lifted);
+        assert_eq!((s.committed, s.reported, s.until), (2, 2, 11. + 0.42 + 1.));
+        assert_eq!(s.slider().held_until(), Some(12.42));
     }
 
     #[test]
@@ -386,32 +251,6 @@ mod tests {
         let down = s.nudge(-9);
         assert_eq!((down.accepted, down.index), (true, 0));
         assert!(!State::default().nudge(1).accepted);
-    }
-
-    #[test]
-    fn the_lens_follows_the_slider_rule() {
-        let t = track(4, &[]);
-        let idle = shown(0., 4);
-        assert_eq!(idle.lens(false, false, true), 0);
-        assert_eq!(idle.lens(true, true, true), 1);
-        let pressed = idle.press(t, at(t, 2), true, false, 10.).state;
-        assert_eq!(pressed.lens(false, false, true), 2);
-        assert_eq!(pressed.lens(false, false, false), 1);
-        let rest = t.geometry().thumb(2.);
-        let pose = pressed.pose(t, None);
-        assert!(pose.lifted);
-        assert_eq!((pose.start.x, pose.start.width, pose.frame.width, pose.frame.height), (rest.x, 32., 46., 28.));
-        let from = ControlRect { x: 1., y: 2., width: 3., height: 4. };
-        assert_eq!(pressed.pose(t, Some(from)).start.x, 1.);
-        assert_eq!(idle.pose(t, None).frame.width, 32.);
-    }
-
-    #[test]
-    fn a_settle_is_read_with_its_curve() {
-        assert_eq!(settled(1., 3., 10., 10.), 1.);
-        assert!((settled(1., 3., 10., 10.35) - 3.).abs() < 1e-9);
-        let s = Settle { from: 1., to: 3., begin: 10. };
-        assert_eq!(settled(1., 3., 10., 10.1), s.position(10.1));
     }
 
     fn track(count: isize, markers: &[f64]) -> Track {
@@ -456,9 +295,9 @@ mod tests {
     fn a_count_below_zero_is_an_empty_track() {
         let t = track(-3, &[]);
         assert_eq!(t.count, 0);
-        let area = t.press_area();
+        assert!(t.geometry().press_area().is_none());
+        let area = t.step_rect(0);
         assert!(area.x.is_infinite() && area.y.is_infinite() && area.width == 0. && area.height == 0.);
-        assert!(t.step_rect(0).x.is_infinite());
         assert_eq!(t.geometry().marks(), 0..0);
     }
 

@@ -4,14 +4,9 @@ import LoomCore
 final class StepThumb {
     public let element: Element
     var state = LoomStepSliderState()
-    var waiting: (index: Int, cancel: () -> Void)?
     var lens = ThumbLens()
 
     init(_ element: Element) { self.element = element }
-
-    deinit { stopWaiting() }
-
-    func stopWaiting() { waiting?.cancel(); waiting = nil }
 }
 
 extension Screen {
@@ -28,44 +23,14 @@ extension Screen {
         return LoomStepSliderGeometry.index(of: value, count: e.style.stepCount)
     }
 
-    private func moveLens(_ thumb: StepThumb, from position: CGFloat? = nil) {
-        switch thumb.state.lens(installed: thumb.lens.isInstalled, reduceMotion: reducesMotion, enabled: painter.glass.enabled) {
-        case .unchanged: break
-        case .remove: thumb.lens = ThumbLens()
-        case .update:
-            let track = painter.track(thumb.element)
-            thumb.lens.aim(thumb.state.lensPose(in: track, from: position.map(track.thumbRect)), LoomStepSliderMotion.fade, animated: position != nil, at: clock.now)
-        }
-    }
-
-    func releaseStep(_ e: Element) {
-        guard !e.style.disabled, !isBusy(e) else { return painter.stepThumbs[ObjectIdentifier(e)] = nil }
-        guard let thumb = painter.stepThumbs[ObjectIdentifier(e)], let release = thumb.state.release(reduceMotion: reducesMotion, time: clock.now) else { return }
-        moveLens(thumb, from: release.from)
-        guard release.changes, !drawsRustPage else { return }
-        thumb.waiting = (release.index, clock.schedule(LoomStepSliderMotion.applyDelay) { [weak self, weak thumb] in
-            if let self, let thumb { self.report(thumb) }
-        })
-    }
-
-    private func report(_ thumb: StepThumb) {
-        guard let index = thumb.waiting?.index else { return }
-        thumb.stopWaiting()
-        guard !thumb.element.style.disabled, LoomLazyAnchor.isAttached(thumb.element, in: runtime) else { return }
-        thumb.state.report(index)
-        change(thumb.element, .int(index))
-    }
-
     public func reportSteps() {
         if drawsRustPage && document.nodes.contains(where: { $0.kind == .stepSlider }) { hostedPointer([[.int(11)]], at: .zero, modifiers: 0) }
-        for thumb in painter.stepThumbs.values { report(thumb) }
         for child in nestedScreens { child.reportSteps() }
     }
 
     func chooseStep(_ step: Double, in e: Element) {
         let thumb = stepThumb(e)
         guard let index = thumb.state.step(LoomStepSliderGeometry.index(of: step, count: e.style.stepCount) - thumb.state.current) else { return }
-        thumb.stopWaiting()
         change(e, .int(index))
     }
 }
@@ -98,8 +63,6 @@ extension Painter {
             guard c.t.isMirrored, c.turned(area, { canvas, _ in draw(canvas) }) else { return draw(c) }
         }
         let thumb = stepThumbs[ObjectIdentifier(e)]?.state
-        if thumb?.settle(at: time) != nil { again(1.0 / 60) }
-        if let end = thumb?.heldUntil { again(max(0, end - time)) }
         let position = thumb?.position(at: time) ?? CGFloat(LoomStepSliderGeometry.index(of: s.value, count: s.stepCount))
         let knob = track.thumbRect(at: position), line = track.lineRect, marks = track.marks
         let colors = LoomStepSliderPalette(s, resolve: palette.ink)

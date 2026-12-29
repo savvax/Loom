@@ -422,3 +422,27 @@ fn a_drag_moves_the_thumb_and_track_together_until_release_or_cancel() {
         }
     }
 }
+
+#[test]
+fn the_lens_lifts_from_the_old_place_and_lands_on_the_thumb() {
+    let g = geometry(4, true, 400., 1., 14., 14., &[]);
+    let mut s = shown(1.);
+    let from = g.thumb(1.);
+    assert_eq!(s.lens_pose(&g, None), LensPose { start: from, frame: from, lifted: false });
+    assert_eq!(press(&mut s, 3, false, 1.), Some(1.));
+    let lifted = LensPose { start: from, frame: Geometry::lifted(g.thumb(3.)), lifted: true };
+    assert_eq!(s.lens_pose(&g, Some(from)), lifted);
+}
+
+#[test]
+fn a_drag_far_outside_stops_at_the_end_steps() {
+    let mut s = StepSlider::default();
+    s.show(1., 4, true, 0.);
+    let g = Geometry::new(size(120., 40.), 4, Insets::default(), false, &[], 1.);
+    s.press(Point { x: 60., y: 20. }, &g, false, true, 0.1);
+    assert!(s.drag(1e20, &g));
+    assert_eq!(s.current, 3);
+    assert!(s.drag(-1e20, &g));
+    assert_eq!(s.current, 0);
+    assert_eq!(s.release(true, 0.2).map(|r| r.index), Some(0));
+}

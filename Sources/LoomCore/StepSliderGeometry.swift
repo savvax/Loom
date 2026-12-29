@@ -60,9 +60,7 @@ public struct LoomStepSliderGeometry: Equatable {
     static func rect(_ r: LoomControlRect) -> CGRect { CGRect(x: r.x, y: r.y, width: r.width, height: r.height) }
 
     public var minX: CGFloat { track.minX }
-    package var lineWidth: CGFloat { track.lineWidth }
     public var per: CGFloat { track.per }
-    package var lineEnd: CGFloat { minX + lineWidth }
 
     public var marks: Range<Int> { 0..<loom_step_marks(track) }
 
@@ -75,8 +73,6 @@ public struct LoomStepSliderGeometry: Equatable {
     package func centerX(at position: CGFloat) -> CGFloat { loom_step_center_at(track, position) }
 
     public static func isPassed(_ index: Int, at position: CGFloat) -> Bool { loom_step_passed(index, position) }
-
-    package func remainder(after position: CGFloat) -> CGFloat { loom_step_remainder(track, position) }
 
     public func position(atX x: CGFloat) -> CGFloat { loom_step_position(track, x) }
 
@@ -106,8 +102,6 @@ public struct LoomStepSliderGeometry: Equatable {
     public func thumbRect(at position: CGFloat) -> CGRect { Self.rect(loom_step_thumb(track, position)) }
 
     package func liftedRect(around rest: CGRect) -> CGRect { Self.rect(loom_step_lifted(LoomControlRect(rest))) }
-
-    public var pressArea: CGRect { Self.rect(loom_step_press_area(track)) }
 
     public var stepRects: [CGRect] { (0..<track.count).map { Self.rect(loom_step_rect(track, $0)) } }
 }

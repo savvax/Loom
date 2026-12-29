@@ -12291,7 +12291,6 @@ control_calls! {
     fn loom_step_stride(track:Track) -> isize = 1, track.geometry().stride() as isize;
     fn loom_step_center(track:Track,index:isize) -> f64 = 0., track.geometry().center(step_slider::step(index));
     fn loom_step_center_at(track:Track,position:f64) -> f64 = 0., track.geometry().center_x(position);
-    fn loom_step_remainder(track:Track,position:f64) -> f64 = 0., track.geometry().remainder(position);
     fn loom_step_position(track:Track,x:f64) -> f64 = 0., track.geometry().position(x);
     fn loom_step_line(track:Track) -> ControlRect = Default::default(), track.geometry().line().into();
     fn loom_step_square(track:Track,index:isize) -> ControlRect = Default::default(), track.geometry().square(step_slider::step(index)).into();
@@ -12304,23 +12303,10 @@ control_calls! {
         track.title(index,title,has_image.then_some(image),has_room.then_some(room));
     fn loom_step_thumb(track:Track,position:f64) -> ControlRect = Default::default(), track.geometry().thumb(position).into();
     fn loom_step_lifted(rest:ControlRect) -> ControlRect = rest, Geometry::lifted(rest.into()).into();
-    fn loom_step_press_area(track:Track) -> ControlRect = Default::default(), track.press_area();
     fn loom_step_rect(track:Track,index:isize) -> ControlRect = Default::default(), track.step_rect(index);
     fn loom_step_target(state:State) -> f64 = 0., state.slider().target();
     fn loom_step_place(state:State,time:f64) -> f64 = 0., state.slider().position(time);
-    fn loom_step_settles(state:State,time:f64) -> bool = false, state.slider().settle(time).is_some();
-    fn loom_step_settled(from:f64,to:f64,begin:f64,time:f64) -> f64 = to, step_slider::settled(from,to,begin,time);
-    fn loom_step_lens(state:State,installed:bool,reduce_motion:bool,enabled:bool) -> i8 = 0, state.lens(installed,reduce_motion,enabled);
-    fn loom_step_pose(state:State,track:Track,previous:ControlRect,has_previous:bool) -> step_slider::Pose = Default::default(),
-        state.pose(track,has_previous.then_some(previous));
     fn loom_step_show(state:State,value:f64,count:isize,changed:bool,time:f64) -> Change = state.rejected(), state.show(value,count,changed,time);
-    fn loom_step_press(state:State,track:Track,point:LoomVectorPoint,lifts:bool,reduce_motion:bool,time:f64) -> Change = state.rejected(),
-        state.press(track,point,lifts,reduce_motion,time);
-    fn loom_step_drag(state:State,track:Track,x:f64) -> Change = state.rejected(), state.drag(track,x);
-    fn loom_step_release(state:State,reduce_motion:bool,time:f64) -> Change = state.rejected(), state.release(reduce_motion,time);
-    fn loom_step_cancel(state:State) -> Change = state.rejected(), state.cancel();
-    fn loom_step_drop(state:State) -> Change = state.rejected(), state.drop_commit();
-    fn loom_step_report(state:State,index:isize) -> Change = state.rejected(), state.report(index);
     fn loom_step_nudge(state:State,delta:isize) -> Change = state.rejected(), state.nudge(delta);
 }
 
