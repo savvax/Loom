@@ -605,6 +605,27 @@ final class PortableSlotMotionTests: HeldMotionTestCase {
         XCTAssertFalse(LoomHostMotion.isRunning)
     }
 
+    func testAViewWithoutTimesOfItsOwnLeavesAndSlidesInTheUsualTime() throws {
+        let (view, one) = try hosted(card(".transition(\"none|none\")"))
+        set("top", 100, in: view)
+        XCTAssertEqual(one.shownFrame.minY, 10)
+        pass(0.1)
+        XCTAssertEqual(one.shownFrame.minY, 60, accuracy: 0.5)
+        pass(0.11)
+        XCTAssertEqual(one.shownFrame.minY, 110)
+        XCTAssertFalse(LoomHostMotion.isRunning)
+        set("step", 0, in: view)
+        XCTAssertEqual(one.shownOpacity, 1)
+        pass(0.1)
+        XCTAssertEqual(one.shownOpacity, 0.5, accuracy: 0.001)
+        XCTAssertTrue(one.superview === view)
+        pass(0.11)
+        XCTAssertNil(one.superview)
+        set("step", 1, in: view)
+        XCTAssertEqual(one.shownOpacity, 1)
+        XCTAssertFalse(LoomHostMotion.isRunning)
+    }
+
     func testAMotionControlGetsThePlaceAndTheCurve() throws {
         let (one, _) = hosts()
         let clip = Clip(one)
