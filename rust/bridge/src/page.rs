@@ -35,6 +35,7 @@ pub(crate) mod library;
 mod list_moves;
 mod measurements;
 mod media_slots;
+pub(crate) use media_slots::lifted;
 mod projection;
 mod queries;
 mod pointer;

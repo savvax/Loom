@@ -729,3 +729,116 @@ fn only_the_parts_that_the_page_moves_count_as_moving() {
         assert_eq!(moving(&app), still);
     }
 }
+
+const LIFTS: i64 = 2097152;
+const PHOTO: &str = r#"Media("photo").frame(width: 200, height: 120).id("photo")"#;
+
+fn pill(id: &str, x: i32, y: i32) -> String {
+    format!(r##"Rect().fill("#ff0000").frame(width: 40, height: 18).offset(x: {x}, y: {y}).id("{id}")"##)
+}
+
+fn stack(rows: &str) -> String {
+    format!("ZStack(alignment: .topLeading) {{ {rows} }}")
+}
+
+fn over_media(app: &App) -> Vec<String> {
+    let (drawn, _) = crate::mac_display::slide_tests::raised(app.id, 1.);
+    let pills = with_page_snapshot(app.id, |s| {
+        let all = 0..s.session.instances().len();
+        all.filter_map(|at| {
+            let name = s.layout.id(s.session, s.layout.element(at)?);
+            let frame = crate::mac_display::frame_on_page(&s.layout.layout.tree, s.layout.element(at)?);
+            let pose = |key| s.session.instances()[at].properties.slice(s.session.properties()).unwrap().iter()
+                .find(|p| p.key == key).and_then(|p| s.session.values().double(p.value)).unwrap_or(0.);
+            name.starts_with("pill").then(|| (at as u32, name.to_string(), [frame.x + pose(44) + 5., frame.y + pose(45) + 5.]))
+        }).collect::<Vec<_>>()
+    }).unwrap();
+    pills.into_iter().filter_map(|(at, name, [x, y])| {
+        let is_hit = app.ask(&[Text("foreground"), Double(x), Double(y)]).unwrap() == [1];
+        assert_eq!(drawn.contains(&at), is_hit, "{name} is drawn and clicked in one plane");
+        is_hit.then_some(name)
+    }).collect()
+}
+
+#[test]
+fn content_declared_after_media_in_its_row_is_drawn_and_clicked_above_it() {
+    let row = |rows: &str| format!("ScrollView {{ VStack(alignment: .leading, spacing: 0) {{ {} }} }}", stack(rows));
+    let (a, b) = (pill("pill-a", 150, 90), pill("pill-b", 10, 10));
+    let inner = |modifier: &str| row(&format!("{}{modifier} {b}", stack(&format!("{PHOTO} {a}"))));
+    let late = r#"Media("late").frame(width: 20, height: 20).offset(x: 260, y: 100)"#;
+    let cases: Vec<(String, &[&str])> = vec![
+        (row(&format!("{PHOTO} {a}")), &["pill-a"]),
+        (row(&format!("{a} {PHOTO} {b}")), &["pill-b"]),
+        (row(&format!("{PHOTO} {} {}", pill("pill-a", 200, 0), pill("pill-b", 199, 40))), &["pill-b"]),
+        (row(&format!("{PHOTO}.offset(x: 60, y: 40) {} {}", pill("pill-a", 19, 60), pill("pill-b", 21, 90))), &["pill-b"]),
+        (row(&format!("{}.offset(y: 40) {} {}", stack(PHOTO), pill("pill-a", 0, 23), pill("pill-b", 60, 142))), &["pill-a", "pill-b"]),
+        (row(&format!("{}.offset(y: 40) {} {}", stack(PHOTO), pill("pill-a", 0, 22), pill("pill-b", 60, 160))), &[]),
+        (row(&format!("{PHOTO} if true {{ {a} }} for n in [1] key n {{ {b} }}")), &["pill-a", "pill-b"]),
+        (row(&format!("{PHOTO} {a} {late} {b}")), &["pill-b"]),
+        (row(&format!("{PHOTO} {a} {}", stack(late))), &[]),
+        (row(&format!("{} {}", stack(&format!("{PHOTO} {a}")), stack(late))), &[]),
+        (inner(""), &["pill-a", "pill-b"]),
+        (inner(".opacity(0.5)"), &["pill-b"]),
+        (inner(".pressScale(0.95)"), &["pill-b"]),
+        (inner(".scale(0.9)"), &["pill-b"]),
+        (inner(".rotation(10)"), &["pill-b"]),
+        (inner(".scale(x: 0.9, y: 1)"), &["pill-b"]),
+        (inner(".scale(x: 1, y: 0.9)"), &["pill-b"]),
+        (inner(r#".rotation3D(10, axis: "y")"#), &["pill-b"]),
+        (inner(".transform(matrix: [1, 0, 0, 1, 5, 0])"), &["pill-b"]),
+        (inner(r#".cube(["progress": 0.1, "direction": "right", "settle": false])"#), &["pill-b"]),
+        (row(&format!("{PHOTO} {a} {late}.hidden(true)")), &["pill-a"]),
+        (row(&format!("{PHOTO} {a}.hidden(true) {b}")), &["pill-b"]),
+        (row(&format!(r##"{PHOTO} Spacer().frame(width: 40, height: 18).background("#ff0000").id("pill-a") {b}"##)), &["pill-b"]),
+        (format!("ScrollView {{ ViewThatFits {{ {PHOTO} {a} }} }}"), &[]),
+        (format!("ScrollView {{ List(spacing: 0) {{ for n in [1] key n {{ {} }} }} }}", stack(&format!("{PHOTO} {a}"))), &["pill-a"]),
+        (stack(&format!("ScrollView {{ {} }} {b}", stack(&format!("{PHOTO} {a}")))), &["pill-a"]),
+        (format!("ScrollView {{ {} }}", stack(&format!("ScrollView(.horizontal) {{ {} }}", stack(&format!("{PHOTO} {a}"))))), &[]),
+        (format!("List {{ for n in [1] key n {{ {} }} }}", stack(&format!("{PHOTO} {a}"))), &[]),
+        (stack(&format!("{PHOTO} {a}")), &[]),
+        (row(&format!(r#"Media("layer:photo").frame(width: 200, height: 120) {a}"#)), &[]),
+    ];
+    for (source, expected) in cases {
+        let app = App::open(&source, [300., 400.], LIFTS, 0);
+        assert_eq!(over_media(&app), expected, "{source}");
+        let off = App::open(&source, [300., 400.], 0, 0);
+        assert!(over_media(&off).is_empty(), "{source}");
+    }
+    let raised = App::open(&format!("ScrollView {{ {}.aboveNatives() }}", row(&format!("{PHOTO} {a}"))), [300., 400.], LIFTS, 0);
+    assert!(crate::mac_display::slide_tests::raised(raised.id, 1.).0.is_empty());
+}
+
+#[test]
+fn lifted_content_follows_the_state_and_the_option() {
+    let source = format!("state late = false\nstate faded = false\nScrollView {{ {}.opacity(faded ? 0.5 : 1) }}",
+        stack(&format!(r#"{PHOTO} {} if late {{ Media("late").frame(width: 20, height: 20) }}"#, pill("pill", 20, 20))));
+    let mut app = App::open(&source, [300., 400.], LIFTS, 0);
+    assert_eq!(over_media(&app), ["pill"]);
+    for slot in [0, 1] {
+        for (value, expected) in [(true, &[][..]), (false, &["pill"])] {
+            app.event(&[Int(0), Int(slot), Bool(value)]);
+            app.draw(app.now + 1.);
+            assert_eq!(over_media(&app), expected, "{slot} {value}");
+        }
+    }
+    for (flags, expected) in [(DESKTOP, &[][..]), (DESKTOP | LIFTS, &["pill"])] {
+        let before = with_page_snapshot(app.id, |s| s.revision).unwrap();
+        app.flags = flags;
+        app.draw(app.now + 1.);
+        assert_ne!(with_page_snapshot(app.id, |s| s.revision).unwrap(), before);
+        assert_eq!(over_media(&app), expected);
+    }
+}
+
+#[test]
+fn a_page_without_content_over_media_gets_no_layers_for_it() {
+    let rects = pill("pill-a", 0, 0) + &pill("pill-b", 10, 10);
+    for source in [format!("ScrollView {{ {} }}", stack(&rects)), format!("ScrollView {{ VStack(spacing: 0) {{ {PHOTO} {} }} }}", pill("pill", 0, 0))] {
+        let [off, on] = [0, LIFTS].map(|flags| {
+            let app = App::open(&source, [300., 400.], flags, 0);
+            crate::mac_display::slide_tests::raised(app.id, 1.)
+        });
+        assert_eq!(on, off);
+        assert!(on.0.is_empty());
+    }
+}

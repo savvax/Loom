@@ -632,6 +632,7 @@ pub(super) fn request(id: u64, data: &[u8]) -> LoomBridgeAnswer {
                     let flags: u32 = integer(*list(settings)?.get(5)?)?;
                     live.page.set_flat_tabs(flags & 2048 != 0);
                     live.page.set_tab_motion(flags & 131072 != 0);
+                    live.page.set_lifts_over_media(flags & 2097152 != 0);
                     live.page.set_host_rows(rows);
                     live.page.set_loop_pause(pause);
                     if let Some(names) = host_texts(settings)? {

@@ -2,16 +2,14 @@ import Foundation
 import LoomCore
 
 final class LoomRaisedAnchor {
-    weak var element: Element?, scroll: Element?
+    weak var element: Element?
     weak var source: CALayer?, space: CALayer?
     var offset = CGPoint.zero, origin = CGPoint.zero, clip = CGRect.zero
     var fade: Double = 0, inScroll = false
-    let layer: CALayer
+    let layer = CALayer()
 
-    init(_ e: Element, scroll: Element? = nil) {
+    init(_ e: Element) {
         element = e
-        self.scroll = scroll
-        layer = scroll == nil ? CALayer() : LoomScrollRaisedLayer()
         layer.anchorPoint = .zero
         layer.masksToBounds = true
         layer.actions = ["bounds": NSNull(), "position": NSNull(), "sublayers": NSNull(), "cornerRadius": NSNull(), "opacity": NSNull()]
@@ -23,21 +21,15 @@ final class LoomRaisedAnchor {
     }
 }
 
-final class LoomScrollRaisedLayer: CALayer {}
-
 extension LoomView: LoomRaisedOwner {
     package func takesRaisedPress(at point: CGPoint, in content: CALayer) -> Bool { rustPage?.hitsForeground(point) ?? renderer.raisedHit(point, in: content) }
-    package func takesRaisedPress(at point: CGPoint, over scroll: Element) -> Bool { renderer.scrollRaisedHit(point, scroll: scroll) }
+    package func takesRaisedPress(at point: CGPoint, over scroll: Element) -> Bool { rustPage?.hitsForeground(point) == true }
 }
 
 protocol LoomRaisedLayerHost: LoomEffectHost {
     var raised: [ObjectIdentifier: LoomRaisedAnchor] { get set }
     var lowered: [ObjectIdentifier: LoomRaisedAnchor] { get set }
-    var scrollRaised: [ObjectIdentifier: LoomRaisedAnchor] { get set }
     var raisedHost: (() -> CALayer?)? { get set }
-    var overMedia: LoomOverMediaMarks { get set }
-    var liftsOverMedia: Bool { get }
-    var followsMedia: Bool { get }
     var raisedClipsToRoot: Bool { get set }
     var placements: Int { get set }
 }
@@ -51,55 +43,6 @@ extension LoomRaisedLayerHost {
     private static func frame(of element: Element, in space: CALayer) -> CGRect? {
         guard let layer = element.renderObject as? CALayer, LoomLayerOrder.reaches(layer, space) else { return nil }
         return layer.convert(layer.bounds, to: space)
-    }
-
-    @discardableResult
-    func placeScrollRaised(_ a: LoomRaisedAnchor, animation: Double) -> Bool {
-        guard let e = a.element, let scroll = a.scroll, let space = (scroll.renderObject as? ScrollLayer)?.content,
-              let source = a.source, LoomLayerOrder.reaches(source, space), a.layer.superlayer != nil else { return false }
-        let placement = LoomRaisedPlacement(of: e, at: space.convert(a.offset, from: source), area: Self.raisedScrollBounds(space),
-                                            limit: nil, inScroll: true, until: scroll) { Self.frame(of: $0, in: space) }
-        (a.origin, a.clip) = (placement.origin, placement.visible)
-        let bounds = placement.bounds, position = placement.clip.origin
-        let l = a.layer
-        if l.bounds != bounds { l.bounds = bounds }
-        if l.cornerRadius != placement.cornerRadius { l.cornerRadius = placement.cornerRadius }
-        if l.position != position {
-            let from = l.presentation()?.position ?? l.position
-            l.position = position
-            if animation > 0 {
-                let move = CABasicAnimation("position", from: NSValue(point: from), to: NSValue(point: position), seconds: animation, curve: .init(name: .easeOut))
-                l.add(move, forKey: "position")
-            }
-        }
-        return true
-    }
-
-    func syncScrollRaised(animation: Double) {
-        guard !scrollRaised.isEmpty else { return }
-        LoomLayerTransaction.begin(animated: false)
-        for (id, a) in scrollRaised {
-            if let e = a.element, e.rendered, placeScrollRaised(a, animation: animation) { continue }
-            scrollRaised[id] = nil
-            Self.dropRaised(a.layer, animation: animation, fade: a.fade)
-        }
-        LoomLayerTransaction.commit()
-    }
-
-    func scrollRaisedHit(_ p: CGPoint, scroll: Element) -> Bool { scrollRaised.values.contains { $0.scroll === scroll && $0.isHit(p) } }
-
-    func scrollRaisedFrame(_ l: CALayer, frame: CGRect) -> CGRect? {
-        var x: CALayer? = l
-        while let y = x {
-            if y === root { return nil }
-            if y is LoomScrollRaisedLayer, let a = scrollRaised.values.first(where: { $0.layer === y }) {
-                guard let space = (a.scroll?.renderObject as? ScrollLayer)?.content else { return nil }
-                let r = l.convert(frame, to: a.layer).offsetBy(dx: a.origin.x, dy: a.origin.y)
-                return space.convert(r, to: root)
-            }
-            x = y.superlayer
-        }
-        return nil
     }
 
     func placeRaised(_ a: LoomRaisedAnchor, transaction open: inout Bool) -> Bool {

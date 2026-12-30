@@ -1097,11 +1097,13 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
         [Input::Text("presentation"), owner, x, y] => {
             let identity = identity(page, owner)?;
             let at = instance(page, identity)?;
+            lift(page)?;
             let hit = page.presentation_hit(at, Point { x: number(x)?, y: number(y)? }).ok()??;
             w.put(&identity.to_le_bytes())?;
             w.byte(hit.into())?;
         }
         [Input::Text("foreground"), x, y] => {
+            lift(page)?;
             w.byte(page.foreground_hit(Point { x: number(x)?, y: number(y)? }).ok()?.into())?;
         }
         [Input::Text("takesDrops")] => w.byte(page.takes_drops().ok()?.into())?,
@@ -3468,6 +3470,11 @@ fn write_lent_target(page: &loom_runtime::page::Page<'_>, at: u32, frame: loom_r
 
 pub(super) fn instance(page: &loom_runtime::page::Page<'_>, identity: i64) -> Option<u32> {
     page.snapshot().ok()?.session.instances().iter().position(|item| item.identity.0 == identity as u64).map(|at| at as u32)
+}
+
+fn lift(page: &mut loom_runtime::page::Page<'_>) -> Option<()> {
+    let lifted = super::media_slots::lifted(&page.snapshot().ok()?);
+    page.set_lifted(lifted).ok()
 }
 
 fn identity(page: &loom_runtime::page::Page<'_>, owner: Input<'_>) -> Option<i64> {

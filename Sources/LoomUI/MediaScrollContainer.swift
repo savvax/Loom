@@ -38,25 +38,6 @@ extension LoomView {
         return container
     }
 
-    func syncScrollRaised(animation: Double) {
-        renderer.syncScrollRaised(animation: animation)
-        for container in mediaContainers.values {
-            guard let raised = container.document.raised else { continue }
-            LoomMediaScrollContainerPolicy.syncRaised(
-                scroll: raised.scroll, liveScrolls: renderer.scrollRaised.values.lazy.map(\.scroll),
-                attachedLayer: { scroll -> ScrollLayer? in
-                    guard let layer = scroll.renderObject as? ScrollLayer, layer.superlayer != nil else { return nil }
-                    return layer
-                },
-                place: { scroll, layer in
-                    container.place(frame: mediaContainerFrame(scroll), content: layer.content)
-                    applyContainerScale(container, scroll: scroll)
-                },
-                prune: { container.document.pruneRaised(live: $0) }
-            )
-        }
-    }
-
     func installMediaScrollOverlay(in container: LoomMediaScrollContainer? = nil) {
         guard let overlay = mediaScrollOverlay, let container = mediaContainers.overlayHost(opened: container) else { return }
         container.document.overlay = overlay

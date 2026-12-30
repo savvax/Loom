@@ -1175,6 +1175,10 @@ impl<'doc> Page<'doc> {
         self.host_changed |= std::mem::replace(&mut self.layout.tabs.turns_motion, differs) != differs;
     }
 
+    pub fn set_lifts_over_media(&mut self, lifts: bool) {
+        self.host_changed |= std::mem::replace(&mut self.layout.lifts_over_media, lifts) != lifts;
+    }
+
     pub fn set_loop_pause(&mut self, pause: LoopPause) {
         if self.loop_pause != pause {
             self.loop_pause = pause;
@@ -3098,6 +3102,14 @@ impl<'doc> Page<'doc> {
         let focus = self.interaction.as_ref().and_then(|state| state.controls.focus);
         let nodes = self.layout.access(&self.session, &access::Unattended, focus)?;
         Ok(self.filter_invisible_access(nodes))
+    }
+
+    pub fn set_lifted(&mut self, lifted: crate::hashing::Set<u32>) -> Result<()> {
+        self.sync_controls()?;
+        if let Some(state) = &mut self.interaction {
+            state.view.lifted = lifted;
+        }
+        Ok(())
     }
 
     pub fn foreground_hit(&mut self, point: Point) -> Result<bool> {

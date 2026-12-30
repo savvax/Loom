@@ -441,3 +441,21 @@ fn headings_travelling_together_share_their_raised_plane() {
     }
     assert!(crate::free(id) && crate::free(page));
 }
+
+pub(crate) fn raised(page: u64, scale: f64) -> (Vec<u32>, usize) {
+    let handle = open().id;
+    assert_eq!(present(handle, page, scale, 0, accept), Some(1));
+    let state = crate::find::<Mutex<Presenter>>(handle).unwrap();
+    let state = state.lock().unwrap();
+    let nodes: HashMap<_, _> = state.previous.nodes.iter().map(|(id, node)| (*id, node)).collect();
+    let (mut open, mut found) = (nodes[&super::UPPER_ROOT].children.clone(), Vec::new());
+    while let Some(id) = open.pop() {
+        open.extend(&nodes[&id].children);
+        if nodes[&id].children.is_empty() { found.push(nodes[&id].instance) }
+    }
+    found.sort_unstable();
+    let count = nodes.len();
+    drop(state);
+    assert!(crate::free(handle));
+    (found, count)
+}

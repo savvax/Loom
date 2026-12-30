@@ -60,6 +60,11 @@ pub(super) fn skip(page: &Snapshot<'_, '_>, at: usize) -> bool {
             && text(page.session, at, 29).is_some_and(|source| source.starts_with("layer:"))
 }
 
+pub(crate) fn lifted(page: &Snapshot<'_, '_>) -> loom_runtime::hashing::Set<u32> {
+    if !page.layout.lifts_over_media { return Default::default() }
+    loom_render::planes::over_media(page.session, page.layout, |at| !skip(page, at as usize))
+}
+
 pub(super) fn is_slot(page: &Snapshot<'_, '_>, at: usize) -> bool { ancestry(page, at).is_some() }
 
 pub(super) fn visible_playback(page: &mut Page<'_>, players: &[Input<'_>], viewport: Rect, slide: Option<Scroll>, w: &mut Writer) -> Option<()> {

@@ -71,16 +71,11 @@ class LoomPageLayers: LoomHostedMediaHost, LoomSurfaceHost, LoomTextLayerHost, L
     var raisedHost: (() -> CALayer?)?
     var raisedClipsToRoot = true
     var lowered: [ObjectIdentifier: LoomRaisedAnchor] = [:] { didSet { noteRoutes() } }
-    var scrollRaised: [ObjectIdentifier: LoomRaisedAnchor] = [:] { didSet { noteRoutes() } }
-    var overMedia = LoomOverMediaMarks() { didSet { noteRoutes() } }
-    private(set) var routesRaised = false
     private(set) var hostsLeaveTheirTree = false
 
     private func noteRoutes() {
-        routesRaised = !raised.isEmpty || !scrollRaised.isEmpty || !overMedia.isEmpty
         hostsLeaveTheirTree = !raised.isEmpty || !lowered.isEmpty || !presentations.isEmpty
     }
-    var liftsOverMedia = false
     let followHub = LoomFollowHub()
     private(set) lazy var pausedLayers = NSHashTable<CALayer>.weakObjects()
     var createdSincePause: [CALayer] = []
@@ -128,7 +123,7 @@ class LoomPageLayers: LoomHostedMediaHost, LoomSurfaceHost, LoomTextLayerHost, L
     func blendingGlassRole(_ e: Element) -> LoomBlendingGlassRole {
         let id = ObjectIdentifier(e)
         return LoomBlendingGlassRole(e, in: (hostView as? LoomView)?.runtime.document,
-                                     isRaised: raised[id] != nil || lowered[id] != nil || scrollRaised[id] != nil || lifted === e)
+                                     isRaised: raised[id] != nil || lowered[id] != nil || lifted === e)
     }
 
     var glassMotionPassStart: CFTimeInterval?
@@ -278,7 +273,6 @@ class LoomPageLayers: LoomHostedMediaHost, LoomSurfaceHost, LoomTextLayerHost, L
 
     private func frameInRoot(_ frame: CGRect, in layer: CALayer) -> CGRect {
         if !raised.isEmpty || !lowered.isEmpty, let r = raisedFrame(layer, frame: frame) { return r }
-        if !scrollRaised.isEmpty, let r = scrollRaisedFrame(layer, frame: frame) { return r }
         if LoomShaders.live > 0, let r = shadedFrameInRoot(layer, frame: frame) { return r }
         return layer.convert(frame, to: root)
     }

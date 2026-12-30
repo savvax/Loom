@@ -171,6 +171,7 @@ fn kind(element: Element) -> Kind {
 #[derive(Default)]
 pub struct ControlPage {
     pub(crate) pin_offset: f64,
+    pub(crate) lifted: crate::hashing::Set<u32>,
     host_pins: std::collections::HashMap<crate::identity::InstanceId, PinPosition>,
     host_pin_edges: Vec<(crate::identity::InstanceId, u32, u32)>,
     projected: Vec<(usize, Frame, Option<u32>)>,
@@ -2248,7 +2249,7 @@ impl ControlPage {
             content_poses: &self.content_poses,
         };
         let mut walk = super::hit::HitWalk::default();
-        walk.foreground_hit(&tree, root, point, |i| tree.nodes[i as usize].above_natives)
+        walk.foreground_hit(&tree, root, point, |i| tree.nodes[i as usize].above_natives || self.lifted.contains(&i))
     }
 
     pub fn foreground_hit_where(

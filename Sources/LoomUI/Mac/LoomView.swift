@@ -1503,7 +1503,6 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         if let nativeOrder, !resizeOnly, reordered || nativesFollowPaintOrder { orderNatives(nativeOrder, in: self) }
         defer { nativeOrder = nil }
         var presentedChanged = !resizeOnly
-        if !renderer.scrollRaised.isEmpty || mediaContainers.values.contains(where: { $0.document.raised != nil }) { syncScrollRaised(animation: animation) }
         if !pressedGlass.isEmpty { dropReleasedGlass() }
         for (id, e) in controlElements where nativeKinds.contains(e.kind) {
             if e.kind == .media, rustDeferredLayout, hostsPageMedia || rustPage?.mediaOrder != nil, rustPage?.ownsField(id) != true { continue }
@@ -3323,10 +3322,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     public var retainsFollowedMediaControl: ((LoomNativeControl) -> Bool)?
     public var liftsContentOverMedia = false {
         didSet {
-            guard oldValue != liftsContentOverMedia else { return }
-            renderer.liftsOverMedia = liftsContentOverMedia && LoomOverMediaMark.enabled
-            renderer.overMedia.removeAll()
-            if committed { redrawAll() }
+            if oldValue != liftsContentOverMedia, committed { redrawAll() }
         }
     }
     public var pausesWhenInactive = false {

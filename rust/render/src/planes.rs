@@ -1,8 +1,10 @@
 use loom_runtime::display::{Scene, Step};
-use loom_runtime::hashing::Map;
+use loom_runtime::hashing::{Map, Set};
 use loom_runtime::identity::InstanceId;
-use loom_runtime::layout::tree::Kind;
-use loom_runtime::model::Value;
+use loom_runtime::layout::page::PageLayout;
+use loom_runtime::layout::style::flag;
+use loom_runtime::layout::tree::{Kind, NIL, Tree};
+use loom_runtime::model::{Frame, Value};
 use loom_runtime::session::{EvaluatedProperty, Session};
 use loom_runtime::values::Values;
 use std::ops::Range;
@@ -17,6 +19,11 @@ pub type Hidden = u32;
 const BELOW_NATIVES: u16 = 237;
 const ABOVE_NATIVES: u16 = 201;
 const PAGER: u16 = 192;
+const OFFSETS: [u16; 2] = [44, 45];
+const OPACITY: u16 = 22;
+const SCALES: [u16; 4] = [46, 81, 146, 147];
+const ROTATION: u16 = 47;
+const TRANSFORMS: [u16; 3] = [78, 84, 183];
 
 pub fn splits(key: u16) -> bool {
     matches!(key, BELOW_NATIVES | ABOVE_NATIVES)
@@ -68,6 +75,7 @@ pub struct Planes {
     routes: Vec<u64>,
     known: Map<u32, (usize, Scrolls)>,
     raised: Raised,
+    pub lifted: Set<u32>,
 }
 
 impl Planes {
@@ -99,7 +107,7 @@ impl Planes {
             let props = item.properties.slice(session.properties()).unwrap_or_default();
             let shown = |key| shown(session.values(), props, key);
             if plane == CONTENT || hosted {
-                let above = shown(ABOVE_NATIVES).is_some_and(|value| match scrolls {
+                let above = self.lifted.contains(&index) || shown(ABOVE_NATIVES).is_some_and(|value| match scrolls {
                     Scrolls::No => true,
                     Scrolls::Across => leaves_scrolls(session.values(), value),
                     Scrolls::Down => false,
@@ -115,6 +123,125 @@ impl Planes {
             self.known.insert(index, (plane, scrolls));
         }
         plane
+    }
+}
+
+pub fn over_media(session: &Session<'_>, layout: &PageLayout, media: impl Fn(u32) -> bool) -> Set<u32> {
+    let mut lifted = Set::default();
+    let tree = &layout.layout.tree;
+    let all = session.instances().iter().zip(0..).filter(|(item, _)| item.kind == Kind::Media as u8);
+    let all: Vec<_> = all.filter_map(|(_, at)| Some((at, layout.element(at as usize).filter(|&e| e != NIL)?))).collect();
+    let mut holders = Set::default();
+    for &(_, element) in &all {
+        let mut at = element;
+        while at != NIL && holders.insert(at) {
+            at = tree.n(at).parent;
+        }
+    }
+    let row = Row { session, layout, tree, holders };
+    for (at, element) in all {
+        if media(at) {
+            lifted.extend(row.over(element).into_iter().filter_map(|e| layout.instance(e)));
+        }
+    }
+    lifted
+}
+
+struct Row<'a> {
+    session: &'a Session<'a>,
+    layout: &'a PageLayout,
+    tree: &'a Tree,
+    holders: Set<u32>,
+}
+
+impl Row<'_> {
+    fn over(&self, media: u32) -> Vec<u32> {
+        let mut found = Vec::new();
+        let mut blocker = self.above(media).filter(|&e| !self.keeps_lifted(e)).last();
+        let (mut area, mut current) = (self.placed(media), media);
+        for parent in self.above(media) {
+            let kind = self.tree.n(parent).kind;
+            let siblings = self.tree.children(parent);
+            let later = siblings.iter().position(|&e| e == current).map_or(&[][..], |at| &siblings[at + 1..]);
+            let start = later.iter().rposition(|e| !self.is_hidden(*e) && self.holders.contains(e)).map_or(0, |at| at + 1);
+            if start > 0 {
+                found.clear();
+            }
+            if blocker.is_none() {
+                later[start..].iter().for_each(|&e| self.collect(e, area, &mut found));
+            }
+            if !kind.transparent() {
+                let outer = self.placed(parent);
+                (area.x, area.y) = (area.x + outer.x, area.y + outer.y);
+            }
+            blocker = blocker.filter(|&e| e != parent);
+            current = parent;
+        }
+        if !found.is_empty() && !self.scrolls_down(media) {
+            found.clear();
+        }
+        found
+    }
+
+    fn collect(&self, e: u32, area: Frame, found: &mut Vec<u32>) {
+        let kind = self.tree.n(e).kind;
+        if kind == Kind::Spacer {
+            return;
+        }
+        if kind.transparent() && !self.tree.is_lazy(e) {
+            self.tree.children(e).iter().for_each(|&child| self.collect(child, area, found));
+            return;
+        }
+        let own = self.placed(e);
+        let meets = |at: f64, size: f64, other: f64, others: f64| size > 0. && others > 0. && at < other + others && other < at + size;
+        if meets(own.x, own.width, area.x, area.width) && meets(own.y, own.height, area.y, area.height) {
+            found.push(e);
+        }
+    }
+
+    fn above(&self, e: u32) -> impl Iterator<Item = u32> {
+        let stops = |&e: &u32| !self.tree.is_lazy(e) && !matches!(self.tree.n(e).kind, Kind::Scroll | Kind::HScroll | Kind::List | Kind::HList);
+        self.ancestors(e).take_while(stops)
+    }
+
+    fn ancestors(&self, e: u32) -> impl Iterator<Item = u32> {
+        let parent = |e: u32| Some(self.tree.n(e).parent).filter(|&parent| parent != NIL);
+        std::iter::successors(parent(e), move |&e| parent(e))
+    }
+
+    fn scrolls_down(&self, media: u32) -> bool {
+        let mut around = self.ancestors(media).skip_while(|&e| !matches!(self.tree.n(e).kind, Kind::Scroll | Kind::HScroll | Kind::HList)).peekable();
+        around.peek().is_some_and(|&e| self.tree.n(e).kind == Kind::Scroll)
+            && around.all(|e| shown(self.session.values(), self.props(e), ABOVE_NATIVES).is_none())
+    }
+
+    fn placed(&self, e: u32) -> Frame {
+        let frame = self.tree.n(e).frame;
+        let [x, y] = OFFSETS.map(|key| self.number(e, key, 0.));
+        Frame { x: frame.x + x, y: frame.y + y, ..frame }
+    }
+
+    fn keeps_lifted(&self, e: u32) -> bool {
+        let is_null = |key| self.value(e, key).is_none_or(|value| value == Value::Null);
+        self.number(e, OPACITY, 1.) >= 1. && SCALES.iter().all(|&key| self.number(e, key, 1.) == 1.)
+            && self.number(e, ROTATION, 0.) == 0. && TRANSFORMS.into_iter().all(is_null)
+    }
+
+    fn is_hidden(&self, e: u32) -> bool {
+        self.tree.style(e).has(flag::HIDDEN)
+    }
+
+    fn number(&self, e: u32, key: u16, default: f64) -> f64 {
+        self.value(e, key).and_then(|value| self.session.values().double(value)).filter(|n| n.is_finite()).unwrap_or(default)
+    }
+
+    fn value(&self, e: u32, key: u16) -> Option<Value> {
+        self.props(e).iter().rev().find(|p| p.action.is_none() && p.key == key).map(|p| p.value)
+    }
+
+    fn props(&self, e: u32) -> &[EvaluatedProperty] {
+        let item = self.layout.instance(e).and_then(|at| self.session.instances().get(at as usize));
+        item.and_then(|item| item.properties.slice(self.session.properties())).unwrap_or_default()
     }
 }
 
