@@ -86,8 +86,7 @@ Faces can come from a keyed `for` loop, which is looked through along with its s
 `cornerRadius(n, curve: "drawn")` uses Core Graphics tangent arcs in place of a Core Animation corner, drawing the solid-colour box into its own layer at its laid-out size.
 During size animations, the bitmap keeps its size, pinned to the leading edge and cropped to bounds. Surrounding transparent texels blend edges at fractional positions like a view backing store.
 A background set or changed after the first render (state, theme) repaints the bitmap without reverting to square corners.
-- Such a view is not flattened, except when it holds only text (through `if`/`for` groups), has one radius for all corners, opacity 1, no border and no effect but its shape. Then the fill and the glyphs are drawn into one bitmap in the window's colour space, and boxes with the same colour, radius, size, scale and texts share that bitmap (a 2 MB cache).
-- Otherwise boxes with the same colour, radii, size and scale share one fill bitmap (a 2 MB cache) and the text is a layer over it, so a list of count badges costs one image per distinct badge.
+- Boxes with the same colour, radii, size and scale share one fill bitmap (a 2 MB cache) and the text is a layer over it, so a list of count badges costs one image per distinct badge.
 - Use it for count badges (`cornerRadius(height / 2, curve: "drawn")`) and other boxes whose edges must match a filled Core Graphics path: a Core Animation corner differs from it by up to 26/255 on the edge.
 
 `cornerRadius(n, curve: "path")` (also with per-corner radii) rounds the box with a path instead of a Core Animation layer corner, even when all radii are equal: a solid background is a filled shape layer, a gradient is masked by the path, and with `clip()` the content is clipped by a `CAShapeLayer` mask.

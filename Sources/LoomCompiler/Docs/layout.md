@@ -204,7 +204,7 @@ A visual shift that does not affect layout. Taps, hover, menus, drags, tooltips 
 
 ### scrollPath
 
-After a flick the render server moves the rows, while a view placed from the offset waits for the next update and trembles against them. `.scrollPath(offset:, at:, x:, y:, scale:, opacity:)` names its place at some offsets, and a fling then moves it on the rows' own track:
+After a flick the rows move in every frame, while a view placed from the offset waits for the next update and trembles against them. `.scrollPath(offset:, at:, x:, y:, scale:, opacity:)` names its place at some offsets, and a fling then moves it on the rows' own track:
 
     state y = 0
     ZStack(alignment: .topLeading) {

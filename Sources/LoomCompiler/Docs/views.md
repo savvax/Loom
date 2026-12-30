@@ -62,7 +62,7 @@ A theme image, else an SF Symbol tinted with the foreground colour; without a fr
 - `symbol(size: 18, weight: .semibold)` draws an SF Symbol with `NSImage.SymbolConfiguration(pointSize: 18, weight: .semibold)` at its natural size, centred, shrinking it only when it doesn't fit the frame, then fills it with the foreground colour.
   With an explicit `contentMode` it is drawn once into a bitmap of its natural size in whole pixels, and the mode places that bitmap in the frame the way a layer's contents gravity does: `contentMode("fit")` scales it up or down to fit, filtered like any layer contents.
   Without a `frame` the view is as large as that symbol. Without `size:` the point size is 0.8 of the frame's shorter side and the glyph is scaled to fit. `weight` defaults to the font weight.
-- `symbol(fallback: "icon.optionLock")` draws that theme or asset image instead where the symbol can't be drawn (always below macOS 11, or an unknown name), filled with the symbol's colour; an own `tint` still wins. Rows that flatten their images draw the same bitmap.
+- `symbol(fallback: "icon.optionLock")` draws that theme or asset image instead where the symbol can't be drawn (always below macOS 11, or an unknown name), filled with the symbol's colour; an own `tint` still wins.
 - `symbol(...)` without a `fallback:` draws nothing where the symbol is unavailable, and the view keeps its size; a plain `Image` of an unknown name draws its placeholder dot. `symbolAvailable(name)` (the `stdlib` topic) tells which case it is.
 - `sampling("nearest" / "linear" / "trilinear")` picks how Core Animation filters the bitmap when it is drawn larger or smaller than its pixels; the default is `linear`, as on a plain `CALayer`. `trilinear` adds mipmaps when shrinking. On `Media` it applies to the host's layer.
 - `checkmark("selectedName").selected(on)` overlays a selection checkmark that pops in and out.
@@ -164,4 +164,4 @@ Each drawing is validated and compiled once per `.loomb`. A one-axis `frame`, ev
 - **Size.** Without a `viewBox` a missing width is 300 and a missing height 150, as in browsers. A drawing that reaches outside warns.
 - **Limits.** App and user documents: 50,000 elements, 1,000,000 path points, 256 stops per gradient, nesting 48, `use` depth 8, 8 MB of SVG. Untrusted: 2,000 elements, 40,000 points, 32 stops, nesting 24, `use` depth 4, 256 KB. Expanded `use` copies count as elements. Decoding a `.loomb` checks these limits and every index, range and number again.
 - **Rendering.** Layer mode uses one CAShapeLayer per fill or stroke and a masked CAGradientLayer per gradient. Views share a bounded Core Graphics bitmap cache keyed by size, scale, `currentColor` and tint. Memory pressure purges it.
-  Flattened rows draw `Svg` into their bitmap. `tint(.token)` recolours the whole drawing.
+  `tint(.token)` recolours the whole drawing.

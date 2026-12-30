@@ -58,7 +58,7 @@ External documents enter as UTF-8 `.loom` source and are compiled by the host; c
 | Layout | One pass measures at most 64 times per view, or 16,384 times if that is more, at every trust level; past that a measured view keeps its last size, so the layout is approximate until a later pass stays below the limit |
 | Time | 2 s of continuous evaluation in one burst; after that every expression is `nil` |
 | Native views | 256 text fields and native controls per view |
-| Bitmaps | 8,192 px per side and 16,777,216 px in total for text, symbols and flattened rows |
+| Bitmaps | 8,192 px per side and 16,777,216 px in total for text and symbols |
 | Geometry | Lengths clamped to ±10⁷ pt, NaN ignored, infinity only where it means fill; font sizes up to 1,000 pt |
 | Action locals | 255 per action |
 | Source files | 1 MiB of UTF-8 |

@@ -101,7 +101,7 @@ A document with `onLook` locks the pointer by itself on a click (see `onLook` in
 ### Media hosting
 
 Content the host draws: the host's media factory (`LoomView.media`) turns the name into a native view, for example an animation or a sticker player; the name's format (schemes, suffixes) is the host's. Without a factory, or for a name the factory doesn't know, the box stays empty. The element's `.color(...)` reaches the factory, so a host can tint with it.
-The name can follow state (`Media(playing ? "\(id):play" : "\(id):still")` with `.onHover { playing = hovering }`), and the factory updates the view in place. Rigid; the size comes from `.frame`. Never flattened into a row bitmap.
+The name can follow state (`Media(playing ? "\(id):play" : "\(id):still")` with `.onHover { playing = hovering }`), and the factory updates the view in place. Rigid; the size comes from `.frame`.
 Inside a rounded clipping container (`.cornerRadius(r).clip()`) the view is masked to the container's rounded rect when it reaches a corner, unless the host view has its own layer mask;
 a control that returns true from `clipsToScrollViewport` (default false) is also masked to a horizontal `ScrollView`'s viewport when it crosses its edge, and a click on a masked-away part doesn't reach it.
 A control that draws outside its own frame (an effect that expands over the whole card) returns true from `drawsOutsideFrame` (default false): it is always masked to every clipping ancestor, square ones included, with the container's `curve: "continuous"` corners on macOS 10.15 and later, so whatever it draws stays inside the card's shape;

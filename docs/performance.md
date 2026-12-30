@@ -110,7 +110,7 @@ Layers are created a fixed distance beyond the viewport and a scroll event asks 
 
 ### One Core Animation commit per scroll frame
 
-Every top-level `CATransaction` on the main thread is a separate commit to the render server. While a view's scroll frame clock runs, Loom queues bitmap deliveries (text, flattened rows, images) and idle prefetch passes and applies them at the next frame, before its scroll step, in that frame's one transaction. With no scroll clock running, deliveries apply at once, and nothing new wakes the main thread.
+Every top-level `CATransaction` on the main thread is a separate commit to the render server. While a view's scroll frame clock runs, Loom queues bitmap deliveries (text, images) and idle prefetch passes and applies them at the next frame, before its scroll step, in that frame's one transaction. With no scroll clock running, deliveries apply at once, and nothing new wakes the main thread.
 
 - Host image sources (`LoomImageSource`) that deliver after `loadImage` has returned join the same frame automatically. An image delivered inside `loadImage` (a cached one) applies at once.
 - Host code that changes layers from its own signals while a list scrolls should call `LoomView.performOnScrollFrame(_:)`. It runs the closure at once when no scroll clock runs, inside a frame or off the main thread; otherwise it queues it for the next frame, in order.
@@ -123,7 +123,6 @@ Every top-level `CATransaction` on the main thread is a separate commit to the r
 ### Layers and drawing
 
 - **Static layer tree.** A scroll step moves the scroll layer; rows are created ahead by idle passes and detached in batches, so most frames attach and detach nothing.
-- **Row flattening.** A list row with no live controls (toggle, slider, text field, spinner) or animations is drawn on a background queue into one bitmap. A visible row that changes keeps its old bitmap until the new one is ready, and a recycled layer drops its bitmap so it never shows another row's content.
 - **Parallel synchronous drawing.** Bitmaps that must be in the current frame (first frame, theme switch, rows reached by a fast fling) are collected during the render walk and drawn concurrently before the transaction commits; equal text is drawn once.
 - **Layer economy.** Pure layout containers create no layers, layers are pooled, and culling works on row index windows with hysteresis. In a non-lazy `ScrollView`, culling also reaches down through plain stack and grid containers.
 - **Glass in one pass.** Loom's own Metal glass (`LoomGlassSetup.use(.metal)`) draws the picture under the glass, the glass, its tint, its fill, its rim and the final comparison with that picture in one render pass. Each step reads the colour under it from the GPU's tile memory (`[[color(0)]]`), so no copy is made between the steps and the picture in between is never stored. The levels of the blurred backdrop are rendered straight into the compressed textures, each from the level before it, and one compute pass brings all of them back; without texture compression (Apple M1 and older, macOS before 12.5) all levels are made in one compute pass. A step that reads neighbouring pixels (refracted content, `glassForeground`) needs a stored picture and ends the pass. A GPU that cannot read its framebuffer in a shader keeps one pass per step.
@@ -158,7 +157,7 @@ Caches that hold memory while values keep changing are bounded and are emptied b
 | `ImageLayer` tinted images | 512, 16 MB |
 | Vector rasters | 512, 32 MB |
 | Chart labels (`ChartTextCache`) | 1,024 labels, 8 MB; the least recently used go first |
-| Drawn boxes, flattened drawings, progress paints, toggle knobs | 256 / 2 MB, 256 / 2 MB, 256 / 4 MB, 32 / 1 MB |
+| Drawn boxes, progress paints, toggle knobs | 256 / 2 MB, 256 / 4 MB, 32 / 1 MB |
 
 Purging also drops the shared spinner frame sets and wallpaper stills and transitions. Layers that are already displaying an image keep it until their contents change.
 
@@ -169,7 +168,6 @@ A `Text` that shows a new string on every update fills the text caches up to the
 ## Rules and pitfalls
 
 - Write constant modifiers before dynamic ones in repeated rows, so the constant prefix is shared.
-- Keep list rows static where you can: live controls, running animations and watched images keep a row from being flattened into one bitmap.
 - A `Text` that produces a new string on every update in many rows fills the text caches; format to the precision the user sees.
 - Larger `lazyMargin` or `lazyKeep` values trade memory for fewer realisations while scrolling.
 - From host code, change layers during scrolling only through `LoomView.performOnScrollFrame(_:)`, and pool layers you remove.
