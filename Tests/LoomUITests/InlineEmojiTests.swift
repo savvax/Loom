@@ -486,7 +486,6 @@ final class InlineEmojiTests: XCTestCase {
         try autoreleasepool {
             let (view, window) = try render("state s = 1\nVStack { Text { Span(\"Great \"); Span(\"👍\").emoji(\"1\"); Span(\" and \"); Span(\"🎉\").emoji(\"\\(s)\") }.padding(leading: 10).id(\"line\") }", images: source)
             let e = try XCTUnwrap(text(view))
-            XCTAssertFalse(Flattener.isFlattenable(e))
             let box = try XCTUnwrap(view.textBox(e))
             let rects = box.emojiRects()
             XCTAssertEqual(rects.count, 2)
@@ -567,7 +566,6 @@ final class InlineEmojiTests: XCTestCase {
         view.updateNow()
         let texts = view.elements(where: { $0.kind == .text })
         XCTAssertEqual(texts.count, 2)
-        XCTAssertTrue(Flattener.isFlattenable(texts[0]) == Flattener.isFlattenable(texts[1]), "an image span keeps the text flattenable")
         let box = try XCTUnwrap(view.textBox(texts[0])), plain = try XCTUnwrap(view.textBox(texts[1]))
         let placeholder = CGFloat(CTLineGetTypographicBounds(CTLineCreateWithAttributedString(NSAttributedString(string: "#", attributes: [.font: LoomTheme.light.font(texts[1].effectiveFont)])), nil, nil, nil))
         XCTAssertEqual(box.size.width, ceil(CGFloat(CTLineGetTypographicBounds(plain.lines[0], nil, nil, nil)) + 11 - placeholder), accuracy: 1)

@@ -30,7 +30,7 @@ bool loom_swipe_sideways(double dx, double dy);
 LoomSwipeDistances loom_swipe_distances(LoomSwipeConfig config);
 LoomSwipeSizing loom_swipe_metrics(double height, bool icons, double scale, double line);
 LoomSwipeSizing loom_swipe_fit(double height, const LoomSwipeTitle *_Nullable titles, size_t count, bool pills, double line);
-LoomSwipeMount loom_swipe_mount(double width, double height, double trailing, double inset, double scale, bool masked, bool held, bool flat, bool contents);
+LoomSwipeMount loom_swipe_mount(double width, double height, double trailing, double inset, double scale, bool masked, bool held, bool contents);
 
 typedef struct {
     double now, x, y, translation;

@@ -323,195 +323,6 @@ final class StructuralAnimationTests: XCTestCase {
         XCTAssertEqual(l.bounds.height, 80)
     }
 
-    func testFlatRowEligibilityChecksNestedStylesEvenWithoutASeparateLayer() throws {
-        let view = try structuralView("""
-        VStack {
-            HStack { Text("Title").font(.headline); Spacer(); Text("Date").color(.secondary) }.id("plain")
-            HStack { Rect().frame(width: 12, height: 12).hardEdges() }.id("edges")
-            HStack { Image("star").crossfade() }.id("fade")
-            HStack { Text("Over").aboveNatives() }.id("over")
-            HStack { Text("Under").belowNatives() }.id("under")
-            HStack { VStack { Text("Nested").offset(x: 3) } }.id("offset")
-            HStack { Text("Badge").padding(4).background(.accent).cornerRadius(8) }.id("badge")
-        }
-        """)
-        for id in ["plain", "badge"] {
-            XCTAssertTrue(Flattener.isFlattenable(try XCTUnwrap(view.element(id: id))), id)
-        }
-        for id in ["edges", "fade", "over", "under", "offset"] {
-            XCTAssertFalse(Flattener.isFlattenable(try XCTUnwrap(view.element(id: id))), id)
-        }
-    }
-
-    func testFlatteningKeepsShapedRowsAndNestedScrollViewsSeparate() throws {
-        let view = try structuralView("""
-        VStack {
-            HStack { Text("Track"); Spacer(); Text("1:30") }
-                .background(.surface).cornerRadius(topLeading: 10, topTrailing: 10, bottomLeading: 0, bottomTrailing: 0).clip().id("card")
-            HStack { Text("Badge") }.background(.accent).cornerRadius(8, curve: "drawn").id("badge")
-            VStack { Text("Title"); HStack { ScrollView { Text("Body") }.frame(width: 60, height: 30) } }.id("nested")
-        }
-        """)
-        let card = try XCTUnwrap(view.element(id: "card"))
-        let badge = try XCTUnwrap(view.element(id: "badge"))
-        XCTAssertFalse(Flattener.isFlattenable(card))
-        XCTAssertFalse(Flattener.isDrawnTextBox(card))
-        XCTAssertFalse(Flattener.isFlattenable(badge))
-        XCTAssertTrue(Flattener.isDrawnTextBox(badge))
-        XCTAssertFalse(Flattener.isFlattenable(try XCTUnwrap(view.element(id: "nested"))))
-    }
-
-    func testFlatRowFadesEachLeafAsOneDrawing() throws {
-        let icon = ##"<svg viewBox="0 0 24 24"><rect width="18" height="24" fill="#ff0000"/><rect x="6" width="18" height="24" fill="#1122ff"/></svg>"##
-        let view = try loomView("""
-        state alpha = 1.0
-        ScrollView {
-            List {
-                for i in [1] key i {
-                    HStack(spacing: 0) {
-                        Svg(\"\"\"\(icon)\"\"\").frame(width: 24, height: 24).opacity(alpha)
-                        Svg(\"\"\"\(icon)\"\"\").frame(width: 24, height: 24).tint(.accent).opacity(alpha)
-                        Rect().frame(width: 24, height: 24).fill(.red).border(.blue, 4).opacity(alpha)
-                        Rect().frame(width: 24, height: 24).fill(.red)
-                        Text("[MMMMM](url)").markdown().font(size: 18, weight: .bold).opacity(alpha)
-                        Spacer()
-                    }.id("row")
-                }
-            }
-        }
-        """, width: 300, height: 80)
-        view.updateNow()
-        let row = try XCTUnwrap(view.element(id: "row")?.renderObject as? FlatLayer)
-        for opacity in [0.0, 0.25, 0.5, 1.0] {
-            set(view, "alpha", .double(opacity))
-            XCTAssertTrue(view.element(id: "row")?.renderObject === row)
-            let image = try XCTUnwrap(row.contents as! CGImage?)
-            let pixels = NSBitmapImageRep(cgImage: image)
-            func alpha(_ x: Int) throws -> CGFloat {
-                try XCTUnwrap(pixels.colorAt(x: x, y: image.height / 2)).alphaComponent
-            }
-            for point: CGFloat in [3, 12, 27, 36, 50, 60] {
-                XCTAssertEqual(try alpha(Int(point * row.contentsScale)), CGFloat(opacity), accuracy: 0.01, "x=\(point)")
-            }
-            XCTAssertEqual(try alpha(Int(84 * row.contentsScale)), 1, accuracy: 0.01)
-            let ink = try (Int(97 * row.contentsScale)..<image.width).map(alpha).max()
-            XCTAssertEqual(try XCTUnwrap(ink), CGFloat(opacity), accuracy: 0.01)
-        }
-    }
-
-    func testFlatRowDrawsAnOversizedCornerRadiusAsACapsule() throws {
-        let view = try rendered("""
-        ScrollView {
-            List {
-                for i in [1] key i {
-                    HStack(spacing: 0) {
-                        Rect().frame(width: 100, height: 30).fill(.red).cornerRadius(999)
-                        Rect().frame(width: 100, height: 30).border(.blue, 4).cornerRadius(999)
-                        Spacer()
-                    }.id("row")
-                }
-            }
-        }
-        """, width: 300, height: 80)
-        let row = try XCTUnwrap(view.element(id: "row")?.renderObject as? FlatLayer)
-        let pixels = NSBitmapImageRep(cgImage: try XCTUnwrap(row.contents as! CGImage?))
-        func alpha(_ x: CGFloat, _ y: CGFloat) throws -> CGFloat {
-            try XCTUnwrap(pixels.colorAt(x: Int(x * row.contentsScale), y: Int(y * row.contentsScale))).alphaComponent
-        }
-        XCTAssertEqual(try alpha(8, 4), 1, accuracy: 0.01)
-        XCTAssertEqual(try alpha(118, 2), 1, accuracy: 0.01)
-    }
-
-    func testDimmedBadgeKeepsItsLocalOriginOverALiftedAvatar() throws {
-        let images = FakeImageSource()
-        let view = try rendered("""
-        ScrollView {
-            List {
-                for i in [1] key i {
-                    HStack(spacing: 0) {
-                        Spacer().frame(width: 48)
-                        ZStack {
-                            Image("peer:1").frame(width: 36, height: 36)
-                            Rect().frame(width: 16, height: 16).fill(.red).border(.blue, 4).opacity(0.5)
-                        }
-                        Spacer()
-                    }.id("row")
-                }
-            }
-        }
-        """, width: 300, height: 80, images: images)
-        let row = try XCTUnwrap(view.element(id: "row")?.renderObject as? FlatLayer)
-        let badge = try XCTUnwrap(row.overlays.first ?? nil)
-        XCTAssertGreaterThan(badge.frame.minX, badge.bounds.width)
-        let image = try XCTUnwrap(badge.contents as! CGImage?)
-        let pixels = NSBitmapImageRep(cgImage: image)
-        for x in [image.width / 8, image.width / 2] {
-            let color = try XCTUnwrap(pixels.colorAt(x: x, y: image.height / 2))
-            XCTAssertEqual(color.alphaComponent, 0.5, accuracy: 0.01)
-        }
-    }
-
-    func testFlatRowOpacityCoversItsBitmapAvatarAndOverlayWithoutRepainting() throws {
-        let images = FakeImageSource()
-        let view = try rendered("""
-        state alpha = 0.5
-        state name = "peer:1"
-        ScrollView {
-            List {
-                for i in [1] key i {
-                    ZStack(alignment: .topLeading) {
-                        Image(name).frame(width: 36, height: 36).id("avatar")
-                        Rect().fill(.accent).frame(width: 12, height: 12).opacity(0.75)
-                        Text("Contact").padding(leading: 46)
-                    }.frame(width: 240, height: 48).background(.surface).opacity(alpha).id("row")
-                }
-            }
-        }
-        """, width: 300, height: 100, images: images)
-        let row = try XCTUnwrap(view.element(id: "row"))
-        let flat = try XCTUnwrap(row.renderObject as? FlatLayer)
-        let avatar = try layer(view, "avatar")
-        let overlay = try XCTUnwrap(flat.overlays.first ?? nil)
-        let bitmap = try XCTUnwrap(flat.contents)
-        let badge = try XCTUnwrap(overlay.contents)
-        let dot = try XCTUnwrap(row.layoutChildren.first { $0.kind == .rect })
-        var plan = FlatPlan()
-        plan.paint(row, row.style, in: row.frame, alpha: 1, roundsImage: false, theme: .light, grid: .init(factor: 1, density: 2), shaper: nil)
-        plan.lift(avatar.frame)
-        plan.paint(dot, dot.style, in: dot.frame, alpha: dot.style.opacity, roundsImage: true, theme: .light, grid: .init(factor: 1, density: 2), shaper: nil)
-        guard case let .fill(_, background, _, _) = plan.ops.first,
-              case let .fill(_, accent, _, _) = plan.overlays.first?.first else { return XCTFail() }
-        XCTAssertEqual(background.alpha, 1)
-        XCTAssertEqual(accent.alpha, 0.75)
-        XCTAssertEqual(flat.opacity, 0.5)
-        for alpha in [0.0, 1.0, 0.25] {
-            set(view, "alpha", .double(alpha))
-            XCTAssertEqual(flat.opacity, Float(alpha))
-            XCTAssertTrue(flat.contents as AnyObject? === bitmap as AnyObject)
-            XCTAssertTrue(overlay.contents as AnyObject? === badge as AnyObject)
-            XCTAssertTrue(avatar.superlayer === flat)
-            XCTAssertTrue(overlay.superlayer === flat)
-            XCTAssertEqual(avatar.opacity, 1)
-        }
-        XCTAssertEqual(images.loads.count, 1)
-        view.runtime.set("alpha", .double(1))
-        set(view, "name", .string("peer:2"))
-        XCTAssertEqual(flat.opacity, 1)
-        XCTAssertTrue(avatar.contents as AnyObject? === FakeImageSource.image("peer:2"))
-    }
-
-    func testAWideCircleIsACapsuleInAFlatRow() throws {
-        let view = try rendered("VStack { Circle().fill(.accent).frame(width: 40, height: 10).id(\"c\") }", width: 200, height: 100)
-        let circle = try XCTUnwrap(view.element(id: "c"))
-        XCTAssertEqual(circle.frame.size, CGSize(width: 40, height: 10))
-        var plan = FlatPlan()
-        plan.paint(circle, circle.style, in: circle.frame, alpha: 1, roundsImage: false, theme: .light,
-                   grid: .init(factor: 1, density: 2), shaper: nil)
-        guard case let .fill(_, _, radius, ellipse) = plan.ops.first else { return XCTFail() }
-        XCTAssertFalse(ellipse)
-        XCTAssertEqual(radius, 5)
-    }
-
     func testFlatRowOpacityFollowsExplicitAnimationOnly() throws {
         let view = try structuralView("""
         state dim = false
@@ -520,7 +331,7 @@ final class StructuralAnimationTests: XCTestCase {
         }
         """)
         let row = try XCTUnwrap(view.element(id: "row"))
-        let flat = try XCTUnwrap(row.renderObject as? FlatLayer)
+        let flat = try layer(view, "row")
         set(view, "dim", .bool(true))
         XCTAssertNil(flat.animation(forKey: "opacity"))
         XCTAssertEqual(flat.opacity, 0.25)
@@ -556,7 +367,6 @@ final class StructuralAnimationTests: XCTestCase {
         List(spacing: 0) { if show { Text("new").frame(height: 40) }; Text("row").frame(height: 40).fillWidth().id("row") }
         """)
         let l = try layer(view, "row")
-        XCTAssertTrue(l is FlatLayer)
         set(view, "show", .bool(true))
         let a = try XCTUnwrap(l.animation(forKey: "position") as? CABasicAnimation)
         XCTAssertEqual(a.duration, 0.2)
@@ -627,23 +437,7 @@ final class DrawnTextBoxTests: XCTestCase {
         return try rendered(source, width: 200, height: 100, encoded: true)
     }
 
-    func testDrawnTextBoxIsOneSharedBitmap() throws {
-        FlatImageKey.cache.removeAll()
-        let view = try make()
-        let a = try XCTUnwrap(view.element(id: "a")?.renderObject as? FlatLayer)
-        let b = try XCTUnwrap(view.element(id: "b")?.renderObject as? FlatLayer)
-        let image = try XCTUnwrap(a.contents)
-        XCTAssertTrue(image as AnyObject === b.contents as AnyObject)
-        XCTAssertNil(view.element(id: "a")?.children.first?.renderObject)
-        XCTAssertEqual(FlatImageKey.cache.count, 1)
-        set(view, "count", .string("128"))
-        let wider = try XCTUnwrap(view.element(id: "a")?.renderObject as? FlatLayer)
-        XCTAssertFalse(wider.contents as AnyObject === image as AnyObject)
-        XCTAssertGreaterThan(wider.bounds.width, 20)
-    }
-
     func testSharedBitmapFollowsTheSpanColorsOfItsTheme() throws {
-        FlatImageKey.cache.removeAll()
         let source = """
         VStack {
             HStack(spacing: 0) { Text(spans: [["text": "new", "background": "accent"]]).color("#ffffff") }.frame(minWidth: 40, height: 20).background("#222222").cornerRadius(10, curve: "drawn").id("a")
@@ -655,7 +449,7 @@ final class DrawnTextBoxTests: XCTestCase {
             theme.colors["accent"] = accent
             let view = LoomView(document: document, theme: theme, frame: NSRect(x: 0, y: 0, width: 200, height: 100))
             view.updateNow()
-            let row = try XCTUnwrap(view.element(id: "a")?.renderObject as? FlatLayer)
+            let row = try XCTUnwrap(view.element(id: "a")?.renderObject as? LoomLayer)
             return try XCTUnwrap(row.contents) as AnyObject
         }
         let red = try bitmap(CGColor(srgbRed: 1, green: 0, blue: 0, alpha: 1))
@@ -666,11 +460,10 @@ final class DrawnTextBoxTests: XCTestCase {
     func testAnimatedDrawnBoxKeepsItsLayers() throws {
         let view = try make(animated: true)
         let box = try XCTUnwrap(view.element(id: "a"))
-        XCTAssertFalse(box.renderObject is FlatLayer)
         XCTAssertNotNil(box.children.first?.renderObject as? TextLayer)
     }
 
-    func testSolidBackgroundGridTextCellUsesSingleFlatLayerWithNativeBackgroundAndRecolors() throws {
+    func testSolidBackgroundGridTextCellUsesASingleLayerAndRecolors() throws {
         LoomCaches.purge()
         let source = """
         state items = [
@@ -690,16 +483,12 @@ final class DrawnTextBoxTests: XCTestCase {
         let solidElement = try XCTUnwrap(view.element(id: "c0"))
         let bareElement = try XCTUnwrap(view.element(id: "c1"))
         let solidElement2 = try XCTUnwrap(view.element(id: "c2"))
-        let solid = try XCTUnwrap(solidElement.renderObject as? FlatLayer)
-        let bare = try XCTUnwrap(bareElement.renderObject as? FlatLayer)
-        let solid2 = try XCTUnwrap(solidElement2.renderObject as? FlatLayer)
-        XCTAssertTrue(solid.bareTextCell)
-        XCTAssertTrue(solid.nativeBackground)
+        let solid = try XCTUnwrap(solidElement.renderObject as? LoomLayer)
+        let bare = try XCTUnwrap(bareElement.renderObject as? LoomLayer)
+        let solid2 = try XCTUnwrap(solidElement2.renderObject as? LoomLayer)
         XCTAssertEqual(solid.cornerRadius, 10)
         XCTAssertNotNil(solid.backgroundColor)
         XCTAssertNil(solidElement.children.first?.renderObject)
-        XCTAssertTrue(bare.bareTextCell)
-        XCTAssertFalse(bare.nativeBackground)
         XCTAssertNil(bare.backgroundColor)
         XCTAssertTrue(solid.shownContents === solid2.shownContents)
         XCTAssertNotNil(bare.shownContents)
@@ -764,15 +553,6 @@ final class DrawnTextBoxTests: XCTestCase {
             XCTAssertNil(layer.contents, "no colour draws nothing")
             XCTAssertNil(layer.backgroundColor)
         }
-    }
-
-    func testDrawnTextBoxCanBeSwitchedOff() throws {
-        let view = try make()
-        XCTAssertTrue(view.element(id: "a")?.renderObject is FlatLayer)
-        set(view, "count", .string("7"))
-        let box = try XCTUnwrap(view.element(id: "a"))
-        XCTAssertFalse(box.renderObject is FlatLayer)
-        XCTAssertNotNil(box.children.first?.renderObject as? TextLayer)
     }
     func testAPlateAppearingInALazyRowGoesUnderTheRowsContent() throws {
         let view = try rendered("""

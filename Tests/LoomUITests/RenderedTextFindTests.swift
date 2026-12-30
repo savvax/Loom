@@ -818,13 +818,12 @@ final class RenderedTextFindTests: XCTestCase {
             HStack(spacing: 0) { Text("needle").padding(h: 4) }.justify(.center).frame(minWidth: 80, height: 24).background(.accent).cornerRadius(12, curve: "drawn").accessibility(label).id("box")
         }
         """)
-        let flat = try XCTUnwrap(view.element(id: "box")?.renderObject as? FlatLayer)
+        let flat = try XCTUnwrap(view.element(id: "box")?.renderObject as? LoomLayer)
         let original = try XCTUnwrap(flat.contents)
         XCTAssertEqual(view.renderedTextSnapshot().matches("needle").count, 1)
         view.runtime.set("label", .string("second"))
         view.updateNow()
         XCTAssertTrue(flat.contents as AnyObject === original as AnyObject)
-        XCTAssertEqual(flat.displayedGeneration, flat.generation)
         XCTAssertEqual(view.renderedTextSnapshot().matches("needle").count, 1)
     }
 

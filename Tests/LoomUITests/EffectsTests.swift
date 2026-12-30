@@ -196,7 +196,7 @@ final class EffectsTests: XCTestCase {
         XCTAssertGreaterThan(stride(from: 3, to: bytes.count, by: 4).filter { bytes[$0] > 0 }.count, 100)
     }
 
-    func testEffectsRoundTripStayRareAndAreNotFlattened() throws {
+    func testEffectsRoundTripAndStayRare() throws {
         let doc = try LoomCompiler.compile("VStack { Rect().gradient(colors: [\"red\"]).blur(2).rotation3D(10).mask(\"capsule\").shadow(color: \"black\", radius: 3) Text(\"a\") }")
         XCTAssertEqual(try Document(data: doc.encoded()), doc)
         let rt = LoomTestPage(document: doc)
@@ -206,17 +206,7 @@ final class EffectsTests: XCTestCase {
         XCTAssertTrue(rect?.style.hasEffects ?? false)
         XCTAssertEqual(rect?.style.blur, 2)
         XCTAssertFalse(text?.style.hasEffects ?? true)
-        XCTAssertFalse(Flattener.isFlattenable(rect!))
         XCTAssertLessThanOrEqual(class_getInstanceSize(Element.self), 600)
-    }
-
-    func testARowWithSegmentsIsNotFlattened() throws {
-        let doc = try LoomCompiler.compile("state tab = 0\nHStack { Text(\"a\"); Segments(titles: [\"A\", \"B\"], binding: $tab) }")
-        let rt = LoomTestPage(document: doc)
-        var text: Element?
-        rt.root.forEachDescendant { if $0.kind == .text { text = $0 } }
-        XCTAssertTrue(Flattener.isFlattenable(text!))
-        XCTAssertFalse(Flattener.isFlattenable(rt.root))
     }
 
     func testAStraightPathScalesIntoItsFrame() throws {

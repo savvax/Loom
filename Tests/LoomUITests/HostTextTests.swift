@@ -464,7 +464,6 @@ final class HostTextTests: HostTextTestCase {
             let element = try XCTUnwrap(view.element(id: "t"))
             func attachedBox() throws -> TextBox {
                 if flattened {
-                    XCTAssertTrue(view.element(id: "flat")?.renderObject is FlatLayer)
                     return try XCTUnwrap(element.textLayout as? TextBox)
                 }
                 return try drawnBox(view)
@@ -500,7 +499,6 @@ final class HostTextTests: HostTextTestCase {
                                 rootModifiers: flattened ? #".background(.accent).cornerRadius(10, curve: "drawn").id("flat")"# : "")
             let element = try XCTUnwrap(view.element(id: "t"))
             if flattened {
-                XCTAssertTrue(view.element(id: "flat")?.renderObject is FlatLayer)
             } else {
                 XCTAssertTrue(element.renderObject is TextLayer)
             }

@@ -386,9 +386,9 @@ control_calls! {
             let titles = titles.unwrap_or_default().iter().map(|t| (t.width, t.icon != 0));
             SwipeMetrics::fit_titles(height, titles, pills, line)
         });
-    fn loom_swipe_mount(width:f64,height:f64,trailing:f64,inset:f64,scale:f64,masked:bool,held:bool,flat:bool,contents:bool) -> Mount = Mount::default(), {
+    fn loom_swipe_mount(width:f64,height:f64,trailing:f64,inset:f64,scale:f64,masked:bool,held:bool,contents:bool) -> Mount = Mount::default(), {
         let width = (width - trailing.max(0.)).max(0.);
-        let attachments = Attachments::new(masked || held, flat, contents, Point::default(), Size { width, height }, inset);
+        let attachments = Attachments::new(masked || held, contents, Point::default(), Size { width, height }, inset);
         let surface_follows = attachments.surface == Attachment::RowBack;
         Mount {
             scale: scale.max(1.),
@@ -482,7 +482,7 @@ fn swipe_measurements_cover_titles_and_row_attachments() {
     assert_eq!(fit(true).shape.width, 87.);
     let empty = loom_swipe_fit(70., std::ptr::null(), 0, false, 14.);
     assert_eq!(empty, loom_swipe_metrics(70., false, 0.8, 14.));
-    let attached = loom_swipe_mount(100., 60., 8., 2., 2., false, false, false, false);
+    let attached = loom_swipe_mount(100., 60., 8., 2., 2., false, false, false);
     assert!(attached.strip_follows && attached.surface_follows);
     assert_eq!(
         attached.surface,
@@ -491,9 +491,9 @@ fn swipe_measurements_cover_titles_and_row_attachments() {
             height: 56.
         }
     );
-    let flat = loom_swipe_mount(100., 60., 8., 2., 2., false, false, true, false);
-    assert!(flat.strip_follows && !flat.surface_follows);
-    let held = loom_swipe_mount(100., 60., 110., 2., 0., false, true, false, false);
+    let drawn = loom_swipe_mount(100., 60., 8., 2., 2., false, false, true);
+    assert!(drawn.strip_follows && !drawn.surface_follows);
+    let held = loom_swipe_mount(100., 60., 110., 2., 0., false, true, false);
     assert!(!held.strip_follows && !held.surface_follows);
     assert_eq!((held.surface.width, held.scale), (0., 1.));
 }

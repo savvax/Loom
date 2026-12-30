@@ -76,13 +76,8 @@ extension LoomView {
         hit(runtime.root, point) { !($0.style.id.isEmpty || $0.style.secure) && self.isInteractive($0) }?.0
     }
 
-    @_spi(LoomTools) public func automationLayerCounts() -> (layers: Int, flat: Int) {
-        func count(_ layer: CALayer) -> (Int, Int) {
-            (layer.sublayers ?? []).reduce((1, layer is FlatLayer ? 1 : 0)) { sum, layer in
-                let child = count(layer)
-                return (sum.0 + child.0, sum.1 + child.1)
-            }
-        }
+    @_spi(LoomTools) public func automationLayerCount() -> Int {
+        func count(_ layer: CALayer) -> Int { (layer.sublayers ?? []).reduce(1) { $0 + count($1) } }
         return count(content)
     }
 }

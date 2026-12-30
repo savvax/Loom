@@ -579,7 +579,6 @@ final class SurfaceTests: XCTestCase {
         rt.root.forEachDescendant { if $0.kind == .rect { rect = $0 } else if $0.kind == .text, $0.style.text == "plain" { plain = $0 } }
         XCTAssertTrue(rect?.style.hasSurface ?? false)
         XCTAssertFalse(plain?.style.hasSurface ?? true)
-        XCTAssertFalse(Flattener.isFlattenable(rect!))
         XCTAssertLessThanOrEqual(class_getInstanceSize(Element.self), 600)
     }
 

@@ -206,6 +206,55 @@ fn clipped_page_fades_once_after_the_border_and_overlapping_fills() {
     }
 }
 
+fn alpha_at(image: &loom_render::picture_layer::PictureLayer, width: usize, scale: usize, x: usize, y: usize) -> u8 {
+    image.bgra().as_chunks::<4>().0[y * width * scale + x][3]
+}
+
+#[test]
+fn a_shape_and_its_border_fade_as_one_drawing_beside_a_solid_one() {
+    for (opacity, expected) in [(0., 0), (0.25, 64), (0.5, 128), (1., 255)] {
+        let source = format!(
+            r##"HStack(spacing: 0) {{
+                Rect().frame(width: 24, height: 24).fill("#ff0000").border("#0000ff", 4).opacity({opacity})
+                Rect().frame(width: 24, height: 24).fill("#ff0000")
+            }}"##
+        );
+        let image = snapshot(&mut page(&source, 48, 24), 48, 24, 2);
+        let alpha = |x: usize| alpha_at(&image, 48, 2, x * 2, 24);
+        assert_eq!([2, 12].map(alpha), [expected; 2], "{opacity}");
+        assert_eq!(alpha(36), 255);
+    }
+}
+
+#[test]
+fn a_row_fades_with_everything_drawn_over_its_background() {
+    for (opacity, expected) in [(0., 0), (0.25, 64), (0.5, 128), (1., 255)] {
+        let source = format!(
+            r##"ZStack(alignment: .topLeading) {{
+                Rect().fill("#0000ff").frame(width: 12, height: 12).opacity(0.75)
+            }}.frame(width: 24, height: 24).background("#ff0000").opacity({opacity})"##
+        );
+        let image = snapshot(&mut page(&source, 24, 24), 24, 24, 1);
+        assert_eq!([6, 18].map(|x| alpha_at(&image, 24, 1, x, 6)), [expected; 2], "{opacity}");
+        let [blue, _, red, _] = image.bgra().as_chunks::<4>().0[6 * 24 + 6];
+        assert!(blue.abs_diff((191. * opacity) as u8) <= 1 && red.abs_diff((64. * opacity) as u8) <= 1);
+    }
+}
+
+#[test]
+fn a_radius_larger_than_the_shape_and_a_wide_circle_draw_capsules() {
+    let long = r##"Rect().frame(width: 100, height: 30).fill("#ff0000").cornerRadius(999)"##;
+    let line = r##"Rect().frame(width: 100, height: 30).border("#0000ff", 4).cornerRadius(999)"##;
+    let fill = snapshot(&mut page(long, 100, 30), 100, 30, 2);
+    assert_eq!([(16, 8), (0, 0), (199, 59)].map(|(x, y)| alpha_at(&fill, 100, 2, x, y)), [255, 0, 0]);
+    let border = snapshot(&mut page(line, 100, 30), 100, 30, 2);
+    assert_eq!([(36, 4), (0, 0), (100, 30)].map(|(x, y)| alpha_at(&border, 100, 2, x, y)), [255, 0, 0]);
+    let wide = snapshot(&mut page(r##"Circle().fill("#ff0000").frame(width: 40, height: 10)"##, 40, 10), 40, 10, 2);
+    assert_eq!([(11, 0), (40, 0), (68, 0), (0, 0), (0, 10)].map(|(x, y)| alpha_at(&wide, 40, 2, x, y) > 200), [true, true, true, false, true]);
+    let round = snapshot(&mut page(r##"Circle().fill("#ff0000").frame(width: 12, height: 12)"##, 12, 12), 12, 12, 2);
+    assert_eq!([(12, 0), (3, 3), (4, 4), (0, 0)].map(|(x, y)| alpha_at(&round, 12, 2, x, y) > 128), [true, false, true, false]);
+}
+
 #[test]
 fn invalid_lists_and_missing_text_are_not_blank_pictures() {
     let mut list = DisplayList {

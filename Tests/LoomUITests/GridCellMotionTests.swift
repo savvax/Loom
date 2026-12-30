@@ -60,33 +60,6 @@ final class GridCellMotionTests: LoomUITestCase {
         CATransaction.flush()
     }
 
-    func testABareCellAndASolidOneAreOneLayer() throws {
-        let view = try make()
-        for id in [0, 4] {
-            XCTAssertTrue(try layer(view, id) is FlatLayer)
-            XCTAssertNil(try layer(view, id).sublayers)
-        }
-        XCTAssertFalse(try layer(try make(flattens: false), 0) is FlatLayer)
-    }
-
-    func testACellThatLightsUpUnderThePointerKeepsTwoLayers() throws {
-        let old = (LoomView.buttonFeedback, LoomView.buttonHoverFallback)
-        defer { (LoomView.buttonFeedback, LoomView.buttonHoverFallback) = old }
-        (LoomView.buttonFeedback, LoomView.buttonHoverFallback) = (true, true)
-        for (role, isOneLayer) in [("", true), (".accessibility(\"a\", role: \"button\")", false)] {
-            let view = LoomView(document: try LoomCompiler.compile("""
-            state taps = 0
-            ScrollView {
-                LazyGrid(columns: 7, cellHeight: 44) {
-                    for n in [1] key n { ZStack { Text("a") }.fillWidth().fillHeight().transition("pop").onTap { taps += 1 }\(role).id("cell") }
-                }
-            }
-            """), context: LoomUIContext(theme: .light, localize: { $0 }), frame: NSRect(origin: .zero, size: size))
-            view.updateNow()
-            XCTAssertEqual(try XCTUnwrap(view.element(id: "cell")?.renderObject) is FlatLayer, isOneLayer, role)
-        }
-    }
-
     func testOneLayerDrawsTheSamePixels() throws {
         for dark in [false, true] {
             let one = try make(flattens: true, dark: dark), two = try make(flattens: false, dark: dark)
@@ -156,28 +129,11 @@ final class GridCellMotionTests: LoomUITestCase {
         }
     }
 
-    func testTextCloseToTheEdgeOfItsCellKeepsItsLayer() throws {
-        for (width, height, isOne) in [(46, 38, true), (47, 38, false), (46, 39, false)] {
-            let view = LoomView(document: try LoomCompiler.compile("""
-            state ids = []
-            ScrollView {
-                LazyGrid(columns: 1, spacing: 0, cellHeight: 44) {
-                    for it in ids key it { ZStack { Text("a").frame(width: \(width), height: \(height)) }.frame(width: 50, height: 44).transition("pop").id("c\\(it)") }
-                }
-            }
-            """), context: LoomUIContext(theme: .light, localize: { $0 }), frame: NSRect(x: 0, y: 0, width: 50, height: 200))
-            view.runtime.set("ids", .list([.int(0)]))
-            view.updateNow()
-            XCTAssertEqual(try layer(view, 0) is FlatLayer, isOne, "\(width) × \(height)")
-        }
-    }
-
     func testEveryCellMovesFromItsOwnPlace() throws {
         for boxed in [false, true] {
             for seconds in [0.25, 0.5] {
                 let view = try make(boxed: boxed)
-                let ids = try (5..<30).filter { try layer(view, $0) is FlatLayer }
-                XCTAssertGreaterThan(ids.count, 15)
+                let ids = 5..<30
                 let before = try ids.map { try layer(view, $0).position }
                 view.structuralAnimation = seconds
                 try show(Array(3..<400), in: view, animated: nil)
@@ -204,7 +160,6 @@ final class GridCellMotionTests: LoomUITestCase {
                 func places() throws -> [CGFloat] {
                     try ids.map { id in
                         let cell = try layer(view, id), shown = cell.presentation() ?? cell
-                        XCTAssertEqual(cell is FlatLayer, flattens)
                         let text = try XCTUnwrap(view.element(id: "c\(id)")?.children.first).frame.midX
                         let inner = try flattens ? text : XCTUnwrap(cell.sublayers?.first).frame.midX
                         return shown.frame.minX + inner - shown.position.x
@@ -322,13 +277,11 @@ final class GridCellMotionTests: LoomUITestCase {
 
     func testAHighlightFadesInAndOutOfABareCell() throws {
         let one = try picker(flattens: true), two = try picker(flattens: false)
-        XCTAssertTrue(try layer(one, 3) is FlatLayer)
         for pick in [3, -1, 3] {
             var keys: [[String]] = []
             for view in [one, two] {
                 choose(pick, in: view)
                 let cell = try layer(view, 3)
-                XCTAssertFalse(cell is FlatLayer)
                 XCTAssertEqual(cell.cornerRadius, 10)
                 XCTAssertEqual(cell.backgroundColor != nil, pick == 3)
                 XCTAssertNil(cell.sublayers?.first?.animationKeys())
@@ -340,7 +293,6 @@ final class GridCellMotionTests: LoomUITestCase {
 
     func testAHighlightThatIsThereFromTheStartFadesOut() throws {
         let one = try picker(flattens: true, pick: 3), two = try picker(flattens: false, pick: 3)
-        XCTAssertTrue(try layer(one, 3) is FlatLayer)
         let shown = try XCTUnwrap(try layer(one, 3).backgroundColor)
         var fades: [CABasicAnimation] = []
         for view in [one, two] {

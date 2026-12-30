@@ -131,7 +131,6 @@ final class SpoilerTests: XCTestCase {
         let e = try XCTUnwrap(text(view))
         let box = try XCTUnwrap(e.textLayout as? TextBox)
         XCTAssertEqual(box.spoilers, [NSRange(location: 13, length: 6)])
-        XCTAssertFalse(Flattener.isFlattenable(e), "spoiler text keeps its own layer")
         let layer = try XCTUnwrap(e.renderObject as? TextLayer)
         let dust = layer.sublayers?.compactMap { $0 as? CAEmitterLayer } ?? []
         XCTAssertEqual(dust.count, 1)
@@ -274,7 +273,6 @@ final class SpoilerTests: XCTestCase {
     func testShimmerMaskMatchesTextViewShimmer() throws {
         let (view, window) = try render("state on = true\nVStack { Text(\"Thinking\").mask(on ? \"shimmer\" : \"\") }")
         let e = try XCTUnwrap(text(view))
-        XCTAssertFalse(Flattener.isFlattenable(e))
         let layer = try XCTUnwrap(e.renderObject as? TextLayer)
         let mask = try XCTUnwrap(layer.mask as? CAGradientLayer)
         XCTAssertEqual(mask.frame, layer.bounds.insetBy(dx: -2, dy: -3))

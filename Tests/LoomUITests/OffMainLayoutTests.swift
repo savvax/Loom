@@ -251,7 +251,7 @@ final class OffMainLayoutTests: XCTestCase {
         let visible = CGRect(origin: scroll.scrollOffset, size: scroll.frame.size)
         var flat = 0
         chat.runtime.root.forEachDescendant { e in
-            guard e.kind == .hstack, e.layoutParent?.kind == .list, e.frame.intersects(visible), let layer = e.renderObject as? FlatLayer else { return }
+            guard e.kind == .hstack, e.layoutParent?.kind == .list, e.frame.intersects(visible), let layer = e.renderObject as? LoomLayer else { return }
             flat += 1
             XCTAssertNotNil(layer.contents, "a row reached by a jump is drawn in the same frame")
         }
@@ -293,7 +293,7 @@ final class OffMainLayoutTests: XCTestCase {
         settle(view)
         var old: [ObjectIdentifier] = []
         view.runtime.root.forEachDescendant { e in
-            if let layer = e.renderObject as? FlatLayer, let c = layer.contents { old.append(ObjectIdentifier(c as AnyObject)) }
+            if let layer = e.renderObject as? LoomLayer, let c = layer.contents { old.append(ObjectIdentifier(c as AnyObject)) }
         }
         XCTAssertGreaterThan(old.count, 10)
         let scroll = view.firstScroll()!
@@ -301,7 +301,7 @@ final class OffMainLayoutTests: XCTestCase {
         let visible = CGRect(origin: scroll.scrollOffset, size: scroll.frame.size)
         var rows = 0
         view.runtime.root.forEachDescendant { e in
-            guard e.kind == .hstack, e.frame.intersects(visible), let layer = e.renderObject as? FlatLayer else { return }
+            guard e.kind == .hstack, e.frame.intersects(visible), let layer = e.renderObject as? LoomLayer else { return }
             rows += 1
             if let c = layer.contents { XCTAssertFalse(old.contains(ObjectIdentifier(c as AnyObject)), "row \(e.parent?.locals.last?.asInt ?? -1) shows the bitmap of a row it was recycled from") }
         }

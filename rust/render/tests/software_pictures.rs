@@ -663,6 +663,35 @@ fn a_picture_hosted_by_a_layer_is_drawn_with_the_opacity_of_the_layer() {
 }
 
 #[test]
+fn a_picture_fades_inside_its_padding_and_leaves_the_padding_clear() {
+    for (opacity, expected) in [(1., 255), (0., 0), (0.5, 128)] {
+        let source = format!(
+            r#"Image("full").contentMode("stretch").frame(width: 60, height: 36).padding(leading: 12, trailing: 8, top: 6, bottom: 4).opacity({opacity})"#
+        );
+        let image = sample(&source, 2., 60., 36.).unwrap();
+        let alpha = |x: usize, y: usize| image.bgra().as_chunks::<4>().0[y * 2 * 120 + x * 2][3];
+        for (x, y) in [(4, 16), (56, 16), (16, 2), (16, 34)] {
+            assert_eq!(alpha(x, y), 0, "{x} {y}");
+        }
+        for (x, y) in [(14, 8), (50, 30)] {
+            assert_eq!(alpha(x, y), expected, "{x} {y}");
+        }
+    }
+}
+
+#[test]
+fn a_clip_rounds_the_picture_at_the_edge_of_its_padding() {
+    for (radius, corner) in [(22, 0), (18, 0), (0, 255)] {
+        let source = format!(
+            r#"Image("full").contentMode("stretch").frame(width: 40, height: 40).padding(2).cornerRadius({radius}).clip()"#
+        );
+        let image = sample(&source, 1., 40., 40.).unwrap();
+        let alpha = |x: usize, y: usize| image.bgra().as_chunks::<4>().0[y * 40 + x][3];
+        assert_eq!([alpha(3, 3), alpha(20, 3), alpha(20, 1)], [corner, 255, 0], "{radius}");
+    }
+}
+
+#[test]
 fn picture_supports_uneven_and_continuous_corners() {
     struct Solid;
     impl PictureSource for Solid {

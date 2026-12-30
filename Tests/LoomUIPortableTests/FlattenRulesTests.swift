@@ -47,7 +47,6 @@ final class FlattenRulesTests: XCTestCase {
     func testATransitionKeepsADrawnTextBoxInItsOwnLayer() throws {
         try root(#"ZStack { Text("a") }.transition("pop")"#) { cell in
             XCTAssertTrue(Flattener.needsOwnLayer(cell.style, isDrawnShape: true))
-            XCTAssertFalse(Flattener.hasFlatStyles(cell, scope: .drawnRoot) { _ in false })
         }
     }
 

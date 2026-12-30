@@ -372,13 +372,12 @@ pub struct Attachments {
 impl Attachments {
     pub fn new(
         masked_row: bool,
-        flat_row: bool,
         has_contents: bool,
         origin: Point,
         size: crate::Size,
         inset: f64,
     ) -> Self {
-        let follows = !masked_row && !flat_row && !has_contents;
+        let follows = !masked_row && !has_contents;
         let base = if follows { Point::default() } else { origin };
         Self {
             strip: if masked_row { Attachment::AboveRow } else { Attachment::RowFront },

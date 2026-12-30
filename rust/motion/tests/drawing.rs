@@ -206,15 +206,13 @@ fn swipe_attachments_and_native_children_follow_the_row_once() {
     let origin = Point { x: 9., y: 12. };
     let size = loom_motion::Size { width: 31., height: 22. };
     for masked in [false, true] {
-        for flat in [false, true] {
-            for contents in [false, true] {
-                let a = Attachments::new(masked, flat, contents, origin, size, 2.);
-                assert_eq!(a.strip, if masked { Attachment::AboveRow } else { Attachment::RowFront });
-                let follows = !masked && !flat && !contents;
-                assert_eq!(a.surface, if follows { Attachment::RowBack } else { Attachment::BelowRow });
-                assert_eq!(a.surface_frame.min_x(), if follows { 2. } else { 11. });
-                assert_eq!(a.surface_frame.size, loom_motion::Size { width: 27., height: 18. });
-            }
+        for contents in [false, true] {
+            let a = Attachments::new(masked, contents, origin, size, 2.);
+            assert_eq!(a.strip, if masked { Attachment::AboveRow } else { Attachment::RowFront });
+            let follows = !masked && !contents;
+            assert_eq!(a.surface, if follows { Attachment::RowBack } else { Attachment::BelowRow });
+            assert_eq!(a.surface_frame.min_x(), if follows { 2. } else { 11. });
+            assert_eq!(a.surface_frame.size, loom_motion::Size { width: 27., height: 18. });
         }
     }
     let mut p = NativePlacements::default();

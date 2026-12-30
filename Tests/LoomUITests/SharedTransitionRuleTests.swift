@@ -74,7 +74,6 @@ final class SharedTransitionRuleTests: LoomUITestCase {
     func testACellOfTextThatLeavesWhileItFadesInFadesOnFromWhatIsShown() throws {
         for (state, value) in [("cells", .list([])), ("filled", .bool(false))] as [(String, Value)] {
             let view = try cells("pop"), cells = try [layer(view, "c0"), layer(view, "c1")]
-            XCTAssertTrue(cells.allSatisfy { ($0 as? FlatLayer)?.bareTextCell == true }, state)
             XCTAssertLessThan(try XCTUnwrap(cells[1].presentation()).opacity, 0.5, state)
             view.runtime.set(state, value)
             view.updateNow()

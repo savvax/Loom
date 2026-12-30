@@ -112,23 +112,6 @@ final class SecretTextTests: LoomUITestCase {
         w.close()
     }
 
-    func testASecretTextNeverFlattensNorReachesTheFlatImageCache() throws {
-        let (w, view) = try make("""
-        VStack(alignment: .leading) {
-            VStack { Text("").secretText("phrase.0").id("word") }.id("secretRow")
-            VStack { Text("plain").id("plain") }.id("plainRow")
-        }
-        """)
-        view.setSecretText("abandon", for: "phrase.0")
-        view.updateNow()
-        XCTAssertTrue(Flattener.isFlattenable(try XCTUnwrap(view.element(id: "plainRow"))))
-        XCTAssertFalse(Flattener.isFlattenable(try XCTUnwrap(view.element(id: "secretRow"))))
-        let secretBox = try XCTUnwrap(try box(view, "word"))
-        let ops: [DrawOp] = [.text(CGRect(x: 0, y: 0, width: 80, height: 20), secretBox, CGColor(gray: 0, alpha: 1), Insets(), .start)]
-        XCTAssertNil(FlatImageKey(ops, size: CGSize(width: 80, height: 20), scale: 2, space: CGColorSpaceCreateDeviceRGB()))
-        w.close()
-    }
-
     func testAFormatDrawsVisibleDocumentTextAroundTheSecret() throws {
         let (w, view) = try make("""
         state position = 2
@@ -156,7 +139,6 @@ final class SecretTextTests: LoomUITestCase {
         XCTAssertNil(view.findTappable("abandon"))
         XCTAssertNil(view.findTappable("3. abandon"))
         if !NSWorkspace.shared.isVoiceOverEnabled { XCTAssertEqual(view.text(of: chip), "") }
-        XCTAssertFalse(Flattener.isFlattenable(chip))
         w.close()
     }
 

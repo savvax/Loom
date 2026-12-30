@@ -195,7 +195,7 @@ final class LoomSwipeSession: LoomRowSwipe<LoomSwipeOption> {
         self.isHeld = isHeld
         self.pills = pills
         let bounds = row.bounds.size
-        let mount = loom_swipe_mount(bounds.width, bounds.height, trailingInset, Double(surface?.2 ?? 0), scale, row.masksToBounds, isHeld, row is FlatLayer, row.contents != nil)
+        let mount = loom_swipe_mount(bounds.width, bounds.height, trailingInset, Double(surface?.2 ?? 0), scale, row.masksToBounds, isHeld, row.contents != nil)
         self.mount = mount
         self.scale = mount.scale
         let size = CGSize(width: mount.width, height: bounds.height)

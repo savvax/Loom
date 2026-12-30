@@ -6,7 +6,7 @@ public enum LoomCaches {
 
     public static var textBytes: Int { TextRasterizer.shared.cacheBytes }
     public static var imageBytes: Int {
-        ImageLayer.cache.bytes + ImageLayer.placeholders.bytes + LoomDrawnBox.cache.bytes + FlatImageKey.cache.bytes + LoomImagePipeline.cachedBytes
+        ImageLayer.cache.bytes + ImageLayer.placeholders.bytes + LoomDrawnBox.cache.bytes + LoomImagePipeline.cachedBytes
     }
 
     public static func purge() {
@@ -17,7 +17,6 @@ public enum LoomCaches {
         ImageLayer.cache.removeAll()
         ImageLayer.placeholders.removeAll()
         LoomDrawnBox.cache.removeAll()
-        FlatImageKey.cache.removeAll()
         LoomImagePipeline.purge()
         LoomVectorRender.cache.removeAll()
         LoomIconRaster.shared.removeAll()

@@ -62,7 +62,6 @@ extension LoomView {
         }
         guard let layer = entry.layer, let box = entry.box, element.textLayout as? TextBox === box else { return false }
         if let text = layer as? TextLayer { guard text.owner === element, text.displayedBox === box, text.revealed == entry.revealed else { return false } }
-        else if let flat = layer as? FlatLayer { guard flat.generation == entry.flatGeneration, flat.displayedGeneration == flat.generation else { return false } }
         else { return false }
         return findClip(in: layer, viewport: false) != nil
     }

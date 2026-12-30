@@ -138,7 +138,7 @@ extension LoomDeveloperTools {
         }
         run.megabytes = max(0, LoomBenchCounters.footprintKB() - memory) / 1024
         run.heapBlocks = max(0, stage.heapBlocks() - blocks)
-        run.layers = Double(view.automationLayerCounts().layers)
+        run.layers = Double(view.automationLayerCount())
         return run
     }
     #endif
@@ -248,7 +248,7 @@ extension LoomDeveloperTools {
                 try LoomDeveloperSession(document, context: context, registry: libraries, scenario: scenario,
                                          diagnostics: diagnostics, recordCalls: false, trust: trust, profiler: profiler)
             },
-            counts: { let counts = $0.view.automationLayerCounts(); return (counts.layers, counts.flat) },
+            counts: { ($0.view.automationLayerCount(), 0) },
             renderPasses: { $0.view.renderPasses },
             instructions: { LoomBenchCounters.counters()?.instructions }
         )
