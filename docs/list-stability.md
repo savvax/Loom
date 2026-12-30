@@ -29,7 +29,7 @@ Which anchor is picked depends on where the scroll view is:
 
 - **Candidates.** A candidate is a realised row at least 0.5 pt tall that intersects the viewport and is not the pinned sticky header. Candidates are tracked as row elements, not indexes, because a keyed reconcile keeps the element of every row whose key survives.
 - **Choosing the anchor.** After the update, the rows that a list operation moved drop out, and each other surviving candidate gets the rank of its new position. The anchor is the first candidate in a longest increasing subsequence of those ranks. A row that a list operation moved (to the start of the list or to its end) therefore never becomes the anchor, and its neighbours stay put. A list that is set as a whole names no moves: a top visible row that goes to the end still drops out of the subsequence, but one that goes to the start stays its first row, and the list follows it.
-- **During animations** the viewport used to pick candidates is the presented one: the model offset plus the content's running residual.
+- **During animations** the viewport used to pick candidates is the presented one.
 - **Clamping.** When content above the anchor shrinks and the offset clamps at 0 or at the bottom, the remaining difference animates. A held position whose target clamps is rebased to the row's actual place, so a later page load never yanks it.
 - **Every settle.** The same anchoring runs after an update, a scroll event and an idle prefetch pass. Rows realised above the viewport with heights other than the estimate are compensated in the pass that measures them.
 - **Horizontal lists** follow the same rules along x, from the leading edge in both writing directions: at the start new items push the others along, further on the first visible item stays. A strip with `reveal:` follows the revealed item instead.
@@ -59,19 +59,12 @@ Because the model is always the target and every residual is relative, superposi
 
 The pinned header and rows realised for the first time get no residual. A layer that collects two or more residuals has them folded into one, starting from where it is shown, so bursts of updates don't pile up animations.
 
-## Content residuals
+## Scroll motion
 
-The scroll view's content layer gets an additive `position` residual in three cases:
-
-- **Bottom pin.** At the bottom pin the offset follows the new bottom, and the content gets a residual of the old offset minus the new one. Rows above a growing reply slide up while the reply's bottom edge stays on the viewport's bottom edge, and a new last row slides in from below. When the content was empty before, the first population appears at the bottom without motion.
-- **Animated scroll-to.** `scroll(_:toOffset:animated:)` (also behind a document's `scroll.to` and `scroll.toOffset` on a vertical scroll) runs 0.35 s by default. A target further than one viewport away starts one viewport from the target. The model offset is the target at once, so a list that scrolls to the bottom is pinned immediately and rows that stream in during the scroll extend the target instead of making the animation stop short.
-- **`reveal(id:)`.** Its near spring and far curve are additive too, so updates that land during a reveal do not snap it.
-
-- **Updates during a scroll animation.** An update that lands while a scroll-to or a reveal runs suspends it: the content freezes where it is shown, the update anchors in that viewport, and the scroll resumes from there toward its target (shifted by the anchor correction; to the bottom, the target is the new bottom) for the remaining time on ease-out.
-- **Reading the presented offset.** The offset on screen is computed from Loom's own record of the content residuals, not from `presentation()`, which does not yet include animations added in the current transaction. `LoomResidualCurve` evaluates `CABasicAnimation` timing curves and `CASpringAnimation` the way Core Animation does, to within 0.01 pt.
-- **Trails.** Each content residual records the span of offsets it passes through until it ends. Realisation and the renderer's visible rect include the trail, so the rows being scrolled past exist.
-
-The pinned sticky header gets negated copies of the navigation residuals, so it stays under the top inset while the content scrolls beneath it.
+- **Bottom pin.** At the bottom pin the offset follows the new bottom, and in an animated update the content slides by the old offset minus the new one. Rows above a growing reply slide up while the reply's bottom edge stays on the viewport's bottom edge.
+- **Animated scroll of the host.** `scroll(_:toOffset:animated:)` runs 0.35 s by default. The model offset is the target at once, and the layers of the scroll's content get one additive `position` animation from where the content is shown. A target further than two viewports away starts one viewport from the target. A new scroll starts from the presented offset of the running one.
+- **`reveal(id:)`, and a document's `scroll.to` and `scroll.toOffset`.** The Rust page moves the offset itself in every frame: a reveal takes a spring to a near row and a curve to a far one. An update that lands meanwhile asks for the target again. When the target moved, the scroll goes on from the shown offset for the remaining time on ease-out; on the way to the bottom, the target is the new bottom.
+- **Reading the presented offset.** `visualScrollOffset(of:)` gives the offset on screen, the running animation included.
 
 ## Host-driven row motion (`LoomRowMotion`)
 
