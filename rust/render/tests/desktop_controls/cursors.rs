@@ -232,3 +232,30 @@ fn busy_fields_and_chart_previews_keep_the_arrow_cursor() {
     chart.set("wait", Input::Bool(true));
     assert_eq!(chart.shape(edge, y), "arrow");
 }
+
+#[test]
+fn a_button_shows_the_hand_only_when_the_app_asks_for_it() {
+    let row = r#"Rect().frame(width: 200, height: 100).onTap { emit("tap") }"#;
+    let kind = |view: &str, asks: bool, y: f64| {
+        let source = format!("VStack(spacing: 0) {{ {view}; Rect().frame(width: 200, height: 100) }}");
+        let mut screen = open(&source);
+        screen.move_to(20., y);
+        screen.frame_at(1.);
+        screen.page.cursor_at(Point { x: 20., y }, asks).unwrap().map_or(CursorName::Arrow, |name| CursorName::parse(name).unwrap()).as_str()
+    };
+    let cross = r#"Rect().frame(width: 200, height: 100).cursor("crosshair")"#;
+    assert_eq!(kind(row, false, 20.), "arrow");
+    assert_eq!(kind(&format!(r#"{row}.cursor("pointer")"#), false, 20.), "pointingHand");
+    for (view, y, shape) in [
+        (row.to_owned(), 20., "pointingHand"),
+        (row.to_owned(), 150., "arrow"),
+        (r#"Button { Text("Title") }.frame(width: 200, height: 100).onTap {}"#.to_owned(), 20., "pointingHand"),
+        (format!("{row}.disabled(true)"), 20., "arrow"),
+        (format!(r#"{row}.accessibility("Row", role: "none")"#), 20., "arrow"),
+        (format!(r#"{row}.cursor("crosshair")"#), 20., "crosshair"),
+        (format!("ZStack {{ {cross}; {row} }}"), 20., "pointingHand"),
+        (format!("ZStack {{ {row}; {cross} }}"), 20., "crosshair"),
+    ] {
+        assert_eq!(kind(&view, true, y), shape, "{view} {y}");
+    }
+}

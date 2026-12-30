@@ -349,3 +349,32 @@ fn a_text_with_a_secret_an_effect_or_keyframes_cannot_be_read() {
     assert!(!loom_find_style(true, true, true, true, false, false, false));
     assert!(!loom_find_style(true, true, true, false, true, false, false));
 }
+
+#[test]
+fn a_spoken_frame_is_whole_only_for_a_trusted_page_that_asks_for_it() {
+    const NOTHING: u8 = 0;
+    const WHOLE: u8 = 1;
+    const VISIBLE: u8 = 2;
+    for (clipped, includes_offscreen, trusted, is_visible, frame) in [
+        (true, false, true, true, VISIBLE),
+        (false, false, true, true, WHOLE),
+        (false, false, false, true, VISIBLE),
+        (false, false, true, false, NOTHING),
+        (false, true, true, false, WHOLE),
+        (false, true, false, false, NOTHING),
+        (true, true, true, false, NOTHING),
+    ] {
+        let found = loom_access_shown_frame(clipped, includes_offscreen, trusted, is_visible);
+        assert_eq!(found, frame, "{clipped} {includes_offscreen} {trusted} {is_visible}");
+    }
+}
+
+#[test]
+fn a_spoken_action_is_chosen_by_a_whole_number_inside_the_list() {
+    for index in 0..4 {
+        assert_eq!(loom_access_index(index as f64, 4), index);
+    }
+    for index in [-1., 0.5, 4., f64::NAN, f64::INFINITY] {
+        assert_eq!(loom_access_index(index, 4), -1, "{index}");
+    }
+}

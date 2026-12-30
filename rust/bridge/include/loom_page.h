@@ -99,7 +99,6 @@ LoomColorComponents loom_format_lms(double r, double g, double b);
 LoomBridgeAnswer loom_format_fields(const char *_Nonnull text, size_t length);
 LoomBridgeAnswer loom_format_replacing(const char *_Nonnull text, size_t length, const uint8_t *_Nonnull fields, size_t bytes);
 uint8_t loom_format_zone_field(const char *_Nonnull text, size_t length);
-uint8_t loom_style_pointers(uint8_t kind, bool hover, bool cursor, bool actions, bool markup, bool selectable);
 uint8_t loom_style_rtl_align(uint8_t value, bool natural);
 bool loom_style_toggle(uint16_t key, bool missing, bool enabled);
 uint8_t loom_style_layers(bool enabled, bool inScroll);

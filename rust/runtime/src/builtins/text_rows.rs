@@ -662,6 +662,17 @@ mod tests {
     }
 
     #[test]
+    fn an_outline_has_two_pixels_around_it_and_one_more_at_its_end() {
+        let rounded = |x, y, width, height, scale| {
+            let bounds = super::outline(x, y, width, height, scale);
+            [bounds.x, bounds.y, bounds.width, bounds.height]
+        };
+        assert_eq!(rounded(-3., -9., 7., 10., 1.), [-5., -11., 12., 15.]);
+        assert_eq!(rounded(-3., -9., 7., 10., 2.), [-4., -10., 9.5, 12.5]);
+        assert_eq!(rounded(-2.125, 1.875, 4.125, 6.625, 2.), [-3.5, 0.5, 7., 9.5]);
+    }
+
+    #[test]
     fn mixed_bidi_paragraphs_keep_paragraph_direction() {
         assert!(reads_rtl("بيت hello"));
         assert!(!reads_rtl("hello بيت"));
@@ -754,5 +765,12 @@ mod tests {
         assert!(run(&[""], 1, f64::INFINITY).is_empty());
         let single = run(&["ب"], 1, f64::INFINITY);
         assert_eq!(summary(&single), vec![("ب", Some(0), true, [0., 7.], 0)]);
+    }
+
+    #[test]
+    fn a_picture_of_ink_takes_a_scale_up_to_sixteen_and_a_container_keeps_a_point() {
+        assert_eq!([2., 16.].map(super::ink_scale), [Some(2.), Some(16.)]);
+        assert_eq!([0., -1., 16.5, f64::NAN].map(super::ink_scale), [None; 4]);
+        assert_eq!([40., 4.].map(super::container_room), [30., 1.]);
     }
 }

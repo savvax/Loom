@@ -10,7 +10,12 @@ final class PointerCensusRuntimeTests: XCTestCase {
     }
 
     private func liveCensus(_ e: Element) -> PointerCensus {
-        var census = PointerCensus(of: e)
+        var census: PointerCensus = []
+        if e.style.hoverColor != nil { census.insert(.hoverColor) }
+        if e.kind.hasCursor || !e.style.cursor.isEmpty { census.insert(.cursor) }
+        if e.kind == .text, e.style.hasMarkup { census.insert(.markupText) }
+        if e.kind == .text, e.style.selectable { census.insert(.selectableText) }
+        if e.style.onTextAction != nil { census.insert(.textActions) }
         for child in e.children { census.formUnion(liveCensus(child)) }
         if let pin = e.pinnedRow?.row, !e.children.contains(where: { $0 === pin }) {
             census.formUnion(liveCensus(pin))

@@ -9,9 +9,10 @@ pub struct Presentation {
     pub blocks_scroll: bool,
     pub accepts_chrome: bool,
     pub accepts_content: bool,
+    pub repositions: bool,
 }
 
-pub fn presentation(effect: bool, below: bool, redirects: bool, passive: bool, full: bool) -> Presentation {
+pub fn presentation(effect: bool, below: bool, redirects: bool, passive: bool, full: bool, sheet: bool) -> Presentation {
     let redirects_mouse = redirects && !passive;
     Presentation {
         visual_effect: effect && !passive,
@@ -22,20 +23,7 @@ pub fn presentation(effect: bool, below: bool, redirects: bool, passive: bool, f
         blocks_scroll: !redirects_mouse,
         accepts_chrome: !redirects_mouse,
         accepts_content: true,
-    }
-}
-
-#[repr(C)]
-#[derive(Default)]
-pub struct Placement {
-    pub full_screen: bool,
-    pub reposition: bool,
-}
-
-pub fn placement(full: bool, below: bool, sheet: bool) -> Placement {
-    Placement {
-        full_screen: full,
-        reposition: !full && !below && sheet,
+        repositions: !full && !(below && !passive) && sheet,
     }
 }
 

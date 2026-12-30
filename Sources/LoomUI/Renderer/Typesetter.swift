@@ -133,7 +133,7 @@ final class TextLayout {
             let inset = (key.quotes.isEmpty && start == 0 ? indent.width : origin.x) + (isQuoted ? TextQuoteMetrics.gap : 0)
             let widths = breaker.widths(keeping: [line.characterRange], at: min(breakWidth, .greatestFiniteMagnitude) - inset)
             kept = kept.flatMap { kept in widths.map { max(kept.lowerBound, $0.lowerBound + inset)..<min(kept.upperBound, $0.upperBound + inset) } }
-            let room = widths.map { min(width, ceil($0.lowerBound + inset)) }
+            let room = widths.map { CGFloat(min(width, ceil($0.lowerBound + inset))) }
             if size.width > 0, room ?? .infinity > size.width { wider.append((line.characterRange, inset, room)) }
         }
         size.width = breaker.size(size.width, width: width, keeping: wider)

@@ -1,7 +1,7 @@
 pub(super) mod contact;
 mod wheel;
 
-use super::{access, carry, drag_out, drops, field, frame, glass, glide::Momentum, held_keys, media, panes, place, shield, stage, stages, stay, surface, text, wheel_press, wm};
+use super::{access, carry, drag_out, drops, field, frame, frame_log::{self, Why}, glass, glide::{Momentum, TrackpadFling}, held_keys, media, panes, place, shield, stage, stages, stay, surface, text, wheel_press, wm};
 #[cfg(target_os = "linux")]
 use super::webkit;
 use gpui::{
@@ -97,12 +97,15 @@ thread_local! {
     static SCROLL_START: Cell<Option<extern "C" fn(bool)>> = const { Cell::new(None) };
     static SCROLL_CANCEL: Cell<Option<extern "C" fn()>> = const { Cell::new(None) };
     static SCROLL_MODIFIERS: Cell<u32> = const { Cell::new(0) };
-    static LIFT: Cell<Option<extern "C" fn() -> bool>> = const { Cell::new(None) };
+    static LIFT: Cell<Option<extern "C" fn(f64, f64) -> bool>> = const { Cell::new(None) };
     static STEP: Cell<Option<extern "C" fn(f32, f32, f32, f32) -> bool>> = const { Cell::new(None) };
     static HOOKS: Cell<Option<Hooks>> = const { Cell::new(None) };
     static PENDING: RefCell<Pending> = RefCell::default();
     static GLIDE_GENERATION: Cell<u64> = const { Cell::new(0) };
     static MOMENTUM: Cell<Momentum> = const { Cell::new(Momentum::Fingers) };
+    static TRACKPAD_FLING: RefCell<TrackpadFling> = RefCell::default();
+    #[cfg(test)]
+    static GLIDES_AFTER_LIFT: Cell<Option<bool>> = const { Cell::new(None) };
     #[cfg(test)]
     static TEST_TIME: Cell<Option<f64>> = const { Cell::new(None) };
     #[cfg(test)]
@@ -164,9 +167,11 @@ pub struct Kept {
     #[cfg(feature = "desktop")]
     rust_page: stage::runtime_render::DesktopPages,
     modifiers: u32,
+    log: frame_log::Frame,
     pending: Pending,
     glide_generation: u64,
     momentum: Momentum,
+    trackpad_fling: TrackpadFling,
     acting: Option<u64>,
     held_scroll: Option<contact::Change>,
     scroll_route: Option<contact::Route>,
@@ -246,9 +251,11 @@ pub fn swap(kept: &mut Kept) {
     RUST_PAGE.with_borrow_mut(|v| swap(v, &mut kept.rust_page));
     SHOWN.with_borrow_mut(|v| swap(v, &mut kept.shown));
     NEXT.with_borrow_mut(|v| swap(v, &mut kept.next));
+    frame_log::swap(&mut kept.log);
     kept.modifiers = SCROLL_MODIFIERS.replace(kept.modifiers);
     kept.glide_generation = GLIDE_GENERATION.replace(kept.glide_generation);
     kept.momentum = MOMENTUM.replace(kept.momentum);
+    TRACKPAD_FLING.with_borrow_mut(|v| swap(v, &mut kept.trackpad_fling));
     kept.acting = contact::ACTING.replace(kept.acting);
     kept.held_scroll = contact::HELD.replace(kept.held_scroll);
     kept.scroll_route = contact::ROUTE.replace(kept.scroll_route);
@@ -371,8 +378,11 @@ fn stage_attempt(bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App, prep
         let time = prepared.unwrap_or_else(|| frame_time(cx));
         contact::flight::restage(time);
         STAGED_AT.set(time);
-        PACED.set(None);
-        LINKED.set(None);
+        for (due, why) in [(PACED.take(), Why::Pace), (LINKED.take(), Why::Link)] {
+            if due.is_some_and(|due| due <= time) {
+                frame_log::asked(why);
+            }
+        }
         LINK_TASK.take();
         REFRESH.set(window.refresh_interval(cx).map_or(0., |interval| interval.as_secs_f64()));
         #[cfg(feature = "capture")]
@@ -969,6 +979,28 @@ fn show_due(window: &mut Window, cx: &mut App) {
     }
 }
 
+fn prepare_pages(window: &mut Window, cx: &mut App) {
+    if !glass::is_allowed() || !window.supports_backdrop_effects() { return; }
+    window.spawn(cx, async move |cx| {
+        let mut samples = super::group::page_samples().into_iter();
+        for _ in 0..60 {
+            cx.background_executor().timer(Duration::from_millis(50)).await;
+            let more = cx.update(|window, cx| {
+                panes::enter(window);
+                if STAGING.get() || FOLLOWING.get() || PACED.get().is_some()
+                    || SHOWN.with_borrow(|shown| shown.as_ref().is_none_or(|s| s.scene.handing_over())) {
+                    return true;
+                }
+                if let Some(effect) = samples.next() {
+                    window.prepare_backdrop_effect(&effect, cx);
+                }
+                samples.len() > 0
+            });
+            if !matches!(more, Ok(true)) { break; }
+        }
+    }).detach();
+}
+
 fn rest_until(due: f64, window: &mut Window, cx: &mut App) {
     let wait = (due - now()).min(3600.);
     if wait <= REFRESH.get() {
@@ -1042,10 +1074,12 @@ fn restage_at(window: &mut Window, cx: &mut App, prepared: Option<f64>) {
     }
     if scene.looks_like(&shown.scene) && !shown.waits && !field::moved() && !access::changed() {
         if scene.cursor_differs(&shown.scene) {
+            frame_log::asked(Why::Cursor);
             refresh_cursor(window, cx);
         }
         SHOWN.set(Some(Shown { scene, source, ..shown }));
         surface::unchanged();
+        frame_log::shown(now(), None);
         settle(window, cx);
     } else {
         let steps = (!shown.waits).then(|| stage::Steps::between(&shown.scene, &scene, shown.steps.as_deref(), shown.scale, cx)).flatten();
@@ -1093,6 +1127,7 @@ fn turn_scene(window: &mut Window, cx: &mut App) {
         next.take_if(|s| s.scene.scroll_sample(flight.generation).is_some())
     }));
     if NEXT.with_borrow(Option::is_some) { return; }
+    frame_log::asked(Why::Turn);
     let time = frame_time(cx);
     let Some(shown) = prepared.or_else(|| SHOWN.with_borrow(Option::clone))
         .filter(|s| s.window == window.window_handle() && s.scale == window.scale_factor() && s.viewport == page_size(window) && !access::is_behind(window))
@@ -1150,8 +1185,12 @@ pub fn forget() {
     contact::flight::CATCH.take();
     contact::REQUESTED.set(false);
     wheel_press::stop();
+    frame_log::forget();
     PENDING.take();
     MOMENTUM.take();
+    TRACKPAD_FLING.take();
+    #[cfg(test)]
+    GLIDES_AFTER_LIFT.set(None);
     GLIDE_GENERATION.set(GLIDE_GENERATION.get().wrapping_add(1));
     GENERATION.set(GENERATION.get() + 1);
     SHOWN.set(None);
@@ -1365,6 +1404,7 @@ pub fn settle(window: &mut Window, cx: &mut App) {
         cx.quit();
     }
     if (pending.redraw || pending.redraw_alone) && surface::request_redraw() {
+        frame_log::asked(Why::Redraw);
         request_frame(window, cx);
     }
     let delay = pending.wake.into_iter().chain(access::next_update(now())).reduce(f64::min);
@@ -1397,6 +1437,7 @@ pub fn settle(window: &mut Window, cx: &mut App) {
     if delay <= 0.02 {
         WAKE_TASK.take();
         if surface::request_redraw() {
+            frame_log::asked(Why::Wake);
             request_frame(window, cx);
         }
         return;
@@ -1406,6 +1447,7 @@ pub fn settle(window: &mut Window, cx: &mut App) {
         let _ = cx.update(|window, cx| {
             panes::enter(window);
             if GENERATION.get() == generation && surface::request_redraw() {
+                frame_log::asked(Why::Wake);
                 request_frame(window, cx);
             }
         });
@@ -1533,6 +1575,7 @@ impl Render for Page {
                 let matches = |s: &Shown| (!s.private_scene || protected_surface()) && s.window == handle && s.bounds == bounds && s.viewport == viewport && s.scale == scale;
                 let next = NEXT.take().filter(|n| window.is_visible() && matches(n));
                 let staged = next.or_else(|| {
+                    frame_log::asked(Why::Window);
                     stage::expect_single_frame();
                     text::private::LIVE.set(None);
                     let (scene, source) = stage_frame(bounds, window, cx, None)?;
@@ -1573,6 +1616,7 @@ impl Render for Page {
                     loom_host_redraw();
                     return;
                 }
+                let before = stage::painted_items();
                 match stills {
                     Some((stills, steps)) => steps.paint(&scene, stills, window, cx),
                     None if scene.handing_over() => {
@@ -1586,12 +1630,14 @@ impl Render for Page {
                     }
                     None => scene.paint(window, cx),
                 }
+                frame_log::shown(now(), Some(stage::painted_items() - before));
                 if protected_surface() && let Some(page) = SHOWN.with_borrow(|s| {
                     s.as_ref().filter(|s| s.window == window.window_handle() && s.view == window.current_view())?.private_page
                 }) {
                     text::private::paint(page, window, cx);
                 }
                 if text::waits() {
+                    frame_log::asked(Why::Text);
                     SHOWN.with_borrow_mut(|shown| shown.iter_mut().for_each(|shown| shown.waits = true));
                     loom_host_redraw();
                 }
@@ -1615,7 +1661,11 @@ impl Render for Screen {
             .pb(covered(window))
             .on_key_down(cx.listener(|_, event: &KeyDownEvent, window, cx| {
                 panes::enter(window);
+                let stopped = stop_fling(true);
                 if drag_out::ends_with(&event.keystroke.key) || wheel_press::stop() && event.keystroke.key == "escape" {
+                    if stopped {
+                        settle(window, cx);
+                    }
                     return cx.stop_propagation();
                 }
                 #[cfg(target_os = "linux")]
@@ -1647,6 +1697,9 @@ impl Render for Screen {
                     held_keys::press(event, text);
                     held_keys::with_letter_key(&event.keystroke.key, || field::type_without_field(text, event.is_held));
                 } else {
+                    if stopped {
+                        settle(window, cx);
+                    }
                     return;
                 }
                 cx.stop_propagation();
@@ -1677,6 +1730,60 @@ impl Render for Screen {
             }).absolute())
             .children(drag_out::layer())
     }
+}
+
+fn glides_after_lift() -> bool {
+    #[cfg(test)]
+    if let Some(enabled) = GLIDES_AFTER_LIFT.get() {
+        return enabled;
+    }
+    cfg!(target_os = "linux")
+}
+
+pub(super) fn stop_fling(keeping_samples: bool) -> bool {
+    let interrupted = contact::flight::stop_trackpad();
+    let Some(at) = TRACKPAD_FLING.with_borrow_mut(|fling| fling.stop(keeping_samples)) else {
+        return interrupted;
+    };
+    contact::flush_fling();
+    step(at.x.into(), at.y.into(), 0., 0.);
+    true
+}
+
+fn launch_fling(window: &mut Window, at: gpui::Point<Pixels>, velocity: loom_bridge::Point, time: f64, retained: bool) {
+    if STEP.get().is_none() || retained && velocity.x == 0. && velocity.y != 0. && contact::flight::trackpad(at, velocity.y, time) {
+        TRACKPAD_FLING.with_borrow_mut(|fling| fling.stop(false));
+        return;
+    }
+    let scale = f64::from(window.scale_factor()).max(1.);
+    if let Some(generation) = TRACKPAD_FLING.with_borrow_mut(|fling| fling.lift(time, scale)) {
+        drive_fling(generation, retained, window);
+    }
+}
+
+fn drive_fling(generation: u64, retained: bool, window: &mut Window) {
+    window.on_next_frame(move |window, cx| {
+        panes::enter(window);
+        let Some((at, delta, moving)) = TRACKPAD_FLING.with_borrow_mut(|fling| fling.step(generation, now())) else {
+            return;
+        };
+        let (dx, dy) = (delta.x as f32, delta.y as f32);
+        let shifted = retained && (dx == 0. && dy == 0. || contact::shift(at, dx, dy, contact::Source::Fling, window, cx));
+        if !shifted && (dx != 0. || dy != 0.) {
+            contact::flush_fling();
+            if !step(at.x.into(), at.y.into(), dx, dy) {
+                TRACKPAD_FLING.with_borrow_mut(|fling| fling.stop(false));
+                return settle(window, cx);
+            }
+        }
+        if moving {
+            drive_fling(generation, shifted, window);
+        } else {
+            contact::flush_fling();
+            step(at.x.into(), at.y.into(), 0., 0.);
+        }
+        settle(window, cx);
+    });
 }
 
 fn await_rest(position: gpui::Point<Pixels>, window: &mut Window) {
@@ -1746,6 +1853,11 @@ fn closes_when_asked(pane: u32, window: &mut Window, cx: &mut App) -> bool {
 }
 
 fn listen(window: &mut Window) {
+    #[cfg(target_os = "android")]
+    gpui_platform::observe_touch(|event| {
+        if event.phase == gpui::TouchPhase::Ended { frame_log::lift(); }
+        contact::flight::observe(event);
+    });
     super::pinch::listen(window);
     super::idle::listen(window);
     super::touch::listen(window);
@@ -1775,6 +1887,7 @@ fn listen(window: &mut Window) {
         if phase.bubble() && !drag_out::replaying() {
             panes::enter(window);
             contact::finish();
+            stop_fling(true);
             if wheel_press::stop() {
                 settle(window, cx);
                 return window.prevent_default();
@@ -1808,6 +1921,8 @@ fn listen(window: &mut Window) {
         }
         if phase.bubble() {
             panes::enter(window);
+            #[cfg(not(target_os = "android"))]
+            if e.button == MouseButton::Left { frame_log::lift(); }
             wheel_press::released(e.button);
         }
         if phase.bubble() && (!cx.has_active_drag() || carries_text) {
@@ -1849,6 +1964,7 @@ fn drag_page(dx: f32, window: &Window, cx: &mut App) -> bool {
             && s.window == window.window_handle() && s.viewport == page_size(window) && s.scale == window.scale_factor()).cloned())
     else { return false };
     if next.scene.drag_page(f64::from(dx), frame_time(cx), pending).is_none() { return false; }
+    frame_log::asked(Why::Scroll);
     cx.notify(next.view);
     NEXT.set(Some(next));
     true
@@ -1861,6 +1977,7 @@ fn scroll_event(e: &ScrollEvent, window: &mut Window, cx: &mut App) {
         return;
     }
     if contact::flight::pan(e, cx) { return; }
+    let retained = e.touch_phase == gpui::TouchPhase::Ended && contact::wheel_at(e.position);
     if e.touch_phase != gpui::TouchPhase::Moved {
         contact::flush();
         wheel::flush();
@@ -1871,9 +1988,12 @@ fn scroll_event(e: &ScrollEvent, window: &mut Window, cx: &mut App) {
         return settle(window, cx);
     }
     if e.touch_phase == gpui::TouchPhase::Cancelled {
+        let stopped = stop_fling(false);
         MOMENTUM.take();
         if let Some(cancel) = SCROLL_CANCEL.get() {
             cancel();
+            settle(window, cx);
+        } else if stopped {
             settle(window, cx);
         }
         return;
@@ -1893,6 +2013,9 @@ fn scroll_event(e: &ScrollEvent, window: &mut Window, cx: &mut App) {
     let momentum = MOMENTUM.take();
     let (x, y) = (e.position.x.into(), e.position.y.into());
     let is_finger = e.source == gpui::ScrollSource::Touch;
+    if !normalized.precise || is_finger && e.touch_phase == gpui::TouchPhase::Started {
+        stop_fling(false);
+    }
     if is_finger && e.touch_phase == gpui::TouchPhase::Ended && momentum.continues(now()) {
         if matches!(momentum, Momentum::Moves(_)) {
             if !normalized.is_zero() {
@@ -1903,13 +2026,14 @@ fn scroll_event(e: &ScrollEvent, window: &mut Window, cx: &mut App) {
         }
         return;
     }
-    let momentum_arrives = is_finger || cfg!(any(target_os = "macos", target_os = "windows"));
+    let momentum_arrives = is_finger || !glides_after_lift();
     if momentum_arrives && normalized.precise && e.touch_phase == gpui::TouchPhase::Moved && momentum.continues(now()) {
         let next = momentum.next(normalized.is_zero(), now(), || {
             if is_finger && contact::shift(e.position, normalized.dx, normalized.dy, contact::Source::Glide, window, cx) {
                 return true;
             }
             contact::flush();
+            contact::forwarded();
             step(x, y, normalized.dx, normalized.dy)
         });
         MOMENTUM.set(next);
@@ -1923,12 +2047,21 @@ fn scroll_event(e: &ScrollEvent, window: &mut Window, cx: &mut App) {
     }
     let started = normalized.precise && e.touch_phase == gpui::TouchPhase::Started;
     if started {
+        if !is_finger {
+            stop_fling(false);
+        }
         contact::begin(e.position, is_finger && normalized.dx == 0.);
     }
     if started && let Some(start) = SCROLL_START.get() {
         start(is_finger);
     }
     if !normalized.is_zero() {
+        if normalized.precise
+            && let Some(at) = TRACKPAD_FLING.with_borrow_mut(|fling| fling.track(e.position, normalized.dx, normalized.dy, now()))
+        {
+            contact::flush_fling();
+            step(at.x.into(), at.y.into(), 0., 0.);
+        }
         let source = if is_finger { contact::Source::Drag } else { contact::Source::Wheel };
         if e.touch_phase == gpui::TouchPhase::Moved && e.modifiers == Modifiers::default()
             && !matches!(e.delta, ScrollDelta::Pages(_))
@@ -1937,6 +2070,7 @@ fn scroll_event(e: &ScrollEvent, window: &mut Window, cx: &mut App) {
             SCROLL_MODIFIERS.set(0);
         } else {
             contact::flush();
+            contact::forwarded();
             if !is_finger && e.touch_phase == gpui::TouchPhase::Moved { super::idle::received(); }
             if normalized.precise {
                 input(|h| {
@@ -1954,8 +2088,17 @@ fn scroll_event(e: &ScrollEvent, window: &mut Window, cx: &mut App) {
     }
     let lifted = normalized.precise && e.touch_phase == gpui::TouchPhase::Ended;
     if lifted {
-        let taken = LIFT.get().is_some_and(|lift| lift());
-        MOMENTUM.set(Momentum::lifted(taken, now()));
+        let time = now();
+        let velocity = TRACKPAD_FLING.with_borrow(|fling| fling.velocity(time));
+        let taken = LIFT.get().is_some_and(|lift| lift(velocity.x, velocity.y));
+        if momentum_arrives {
+            MOMENTUM.set(Momentum::lifted(taken, time));
+        }
+        if !taken && !is_finger && glides_after_lift() {
+            launch_fling(window, e.position, velocity, time, retained && normalized.is_zero());
+        } else {
+            stop_fling(false);
+        }
         settle(window, cx);
     }
 }
@@ -2094,6 +2237,9 @@ pub(super) fn pane_view(pane: u32, window: &mut Window, cx: &mut Context<Screen>
     });
     let bounds = cx.observe_window_bounds(window, |_, window, cx| {
         panes::enter(window);
+        if stop_fling(false) {
+            settle(window, cx);
+        }
         place::moved(window, cx);
         carry::changed(window, cx);
         wm::apply(panes::current(), window);
@@ -2379,7 +2525,10 @@ pub fn loom_host_run(
                 cx.update(refuse);
                 return Ok(());
             };
-            window.update(cx, |_, window, cx| stay::began(window, cx))?;
+            window.update(cx, |_, window, cx| {
+                stay::began(window, cx);
+                prepare_pages(window, cx);
+            })?;
             #[cfg(target_os = "linux")]
             window.update(cx, |_, window, cx| super::activation::follow(window, cx))?;
             #[cfg(target_os = "linux")]
@@ -2411,6 +2560,7 @@ pub fn loom_host_run(
                             if signalled {
                                 settle(window, cx);
                             } else if surface::request_redraw() {
+                                frame_log::asked(Why::Picture);
                                 request_frame(window, cx);
                             }
                         });
@@ -2859,7 +3009,7 @@ pub fn loom_host_on_glide(step: extern "C" fn(f32, f32, f32, f32) -> bool) {
 }
 
 #[ffi_export]
-pub fn loom_host_on_lift(lift: extern "C" fn() -> bool) {
+pub fn loom_host_on_lift(lift: extern "C" fn(f64, f64) -> bool) {
     LIFT.set(Some(lift));
 }
 
@@ -4086,11 +4236,11 @@ pub(crate) mod tests {
         thread_local! {
             static LIFTS: Cell<u32> = const { Cell::new(0) };
         }
-        extern "C" fn taken() -> bool {
+        extern "C" fn taken(_: f64, _: f64) -> bool {
             LIFTS.set(LIFTS.get() + 1);
             true
         }
-        extern "C" fn left() -> bool {
+        extern "C" fn left(_: f64, _: f64) -> bool {
             LIFTS.set(LIFTS.get() + 1);
             loom_host_redraw();
             false
@@ -4101,7 +4251,7 @@ pub(crate) mod tests {
         let handle = cx.open_window(size(px(480.), px(320.)), screen_view);
         cx.update_window(handle.into(), |_, window, cx| window.draw(cx).clear(cx)).unwrap();
         cx.run_until_parked();
-        for hook in [taken as extern "C" fn() -> bool, left] {
+        for hook in [taken as extern "C" fn(f64, f64) -> bool, left] {
             loom_host_on_lift(hook);
             LIFTS.set(0);
             let mut send = |dx: f32, touch_phase| {
@@ -4150,7 +4300,7 @@ pub(crate) mod tests {
             GOT.with_borrow_mut(|got| got.push(Got::Glide(dy)));
             dy.abs() > 1.
         }
-        extern "C" fn lifted() -> bool {
+        extern "C" fn lifted(_: f64, _: f64) -> bool {
             TAKES.get()
         }
         let _guard = media::tests::exclusive();
@@ -4285,7 +4435,7 @@ pub(crate) mod tests {
         extern "C" fn cancelled() {
             EVENTS.with_borrow_mut(|events| events.push(Cancelled));
         }
-        extern "C" fn lifted() -> bool {
+        extern "C" fn lifted(_: f64, _: f64) -> bool {
             EVENTS.with_borrow_mut(|events| events.push(Ended));
             true
         }

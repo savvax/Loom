@@ -291,7 +291,7 @@ extension LoomRustReader {
         var elements: [Element] = [], lists: [Value] = []
         while !self.isAtEnd {
             let previous = prior.indices.contains(elements.count) ? prior[elements.count] : nil
-            guard let parent = self.count(), elements.isEmpty || elements.indices.contains(parent), let node = self.count() else { return nil }
+            guard let parent = elements.isEmpty && !includesFrames ? 0 : self.count(), elements.isEmpty || elements.indices.contains(parent), let node = self.count() else { return nil }
             let item: Element
             let hidden = previous?.storedStyle.hidden
             if node == UInt32.max {

@@ -18,7 +18,7 @@ android_logger = "0.15"
 anyhow = "1"
 cpal = "0.16"
 futures = "0.3"
-gpui = { git = "https://github.com/TelegramMessenger/gpui", rev = "687182142e0ebf21ff3744da22cfdc09a70103be", default-features = false }
+gpui = { git = "https://github.com/TelegramMessenger/gpui", rev = "305f424cf523961c26510645e0f4066ea1bda28c", default-features = false }
 gpui_platform = { path = "../platform" }
 icu_properties = { version = "2.3", default-features = false, features = ["compiled_data"] }
 icu_segmenter = { version = "2.3", default-features = false, features = ["compiled_data"] }

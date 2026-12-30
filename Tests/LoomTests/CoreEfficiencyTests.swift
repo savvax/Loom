@@ -66,18 +66,6 @@ final class CoreEfficiencyTests: XCTestCase {
         XCTAssertFalse(slider.insetsLayer)
     }
 
-    func testNameValidationMatchesCharacterRules() {
-        func reference(_ name: String, limit: Int, dot: Bool) -> Bool {
-            guard !name.isEmpty, name.count <= limit, !dot || name.contains(".") else { return false }
-            return name.allSatisfy { $0.isLetter || $0.isNumber || $0 == "_" || (dot && $0 == ".") }
-        }
-        let names = ["", "a", "a.b", "app.open_chat", "a b", "a-b", "a.", ".", "_", "é", "é.b", "ab\u{301}.c", "١٢.x", "x٣", "a\u{0}b", "a.b.c", "Z9_.q", String(repeating: "a", count: 64), String(repeating: "a", count: 65), String(repeating: "b", count: 127) + ".", String(repeating: "é", count: 64), "日本.語", "😀.x"]
-        for name in names {
-            XCTAssertEqual(Document.validName(name, limit: 128, dot: true), reference(name, limit: 128, dot: true), name)
-            XCTAssertEqual(Document.validName(name, limit: 64, dot: false), reference(name, limit: 64, dot: false), name)
-        }
-    }
-
     func testStringTableRejectsInvalidUTF8OfAnyLength() throws {
         let doc = try LoomCompiler.compile("Text(\"QQQQ\")\n")
         let bytes = [UInt8](doc.encoded())

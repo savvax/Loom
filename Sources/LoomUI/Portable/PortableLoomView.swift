@@ -1211,7 +1211,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
 
     func regain(_ element: Element) { released[ObjectIdentifier(element)] = nil }
 
-    package func mountMedia() {
+    package func mountMedia(collecting: Bool = false) {
         guard committed, surface.session.lastUpdate > 0, slots != nil || hostedLayers != nil, let page = presentedPage else { return }
         mountedHierarchy = hierarchy
         let requested = nativeKinds.union([.media]).map { Value.int(Int($0.rawValue)) }
@@ -1220,7 +1220,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         pendingChildViews.bind(pageSlots)
         var live = change == nil ? [] : pageSlots.elements
         if let hostedLayers {
-            mountHostedLayers(live.filter { $0.kind == .media && (hostedLayerFilter?($0) ?? true) }, factory: hostedLayers)
+            mountHostedLayers(live.filter { $0.kind == .media && (hostedLayerFilter?($0) ?? true) }, factory: hostedLayers, collecting: collecting)
             if !mountedLayers.isEmpty { live.removeAll { mountedLayer($0) != nil } }
         }
         if let slots {

@@ -121,6 +121,19 @@ impl Track {
         }
     }
 
+    fn release_section(&mut self) {
+        let Some(clock) = self.clock else { return };
+        if self.spec.speed == 0. || self.spec.property != 0 { return; }
+        let duration = clock.end - clock.start;
+        if duration <= 0. || !duration.is_finite() { return; }
+        let from = clock.value(clock.start);
+        let distance = clock.to - from;
+        let limit = 3. * distance.abs() / duration;
+        let speed = self.spec.speed.clamp(-limit, limit);
+        self.continuation = Motion::to(self.anchor + (clock.start - self.spec.time),
+            self.spec.target + from, speed, self.spec.target + clock.to, duration);
+    }
+
     fn follow(&mut self, old: &Self) {
         let Some(clock) = self.clock else { return };
         if old.spec.layer == self.spec.layer && old.clock.is_some_and(|c| c.start == clock.start) && old.spec.target == self.spec.target {
@@ -175,7 +188,9 @@ impl Stage {
             return false;
         }
         draft.size = size;
-        draft.tracks.push(Track { spec, clock, anchor: staged_at(), continuation: None, finger: None });
+        let mut track = Track { spec, clock, anchor: staged_at(), continuation: None, finger: None };
+        track.release_section();
+        draft.tracks.push(track);
         true
     }
 }
@@ -453,7 +468,8 @@ impl Scene {
                 let before = n.plan.spans.get(i)?;
                 if n.changed.contains(&i) { return None; }
                 if scene.has_animation_in(&before.items) || self.has_animation_in(&span.items)
-                    || scene.items()[before.items.clone()] != self.items()[span.items.clone()] || scene.stops() != self.stops() { return None; }
+                    || scene.stops() != self.stops()
+                    || !super::retained::same_layer(&scene.items()[before.items.clone()], &self.items()[span.items.clone()]) { return None; }
                 n.layers[i].is_texture().then(|| n.layers[i].clone())
             });
             layers.push(reused.unwrap_or_else(|| {
@@ -511,6 +527,9 @@ impl Scene {
             }
         }
         navigation.present(self.time, window);
+        crate::desktop::frame_log::motion(|| plan.tracks.iter().any(|track| {
+            self.time > track.anchor && track.position(self.time) != track.position(track.anchor)
+        }));
     }
 
     pub(super) fn reuse_layers(&mut self, before: f64) -> Option<()> {
@@ -636,6 +655,30 @@ mod navigation_tests {
                 assert_eq!(before.velocity, after.velocity);
                 assert_eq!(next.sample(next.end()).position, target);
                 page = next;
+            }
+        }
+    }
+
+    #[test]
+    fn paging_lifts_the_two_lists_together_and_stays_inside_their_edges() {
+        let timing = Timing::new(Kind::Spring { mass: 3., stiffness: 1000., damping: 500., spring_duration: 0.5 }, 0.4, 0.);
+        for sign in [-1., 1.] {
+            for velocity in [240., 18000.] {
+                let mut outgoing = track(90. * sign, -120. * sign, timing);
+                let mut incoming = track(90. * sign, 0., timing);
+                for page in [&mut outgoing, &mut incoming] {
+                    page.spec.speed = -velocity * sign;
+                    page.release_section();
+                }
+                assert_eq!(incoming.sample(10.).position, 90. * sign);
+                if velocity == 240. { assert_eq!(outgoing.sample(10.).velocity, -velocity * sign); }
+                for n in 0..=40 {
+                    let time = 10. + f64::from(n) / 100.;
+                    let x = incoming.position(time) * sign;
+                    assert!((-1e-9..=90.000000001).contains(&x));
+                    assert!((x - outgoing.position(time) * sign - 120.).abs() < 1e-9);
+                }
+                assert_eq!(incoming.sample(incoming.end()).position, 0.);
             }
         }
     }

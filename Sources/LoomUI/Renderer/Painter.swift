@@ -126,7 +126,7 @@ public final class Painter {
     var textDrag: TextDrag?
     var fieldDrop: (field: Field, spot: FieldSpot)?
     var selectionInk: ((Element) -> Ink?)?
-    var mountEmoji: (([InlineEmoji.Item], Element, CGPoint, Ink?) -> (() -> [InlineEmoji.Picture?])?)?
+    var mountEmoji: (([InlineEmoji.Item], Element, CGPoint, Ink?) -> [InlineEmoji.Picture?])?
     private var shownEmoji: InlineEmoji?
     var found: [ObjectIdentifier: [FoundMark]] = [:]
     var reorder: Reorder?

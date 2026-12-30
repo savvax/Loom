@@ -8,6 +8,7 @@ final class FrameSourceTests: ScreenTestCase {
     override var size: CGSize { CGSize(width: 200, height: 100) }
     override var holdsClock: Bool { true }
     private let point = CGPoint(x: 50, y: 50)
+    private let parent = "state shown = true\nVStack { if shown { Media(\"screen:child\").frame(width: 200, height: 100) } }"
 
     private func play(_ screen: Screen, _ times: [Double]) -> [Double?] {
         times.map { time in
@@ -31,18 +32,23 @@ final class FrameSourceTests: ScreenTestCase {
         XCTAssertEqual(play(screen, [0, 0.05, 0.1, 0.15, 0.2]), [0, 0, 100, 100, 200])
     }
 
+    func testAnOffscreenLoopInAGrandchildDoesNotWakeTheWindow() throws {
+        let window = try make(parent), child = try make(parent)
+        let leaf = try make(##"ZStack { Rect().fill("#008844").frame(width: 8, height: 8).offset(x: 500).keyframes(opacity: [1, 0.2], duration: 1, repeat: true) }.fillWidth().fillHeight()"##)
+        for (host, page) in [(window, child), (child, leaf)] { host.embedded = { _ in page } }
+        leaf.painter.glass.keyWindow = { true }
+        for time in [1.0, 1.02, 2] {
+            window.frame(size, scale: 1, time: time)
+            XCTAssertNil(try XCTUnwrap(leaf.hostedPage).nextWake)
+        }
+    }
+
     func testEmbeddedFrameSourcesPauseWhenTheirAncestorIsHidden() throws {
         for maxFps in [0, 10] {
-            let window = try make("""
-            state shown = true
-            VStack { if shown { Media("screen:child").frame(width: 200, height: 100) } }
-            """)
-            let child = try make("""
-            import time
-            state ms = 0 from time.frame(\(maxFps))
-            Media("screen:grandchild").frame(width: 200, height: 100)
-            """)
-            let grandchild = try make("import time\nstate ms = 0 from time.frame(\(maxFps))\nText(\"\\(ms)\")")
+            let window = try make(parent)
+            let source = "import time\nstate ms = 0 from time.frame(\(maxFps))"
+            let child = try make("\(source)\nMedia(\"screen:grandchild\").frame(width: 200, height: 100)")
+            let grandchild = try make("\(source)\nText(\"\\(ms)\")")
             window.embedded = { $0 == "screen:child" ? child : nil }
             child.embedded = { $0 == "screen:grandchild" ? grandchild : nil }
 
@@ -65,10 +71,7 @@ final class FrameSourceTests: ScreenTestCase {
     }
 
     func testRateLimitedEmbeddedFrameSourceKeepsVisibleTimeAcrossShortPauses() throws {
-        let window = try make("""
-        state shown = true
-        VStack { if shown { Media("screen:child").frame(width: 200, height: 100) } }
-        """)
+        let window = try make(parent)
         let child = try make("""
         import time
         state started = false
@@ -130,14 +133,11 @@ final class FrameSourceTests: ScreenTestCase {
         let screen = try make("Text(\"\")")
         var uptime = 0.0, first: [Double] = [], second: [Double] = []
         screen.clock.uptime = { uptime }
-        let stopFirst = screen.loomFrames(maxFps: 60) {
-            first.append($0)
-            uptime += 0.003
+        func subscribe(_ receive: @escaping (Double) -> Void) -> () -> Void {
+            screen.loomFrames(maxFps: 60) { receive($0); uptime += 0.003 }
         }
-        let stopSecond = screen.loomFrames(maxFps: 60) {
-            second.append($0)
-            uptime += 0.003
-        }
+        let stopFirst = subscribe { first.append($0) }
+        let stopSecond = subscribe { second.append($0) }
         for frame in 1...60 {
             uptime = Double(frame) / 60
             screen.frame(size, scale: 1, time: uptime)

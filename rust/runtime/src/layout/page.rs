@@ -3262,7 +3262,7 @@ impl PageLayout {
                 self.layout.tree.invalidate(element);
                 self.layout.tree.m(element).text_width = f32::NAN;
             }
-            let mut pass = super::engine::Pass { l: &mut self.layout, host: &mut measure };
+            let mut pass = super::engine::Pass::new(&mut self.layout, &mut measure);
             pass.place(element, Frame { x: p.x, y: p.y, width: proposal.width, height: proposal.height });
             proposal
         } else {

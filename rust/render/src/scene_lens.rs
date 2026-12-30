@@ -123,7 +123,9 @@ pub fn pressed_program(
             }
         }
     }
-    let plan = Plan::new(&scene, 8.)?;
+    let pad = 8.;
+    let mut plan = Plan::new(&scene, pad)?;
+    align_quarter_capture(&mut plan, pad);
     let mut glass = Glass::new(plan);
     if let Some(path) = path {
         glass.shape = crate::path_lens::shape(path, &glass.plan, style.dark, scene.scale)?;
@@ -131,6 +133,26 @@ pub fn pressed_program(
     glass.opacity = (opacity < 1.).then_some(opacity);
     glass.press.extend(press.map(|state| light(state, rect, radius, style.dark)));
     encode(&glass)
+}
+
+fn align_quarter_capture(plan: &mut Plan, pad: f64) {
+    let pyramid = &mut plan.pyramid;
+    if pyramid.cpx == 4. && !pyramid.skips_pyramid() {
+        let step = pyramid.grid;
+        let extra = (pad - plan.root.render_options.pyramid_reach).max(0.);
+        let reach = (extra * pyramid.c).ceil() as i64 + 1;
+        for axis in 0..2 {
+            let start = pyramid.cap_origin[axis];
+            let end = start + pyramid.cap_size[axis];
+            let low = (start - reach).max(0) / step * step;
+            let high = ((end + reach + step - 1) / step * step).min(pyramid.window_texels[axis]);
+            let span = high - low;
+            if low <= start && high >= end && span <= 8192 && span * pyramid.cap_size[1 - axis] <= 16_777_216 {
+                pyramid.cap_origin[axis] = low;
+                pyramid.cap_size[axis] = span;
+            }
+        }
+    }
 }
 
 pub fn warmup_program() -> Option<Vec<u8>> {

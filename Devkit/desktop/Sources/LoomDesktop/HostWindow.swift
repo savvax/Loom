@@ -23,8 +23,7 @@ final class HostWindow: LoomRenderWindow {
     var isBorderless = false
     var floats = false
     var owner: LoomViewWindow?
-    private var fling = LoomScrollFling()
-    private var flung = CGPoint.zero
+    private var lastHandledScroll = -Double.infinity
     var stage: DesktopStage? { didSet { withExtendedLifetime(oldValue) {} } }
     var announcements = Announcements()
     var size = CGSize.zero
@@ -79,51 +78,25 @@ final class HostWindow: LoomRenderWindow {
         return try work()
     }
 
-    #if os(Linux)
-    static var glidesAfterLift = true
-    #else
-    static var glidesAfterLift = false
-    #endif
-
-    private var time: Double { screen?.clock.now ?? 0 }
-
-    func scrolled(_ p: CGPoint, dx: Double, dy: Double, precise: Bool, handling: () -> Bool = { true }) {
-        guard precise else {
-            fling.stop()
-            _ = handling()
-            return
-        }
-        stopGlide()
-        flung = p
-        let now = time
-        let handled = handling()
-        fling.track(dx: dx, dy: dy, at: now, handled: handled)
+    func noteScroll(precise: Bool, handled: Bool) {
+        if !precise { lastHandledScroll = -.infinity }
+        else if handled { lastHandledScroll = screen?.clock.now ?? 0 }
     }
 
-    func lift() -> Bool {
-        let velocity = fling.velocity(at: time)
-        if stage?.endScroll(.ended) == true || screen?.lift(velocity: CGPoint(x: -velocity.x, y: -velocity.y)) == true {
-            fling.stop()
-            return true
-        }
-        guard Self.glidesAfterLift, let screen, !screen.scrollingByTouch else { return false }
-        fling.lift(at: time, scale: Double(screen.painter.scale))
-        if fling.isMoving { loom_host_redraw() }
+    func lift(velocity: CGPoint = .zero) -> Bool {
+        let elapsed = (screen?.clock.now ?? 0) - lastHandledScroll
+        lastHandledScroll = -.infinity
+        if stage?.endScroll(.ended) == true || screen?.lift(velocity: velocity) == true { return true }
+        #if os(Linux)
+        return !(0.0...0.1).contains(elapsed) && screen?.scrollingByTouch != true
+        #else
         return false
+        #endif
     }
 
-    func glide(at time: Double) {
-        if screen?.rollWheel() == true { loom_host_redraw() }
-        guard let (dx, dy) = fling.step(at: time), let screen else { return }
-        if dx != 0 || dy != 0, !screen.glide(flung, dx: dx, dy: dy) { return fling.stop() }
-        if fling.isMoving { loom_host_redraw() } else { screen.endGlide() }
-    }
-
-    func stopGlide(keepingSamples: Bool = true) {
+    func cancelScroll() {
         screen?.stopWheel()
-        let moving = fling.isMoving
-        if moving || !keepingSamples { fling.stop() }
-        if moving { screen?.endGlide() }
+        lastHandledScroll = -.infinity
     }
 
     func open(_ title: String, size: CGSize, at place: WindowPlace?, minimumSize: CGSize?) {

@@ -253,6 +253,7 @@ fn the_finger_drives_the_pages_until_lift_without_repainting() {
             let delta = if frame <= 65 { 1. } else { -0.75 };
             distance += delta;
             TEST_TIME.set(Some(10. + f64::from(frame)/90.));
+            frame_log::system::open(true);
             stand.cx.update_window(stand.window, |_, window, cx| {
                 let event = ScrollEvent { position: gpui::point(px(42.), px(48.)), touch_phase: gpui::TouchPhase::Moved,
                     source: gpui::ScrollSource::Touch, delta: ScrollDelta::Pixels(gpui::point(px(delta), px(0.))), ..Default::default() };
@@ -260,6 +261,8 @@ fn the_finger_drives_the_pages_until_lift_without_repainting() {
             }).unwrap();
             stand.cx.run_until_parked();
             stand.tick(RequestFrameOptions { bypass_inactive_throttling: true, ..Default::default() });
+            assert_eq!(frame_log::system::lines(), ["[Scroll] measured=0 arranged=0 recorded=0 replayed=0 placed=0 painted=0"]);
+            frame_log::system::open(false);
             let sample = loom_host_scroll_modifiers();
             assert!(sample.tracked);
             assert_eq!(sample.distance, f64::from(distance));

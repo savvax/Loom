@@ -1642,7 +1642,7 @@ final class LoomRustPage: LoomRustSessionHost, LoomSegmentsWheelTarget, LoomPage
                         self.view.renderer.addResidual(layer, from: flags & 16 != 0 ? CGPoint(x: position.x + shift, y: position.y) : CGPoint(x: position.x, y: position.y + shift), to: position, oldSize: layer.bounds.size, newSize: layer.bounds.size, curve: curve)
                     }
                 }
-                if flags & 8 != 0 { self.view.liftListMoves([], layers: layers) }
+                if flags & 8 != 0 { self.view.liftListMoves(layers) }
             }
         }
     }

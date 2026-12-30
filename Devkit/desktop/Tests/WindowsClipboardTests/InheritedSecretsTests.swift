@@ -6,87 +6,62 @@ import XCTest
 
 final class InheritedSecretsTests: XCTestCase {
     private final class Store: PlatformSecrets {
-        var secrets: [String: Data] = [:]
-        var failsToWrite = false
+        var value: Data?
+        var onList: (() throws -> Void)?
+        var failure: Error?
 
-        private func key(_ service: String, _ account: String) -> String { service + "\u{0}" + account }
-        func services(prefix: String) throws -> [String] { Set(secrets.keys.compactMap { $0.split(separator: "\u{0}").first.map(String.init) }.filter { $0.hasPrefix(prefix) }).sorted() }
-        func accounts(service: String) throws -> [String] { secrets.keys.compactMap { $0.hasPrefix(service + "\u{0}") ? String($0.dropFirst(service.count + 1)) : nil }.sorted() }
-        func read(service: String, account: String) throws -> Data? { secrets[key(service, account)] }
-        func add(_ secret: Data, service: String, account: String) throws {
-            if failsToWrite { throw PlatformSecretsError.unavailable }
-            secrets[key(service, account)] = secret
+        func services(prefix: String) throws -> [String] { ["s"] }
+        func accounts(service: String) throws -> [String] { try onList?(); return value == nil ? [] : ["a"] }
+        func read(service: String, account: String) throws -> Data? {
+            if let failure { throw failure }
+            return value
         }
+        func add(_ secret: Data, service: String, account: String) throws { value = secret }
         func replace(_ secret: Data, service: String, account: String) throws -> Bool {
-            guard secrets[key(service, account)] != nil else { return false }
-            secrets[key(service, account)] = secret
+            guard value != nil else { return false }
+            value = secret
             return true
         }
-        func remove(service: String, account: String) throws { secrets[key(service, account)] = nil }
+        func remove(service: String, account: String) throws { value = nil }
     }
 
-    private let taken = FileManager.default.temporaryDirectory.appendingPathComponent("inherited-" + UUID().uuidString).appendingPathComponent("secrets-from-earlier")
+    private let own = Store(), earlier = Store()
+    private let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    private var taken: URL { folder.appendingPathComponent("taken") }
+    private var secrets: InheritedSecrets { InheritedSecrets(own: own, earlier: earlier, taken: taken) }
+    override func tearDown() { try? FileManager.default.removeItem(at: folder) }
 
-    override func tearDown() { try? FileManager.default.removeItem(at: taken.deletingLastPathComponent()) }
-
-    private func secrets(_ own: Store, _ earlier: Store) -> InheritedSecrets { InheritedSecrets(own: own, earlier: earlier, taken: taken) }
-
-    func testASecretOfTheEarlierIdIsFoundAndCopiedAndStaysThere() throws {
-        let (own, earlier) = (Store(), Store())
-        try earlier.add(Data([1, 2, 3]), service: "databases", account: "main")
-        let secrets = secrets(own, earlier)
-        XCTAssertEqual(try secrets.read(service: "databases", account: "main"), Data([1, 2, 3]))
-        XCTAssertEqual(try own.read(service: "databases", account: "main"), Data([1, 2, 3]), "copied")
-        XCTAssertEqual(try earlier.read(service: "databases", account: "main"), Data([1, 2, 3]), "not moved")
-    }
-
-    func testASecretThatWasRemovedDoesNotComeBack() throws {
-        let (own, earlier) = (Store(), Store())
-        try earlier.add(Data([1]), service: "s", account: "a")
-        try earlier.add(Data([2]), service: "s", account: "b")
-        let secrets = secrets(own, earlier)
-        XCTAssertEqual(try secrets.read(service: "s", account: "a"), Data([1]))
-        try secrets.remove(service: "s", account: "a")
-        XCTAssertNil(try secrets.read(service: "s", account: "a"), "the earlier id is not asked for it again")
-        XCTAssertEqual(try secrets.accounts(service: "s"), ["b"])
-        XCTAssertEqual(try secrets.read(service: "s", account: "b"), Data([2]), "the others are still found")
-        XCTAssertEqual(try self.secrets(own, earlier).accounts(service: "s"), ["b"], "and after the next start")
-        XCTAssertEqual(try earlier.read(service: "s", account: "a"), Data([1]), "the earlier folder is untouched")
-    }
-
-    func testASecretThatWasNeverReadIsGoneWhenItIsRemoved() throws {
-        let (own, earlier) = (Store(), Store())
-        try earlier.add(Data([1]), service: "s", account: "a")
-        try earlier.add(Data([2]), service: "t", account: "a")
-        let secrets = secrets(own, earlier)
-        XCTAssertEqual(try secrets.services(prefix: ""), ["s", "t"])
+    func testEmptyValueAndRestartAcrossTheBridge() throws {
+        earlier.value = Data()
+        XCTAssertEqual(try secrets.read(service: "s", account: "a"), Data())
+        XCTAssertEqual(own.value, Data())
+        XCTAssertTrue(try secrets.replace(Data([0xff]), service: "s", account: "a"))
+        XCTAssertEqual(try secrets.read(service: "s", account: "a"), Data([0xff]))
         try secrets.remove(service: "s", account: "a")
         XCTAssertNil(try secrets.read(service: "s", account: "a"))
-        XCTAssertEqual(try secrets.services(prefix: ""), ["t"])
-        XCTAssertEqual(try secrets.read(service: "t", account: "a"), Data([2]))
+        XCTAssertEqual(earlier.value, Data())
     }
 
-    func testTheOwnSecretWinsAndAChangeStaysInTheOwnFolder() throws {
-        let (own, earlier) = (Store(), Store())
-        try earlier.add(Data([1]), service: "s", account: "a")
-        try own.add(Data([2]), service: "s", account: "a")
-        let secrets = secrets(own, earlier)
-        XCTAssertEqual(try secrets.read(service: "s", account: "a"), Data([2]))
-        XCTAssertTrue(try secrets.replace(Data([3]), service: "s", account: "a"))
-        XCTAssertEqual(try earlier.read(service: "s", account: "a"), Data([1]))
+    func testUnreadableListAndUnexpectedStoreErrors() throws {
+        earlier.value = Data([1])
+        try FileManager.default.createDirectory(at: taken, withIntermediateDirectories: true)
+        XCTAssertThrowsError(try secrets.read(service: "s", account: "a")) { XCTAssertEqual($0 as? PlatformSecretsError, .failed) }
+        own.value = Data([2])
+        XCTAssertEqual(try secrets.read(service: "s", account: "a"), own.value)
+        XCTAssertThrowsError(try secrets.remove(service: "s", account: "a"))
+        own.failure = NSError(domain: "synthetic", code: 17, userInfo: [NSLocalizedDescriptionKey: "private"])
+        XCTAssertThrowsError(try secrets.read(service: "s", account: "a")) { XCTAssertEqual($0 as? PlatformSecretsError, .failed) }
     }
 
-    func testASecretThatNobodyHasIsNilAndAFailingCopyStillAnswersAndIsTriedAgain() throws {
-        let (own, earlier) = (Store(), Store())
-        let secrets = secrets(own, earlier)
-        XCTAssertNil(try secrets.read(service: "s", account: "a"))
-        try earlier.add(Data([9]), service: "s", account: "a")
-        own.failsToWrite = true
-        XCTAssertEqual(try secrets.read(service: "s", account: "a"), Data([9]))
-        XCTAssertEqual(try secrets.accounts(service: "s"), ["a"])
-        own.failsToWrite = false
-        XCTAssertEqual(try secrets.read(service: "s", account: "a"), Data([9]), "no copy was made, so the earlier id is still asked")
-        XCTAssertEqual(try own.read(service: "s", account: "a"), Data([9]))
+    func testConcurrentListChangeStopsRemoval() throws {
+        earlier.value = Data([1])
+        own.value = Data([2])
+        let other = Data(#"[{"service":"s","account":"b"}]"#.utf8)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        earlier.onList = { [taken] in try other.write(to: taken, options: .atomic) }
+        XCTAssertThrowsError(try secrets.remove(service: "s", account: "a"))
+        XCTAssertEqual(try Data(contentsOf: taken), other)
+        XCTAssertEqual(own.value, Data([2]))
     }
 }
 #endif

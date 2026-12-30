@@ -127,6 +127,7 @@ final class LoomMountedLayer {
     fileprivate init(_ element: Element, in view: LoomView) {
         self.element = element
         plane.keeper = view
+        plane.isInlinePlane = true
         plane.shownIn = view.isShown ? view : nil
     }
 
@@ -148,8 +149,7 @@ private extension SimpleLayer {
     public func mountEmoji(_ items: [(rect: CGRect, id: String, spoiler: Bool)], of element: Element, at origin: CGPoint, tint: LoomColor?) -> LoomMountedEmoji {
         let id = ObjectIdentifier(element), known = mountedEmoji[id].flatMap { $0.element === element ? $0 : nil }
         let mounted = known ?? LoomMountedEmoji(element, in: self)
-        mountedEmoji[id] = mounted
-        mounted.turn = emojiTurn
+        (mountedEmoji[id], mounted.turn) = (mounted, emojiTurn)
         mounted.plane.contentsScale = themeScale
         mounted.plane.frame = rect(of: element)
         let pictures = theme.images.map { images in { LoomImageNames.isWatched($0) ? nil : images($0) } }
@@ -157,8 +157,6 @@ private extension SimpleLayer {
                                 images: images, themed: pictures, host: self) { syncEmojiPlayback(CollectionOfOne(mounted)) }
         return mounted
     }
-
-    public func keepEmoji(_ mounted: LoomMountedEmoji) { mounted.turn = emojiTurn }
 
     public func didDrawEmoji() {
         guard !mountedEmoji.isEmpty else { return }
@@ -193,14 +191,14 @@ extension LoomView {
         for mounted in previous { mounted.unmount() }
     }
 
-    func mountHostedLayers(_ elements: [Element], factory: LoomHostedLayerFactory) {
+    func mountHostedLayers(_ elements: [Element], factory: LoomHostedLayerFactory, collecting: Bool) {
         var kept = 0
         while kept < elements.count, kept < mountedLayers.count, mountedLayers[kept].reuse(for: elements[kept]) { kept += 1 }
         if kept != elements.count || kept != mountedLayers.count {
             replaceLayers(after: kept, with: elements.dropFirst(kept), factory: factory)
         }
         let theme = documentTheme
-        for mounted in mountedLayers where mounted.isCurrent { place(mounted, theme: theme) }
+        for mounted in mountedLayers where mounted.isCurrent { place(mounted, theme: theme, collecting: collecting) }
     }
 
     private func replaceLayers(after kept: Int, with elements: ArraySlice<Element>, factory: LoomHostedLayerFactory) {
@@ -286,14 +284,16 @@ extension LoomView {
         return LoomHostedPlayback.shows(element, in: area) { $0 === element ? mounted.view.frame : rect(of: $0) }
     }
 
-    private func place(_ mounted: LoomMountedLayer, theme: LoomTheme) {
+    private func place(_ mounted: LoomMountedLayer, theme: LoomTheme, collecting: Bool = false) {
         guard let layer = mounted.layer else { return }
         let element = mounted.element, posed = posedLayer(of: element), size = posed.size, frame = posed.frame
         if house(mounted.view, of: element) { mounted.view.syncHost() }
         mounted.posed = posed
         mounted.view.contentScale = posed.scale
-        if mounted.view.frame != frame { mounted.view.frame = frame }
-        (mounted.view.viewport, mounted.view.roundedClips) = hostedClips(of: element, at: frame, roundsItself: false, inStrips: true)
+        let clips = hostedClips(of: element, at: frame, roundsItself: false, inStrips: true)
+        mounted.view.collectingPlacement = collecting
+        (mounted.view.viewport, mounted.view.roundedClips) = clips
+        mounted.view.frame = frame
         followOpacity(mounted.view, of: element)
         let bounds = CGRect(origin: .zero, size: size), scale = themeScale, previous = mounted.size
         mounted.size = size

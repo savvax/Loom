@@ -14,12 +14,46 @@ thread_local! {
     static COUNTS: Cell<[u64; 3]> = const { Cell::new([0; 3]) };
 }
 
-pub fn start() {
+#[derive(Clone, Copy)]
+pub enum Part {
+    Encode,
+    Staging,
+    Finish,
+    Poll,
+}
+
+type Observer = fn(Option<Part>);
+
+thread_local! {
+    static OBSERVE: Cell<Option<Observer>> = const { Cell::new(None) };
+}
+
+pub(crate) struct Guard(Option<Observer>);
+
+pub(crate) fn measure(part: Part) -> Guard {
+    let observer = OBSERVE.get();
+    if let Some(observe) = observer {
+        observe(Some(part));
+    }
+    Guard(observer)
+}
+
+impl Drop for Guard {
+    fn drop(&mut self) {
+        if let Some(observe) = self.0 {
+            observe(None);
+        }
+    }
+}
+
+pub fn start(observer: Observer) {
+    OBSERVE.set(Some(observer));
     COUNTS.take();
     ACTIVE.set(true);
 }
 
 pub fn finish() -> ([u64; 3], Vec<f64>) {
+    OBSERVE.set(None);
     ACTIVE.set(false);
     let times = CLOCK.with_borrow_mut(|clock| {
         let Some(clock) = clock else { return Vec::new() };

@@ -120,10 +120,12 @@ impl<'a> Quote<'a> {
         };
         let block = ShapedText::prepare(header, face, &[span], &[Row { bytes, cut: None }])?;
         let metrics = face.metrics()?;
-        let [ascent, descent] = [metrics.ascent, metrics.descent].map(f64::from);
-        let baseline = ((HEADER_BAR - (ascent + descent).ceil()) / 2.).floor() - 1. + ascent.ceil();
-        Ok(Some(Title { block, baseline }))
+        Ok(Some(Title { block, baseline: header_baseline(metrics.ascent.into(), metrics.descent.into()) }))
     }
+}
+
+fn header_baseline(ascent: f64, descent: f64) -> f64 {
+    ((HEADER_BAR - (ascent + descent).ceil()) / 2.).floor() - 1. + ascent.ceil()
 }
 
 pub(super) struct Title {
@@ -531,6 +533,50 @@ mod tests {
         }
         let layout = laid_in(28., &[("a\n", None), ("one", Some(QUOTE))], usize::MAX, desktop_rows::Cut::End);
         assert_eq!((layout.size.height, lefts(&layout)), (24., vec![0.]));
+    }
+
+    #[test]
+    fn a_header_has_a_bar_of_its_own_and_opens_its_link_only_when_it_has_both() {
+        use loom_render::{
+            list::Trust,
+            page_text::PageText,
+            runtime::{Page, PageSurface},
+        };
+        let hex = concat!(
+            "4c4f4f4d060010000571756f7465047465787405636f6c6f7202696407233030303066660161036f6e6504636f6465016206",
+            "686561646572046c696e6b055469746c6501631368747470733a2f2f6578616d706c652e6f7267076c656164696e67040201",
+            "020203040308030404030a040b0000000000040300017d00060108000801050505060507000300017d000601080008020205",
+            "0505090507000300017d000601080008030505050c050d050e0507000000010200050f03000102030000070000",
+        );
+        let bytes: Vec<u8> =
+            (0..hex.len()).step_by(2).map(|at| u8::from_str_radix(&hex[at..at + 2], 16).unwrap()).collect();
+        let link = Some("https://example.org");
+        let layouts = [(link, Some("Title"), true), (link, Some(""), false), (link, None, false), (None, Some("Title"), false)]
+            .map(|(link, header, opens)| (laid(&[("one", Some(Quote { link, header, ..QUOTE }))], usize::MAX, desktop_rows::Cut::End), opens));
+        let surface = PageSurface { viewport: Size { width: 200., height: 200. }, ..PageSurface::default() };
+        let mut measure = super::super::DesktopMeasurer::new(1.);
+        let page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut measure).unwrap();
+        let snapshot = page.snapshot().unwrap();
+        let mut cache = super::super::resources::Paragraphs::default();
+        let mut fills = Vec::new();
+        PageText::default()
+            .prepare_layers(&snapshot, |_, field, request, output| {
+                for (layout, opens) in &layouts {
+                    let [x, y] = request.block_origin(layout.size);
+                    let frame = layout.boxes[0].frame;
+                    let header = Frame { x: frame.x + x, y: frame.y + y, height: 22., ..frame };
+                    let found: Vec<_> = layout.link_headers(&request).collect();
+                    assert_eq!(found, if *opens { vec![(link.unwrap(), header)] } else { vec![] });
+                }
+                let mut theme = snapshot.layout.theme.clone();
+                desktop_rows::shape(&mut cache, &mut Vec::new(), &request, output, &mut theme, field, None, 1., &mut Vec::new(), |_| Ok(()), |_, _| Ok(()))?;
+                let [quote] = output.written_quotes() else { panic!("{}", request.text) };
+                fills.push((quote.fill[3], quote.header.map(|header| header[3])));
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(fills, [(0.1, None), (0.25, None), (0.1, Some(0.2))]);
+        assert_eq!(header_baseline(10., 4.), 13.);
     }
 
     #[test]

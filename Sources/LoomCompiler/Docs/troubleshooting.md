@@ -37,7 +37,7 @@ Messages from `loomc` and surprises at run time, each with its cause and fix. Re
 | `regexMatches can't read this pattern and always returns nil` | The pattern uses syntax that Loom doesn't have | The message names the reason and the character; the `stdlib` topic lists what a pattern may contain |
 | `time.tick keeps waking the app …` (also `time.now`) | A clock runs while the screen is open, but nothing on the screen reads its state | The replacement in the message (the `state` topic, A clock nothing reads) |
 | A warning about `.frame(...)` followed by `.padding(...)` | Padding on a fixed axis is inside the frame | Use `margin` for space outside |
-| `the app can't open this page: actions too deep` (also `tree too deep`, `vectors over limit`) | A handler has more than 15 `if`s inside each other, and every `else if` is one more; a view is inside more than 64 others (128 in a page of the app); or all pictures of the page together have more than 50,000 shapes (2,000 in an untrusted page) | A record with the values, or separate `if`s, instead of a long `else if`; fewer containers around the view; simpler pictures |
+| `the app can't open this page: actions too deep` (also `tree too deep`, `vectors over limit`) | More than 15 `if`s inside each other in a handler, and every `else if` is one more; more than 64 views inside each other (128 in a page of the app); more than 50,000 shapes in all pictures (2,000 in an untrusted page) | A record with the values, or separate `if`s; fewer containers; simpler pictures |
 | `skipped: <screen> does not compile` | The test or mock file's screen has an error | Fix the error reported under the screen |
 
 ## Rows that wait for a request

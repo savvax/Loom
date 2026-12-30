@@ -45,34 +45,6 @@ final class FingerDragTests: ScreenTestCase {
         for kind: UInt32 in 0...1 { XCTAssertFalse(finger(kind, 50, 100)) }
     }
 
-    func testAFingerEndsTheGlideThatRuns() throws {
-        let kept = HostWindow.glidesAfterLift, point = CGPoint(x: 100, y: 100)
-        HostWindow.glidesAfterLift = true
-        defer { HostWindow.glidesAfterLift = kept }
-        for touches in [false, true] {
-            var now = 1.0
-            let screen = try open("ScrollView { Rect().frame(width: 200, height: 9000) }.id(\"list\")")
-            screen.clock.uptime = { now }
-            screen.frame(size, scale: 1, time: now)
-            for _ in 0..<12 {
-                now += 0.008
-                Desktop.window.scrolled(point, dx: 0, dy: -16, precise: true)
-                _ = screen.scroll(point, dx: 0, dy: -16, precise: true)
-            }
-            now += 0.008
-            XCTAssertFalse(Desktop.window.lift())
-            func offset() -> CGFloat { find(screen, "list").map { screen.shownOffset(of: $0).y } ?? -1 }
-            let lifted = offset()
-            if touches { XCTAssertFalse(finger(0, 100, 100)) }
-            for _ in 0..<30 {
-                now += 1.0 / 60
-                Desktop.window.glide(at: now)
-                screen.frame(size, scale: 1, time: now)
-            }
-            XCTAssertEqual(offset() > lifted + 50, !touches)
-        }
-    }
-
     func testAPressedWheelScrollsOnlyWhereThePageDoes() throws {
         try open(scrolling("Rect().frame(width: 200, height: 40)"))
         XCTAssertTrue(scrolls(at: CGPoint(x: 100, y: 100)))

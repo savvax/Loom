@@ -1025,6 +1025,42 @@ fn asked_sizes(check: impl Fn(&dyn Fn(&str, &str, Option<u32>, f64, i64) -> (f64
 const WIDE: f64 = f64::INFINITY;
 const SPANS: &str = "spans";
 
+fn text_sizes(hex: &str) -> Vec<[f64; 2]> {
+    let bytes = kept_page(hex);
+    let mut sizes = Vec::new();
+    with_glyphs(|_| {
+        let mut host = DesktopMeasurer::new(1.);
+        let surface = PageSurface { viewport: Size { width: 400., height: 2000. }, ..Default::default() };
+        let page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut host).unwrap();
+        let nodes = &page.snapshot().unwrap().layout.layout.tree.nodes;
+        let texts = nodes.iter().filter(|node| node.kind == loom_render::Kind::Text);
+        sizes = texts.map(|node| [node.frame.width, node.frame.height]).collect();
+    });
+    sizes
+}
+
+#[test]
+fn a_text_that_shows_nothing_has_a_line_without_width() {
+    let sizes = text_sizes(concat!(
+        "4c4f4f4d0400160003e385a403e2808b03e281a003efbbbf03e2808e06e2808be2808b06e385a4e385a40561e2808b620261",
+        "6206efbbbf416e6e03416e6e09ed959ce385a4eab5ad06ed959ceab5ad12f09f91a8e2808df09f91a9e2808df09f91a706e2",
+        "9da4efb88f0731efb88fe283a309e18480e185a1e186a806e1859fe185a106e18480e185a00365cc81076c656164696e6700",
+        "0000000015030002000005011900032800030002000005021900032800030002000005031900032800030002000005041900",
+        "0328000300020000050519000328000300020000050619000328000300020000050719000328000300020000050819000328",
+        "000300020000050919000328000300020000050a19000328000300020000050b19000328000300020000050c190003280003",
+        "00020000050d19000328000300020000050e19000328000300020000050f1900032800030002000005101900032800030002",
+        "0000051119000328000300020000051219000328000300020000051319000328000300020000051419000328000000010200",
+        "051514000102030405060708090a0b0c0d0e0f101112131400000700",
+    ));
+    let (hidden, shown) = sizes.split_at(7);
+    assert!(hidden.iter().all(|size| size[0] == 0. && size[1] == shown[1][1]), "{hidden:?}");
+    for (text, same) in [(0, 1), (2, 3), (4, 5)] {
+        assert_eq!(shown[text], shown[same]);
+    }
+    assert_eq!(shown.len(), 13);
+    assert!(shown.iter().all(|size| size[0] > 0.), "{shown:?}");
+}
+
 #[test]
 fn a_letter_wider_than_its_row_is_measured_whole() {
     asked_sizes(|size| {
@@ -7064,6 +7100,25 @@ fn scroll_document(source: &str) -> Vec<u8> {
 }
 
 #[test]
+fn a_reused_list_keeps_its_measured_strip() {
+    let _guard = media::tests::exclusive();
+    crate::desktop::text::tests::install_bundled();
+    let bytes = scroll_band_document();
+    let mut rows = KeptRows::open(&bytes, 0);
+    rows.surface.viewport = Size { width: 360., height: 800. };
+    let instance = {
+        let s = rows.page.snapshot().unwrap();
+        (0..s.session.instances().len()).find(|&i| s.layout.element(i).is_some_and(|e| s.layout.layout.tree.n(e).kind == loom_render::Kind::Scroll)).unwrap() as u32
+    };
+    for distance in [360., 8., 23., 7., 0.25, 0.25, 0.25, 0.25, 0.25] {
+        rows.surface.now += 1. / 90.;
+        let snapshot = rows.page.step(&[], &[Scroll { instance, distance }], rows.surface, &mut rows.host).unwrap();
+        let scene = snapshot.display.drawing().unwrap();
+        assert!(scene.scroll_coverage(&(0..scene.commands.len())).is_some(), "missing coverage after {distance}");
+    }
+}
+
+#[test]
 fn a_fling_places_one_instance_per_unchanged_row_and_matches_a_fresh_page() {
     use loom_render::runtime::{PageEvent, SlotId, StateInput};
     let _guard = media::tests::exclusive();
@@ -7232,7 +7287,12 @@ fn one_fling_crosses_prepared_rows_in_a_chat_and_the_chat_list() {
     use loom_render::{motion::Edges, presentation::{Motion, FlingCurve}};
     let _guard = media::tests::exclusive();
     crate::desktop::text::tests::install_bundled();
-    for source in [include_str!("scroll-band.loom"), include_str!("scroll-messages.loom")] {
+    let list = include_str!("scroll-band.loom");
+    let transparent = list.replace(".background(i == selected ? \"#b2dfff\" : \"#ffffff\")", "");
+    assert_ne!(list, transparent);
+    let clipped = transparent.replace(".onTap { selected = i }", ".clip().onTap { selected = i }");
+    assert_ne!(clipped, transparent);
+    for source in [&clipped[..], list, include_str!("scroll-messages.loom"), &transparent] {
         let bytes = scroll_document(source);
         let mut rows = KeptRows::open(&bytes, 0);
         let mut reference = KeptRows::open(&bytes, 0);

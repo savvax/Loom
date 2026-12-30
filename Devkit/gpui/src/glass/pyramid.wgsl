@@ -44,6 +44,12 @@ fn fetch(t: vec2i) -> H4 {
 
 fn box(s: vec2i) -> H4 {
     let t = 2 * s;
+    let q = t + vec2i(pi(0), pi(1));
+    if (all(q >= vec2i(0)) && all(q < vec2i(pi(2), pi(3)))) {
+        let y = select(q.y + 1, pi(8) - 1 - q.y, pi(7) != 0);
+        let uv = vec2f(vec2i(q.x + 1, y)) / vec2f(textureDimensions(src));
+        return H4(textureSampleLevel(src, smp, uv, 0.0));
+    }
     return (((fetch(t + vec2i(0, 1)) + fetch(t + vec2i(1, 1))) + fetch(t + vec2i(1, 0))) + fetch(t)) * H(0.25);
 }
 

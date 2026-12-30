@@ -357,12 +357,4 @@ package struct PointerCensus: OptionSet {
     package static let markupText = PointerCensus(rawValue: 4)
     package static let selectableText = PointerCensus(rawValue: 8)
     package static let textActions = PointerCensus(rawValue: 16)
-
-    init(of e: LoomCore.Element) {
-        guard e.hasExtendedStyle else { self = e.kind.hasCursor ? .cursor : []; return }
-        rawValue = e.withStyle {
-            loom_style_pointers(e.kind.rawValue, $0.hoverColor != nil, !$0.cursor.isEmpty,
-                                $0.onTextAction != nil, !$0.markdown.isEmpty || !$0.spans.isNull, $0.selectable)
-        }
-    }
 }

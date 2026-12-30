@@ -2,7 +2,7 @@
 fn phone_lab() {
     use crate::desktop::stage::runtime_render::lab::{self, LAB};
     let _guard = exclusive();
-    for (dark, fractional) in [(false, false), (true, false), (false, true)] {
+    for (dark, fractional) in [(false, false), (true, false), (false, true), (true, true)] {
         for name in lab::SCENES {
             if fractional && !matches!(name, "list" | "chat" | "glass") {
                 continue;
@@ -27,7 +27,10 @@ fn phone_lab() {
                 lab_tick(&mut stand, at);
             }
             check();
-            let duration = LAB.with_borrow_mut(|lab| lab.begin(at));
+            let driven = dark && fractional;
+            let duration = LAB.with_borrow_mut(|lab| {
+                if driven { lab.drive_scroll(at).unwrap() } else { lab.begin(at) }
+            });
             check();
             settle_lab(&mut stand);
             let before = stand.painted().1;
@@ -46,6 +49,11 @@ fn phone_lab() {
                         std::fs::write(format!("{dir}/{name}-{dark}.rgba"), &pixels).unwrap();
                     }
                 }
+            }
+            if name == "folders" {
+                let placements = LAB.with_borrow(|lab| lab.placements);
+                assert!((1..=2).contains(&placements), "{name} required {placements} placements");
+                assert_ne!(previous, stand.pixels());
             }
             if name == "tabs" {
                 let placements = LAB.with_borrow(|lab| lab.placements);
@@ -68,6 +76,7 @@ fn phone_lab() {
             );
             if LAB.with_borrow(|lab| lab.flings()) {
                 assert!(frames >= 145);
+                assert_eq!(LAB.with_borrow(|lab| lab.placements >= 145), driven);
             }
             if name == "idle" {
                 assert_eq!(frames, 0);

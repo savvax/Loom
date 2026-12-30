@@ -1,7 +1,7 @@
 #![forbid(unsafe_code)]
 
 use loom_compiler::documentation::{clip, names, section_with_limit};
-use loom_tools::docs::{catalog, index_sources, page, pages, search};
+use loom_tools::docs::{catalog, index_sources, lookup, page, pages, search, topics};
 
 #[test]
 fn language_headings_without_a_catalog_entry_are_searchable() {
@@ -167,4 +167,24 @@ fn search_excerpts_and_chunks_are_the_same_with_crlf() {
     let chunks = index_sources::chunks(&narrow, 2000);
     assert!(chunks.len() > 1);
     assert_eq!(index_sources::chunks(&wide, 2000), chunks);
+}
+
+#[test]
+fn pages_stay_within_size_and_line_budgets() {
+    for topic in topics() {
+        let Some(text) = page(topic) else { continue };
+        assert!(text.len() <= 30_000, "{topic}: {}", text.len());
+        for (at, line) in text.split('\n').enumerate() {
+            let length = loom_strings::characters(line).count();
+            assert!(length <= 400, "{topic}:{} is {length} characters", at + 1);
+        }
+        assert!(!text.contains("github.com/macosswift"), "{topic}");
+        assert!(!text.contains("github.com/TelegramMessenger"), "{topic}");
+        assert!(text.starts_with("# "), "{topic}");
+    }
+}
+
+#[test]
+fn the_first_page_is_printed_in_one_part() {
+    assert_eq!(lookup("start", false).unwrap(), page("start").unwrap());
 }

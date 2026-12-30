@@ -137,7 +137,7 @@ func frame(_ width: Float, _ height: Float, _ scale: Float, _ time: Double) {
     Shot.advance(to: now)
     RenderWindows.followFocus()
     Desktop.stepFrames()
-    Desktop.window.glide(at: now)
+    if Desktop.screen?.rollWheel() == true { loom_host_redraw() }
     PointerLock.frame(scale: Double(scale))
     Desktop.documents?.arrange(in: size, scale: Double(scale), time: now)
     Desktop.stage?.arrange(in: size, scale: Double(scale), time: now)
@@ -175,7 +175,7 @@ func mouse(_ kind: UInt32, _ x: Float, _ y: Float, _ button: UInt32, _ clicks: U
         Desktop.screen?.settlePress()
         return
     }
-    if kind == 1 { Desktop.window.stopGlide() }
+    if kind == 1 { Desktop.screen?.stopWheel() }
     var p = CGPoint(x: Double(x), y: Double(y))
     if kind == 5 {
         Desktop.window.menu?.close()
@@ -223,7 +223,8 @@ func scroll(_ x: Float, _ y: Float, _ dx: Float, _ dy: Float, _ precise: Bool, m
     defer { RunLoopAlarm.follow() }
     if let look = PointerLock.active { return look.scroll(dx: Double(dx), dy: Double(dy), precise: precise) }
     let p = CGPoint(x: Double(x), y: Double(y))
-    Desktop.window.scrolled(p, dx: Double(dx), dy: Double(dy), precise: precise) {
+    if precise { Desktop.screen?.stopWheel() }
+    let handled = {
         Desktop.documents?.leavePopovers(at: p)
         if !precise, Desktop.stage?.offersWheel(p, dx: Double(dx), dy: Double(dy), modifiers: modifiers) == true { return true }
         if Desktop.stage?.scrollsPane(at: p, dx: Double(dx), dy: Double(dy), modifiers: modifiers) == true { return true }
@@ -235,12 +236,13 @@ func scroll(_ x: Float, _ y: Float, _ dx: Float, _ dy: Float, _ precise: Bool, m
         if zooms && turnsPicture() { return true }
         if Desktop.screen?.scroll(p, dx: Double(dx), dy: Double(dy), precise: precise, modifiers: modifiers) == true { return true }
         return !zooms && turnsPicture()
-    }
+    }()
+    Desktop.window.noteScroll(precise: precise, handled: handled)
 }
 
 func key(_ kind: UInt32, _ code: UInt32, _ modifiers: UInt32) {
     defer { RunLoopAlarm.follow() }
-    Desktop.window.stopGlide()
+    Desktop.screen?.stopWheel()
     if kind == 1 { Desktop.stage?.changesModifiers(to: modifiers) }
     if kind == 0, Int(code) < Screen.keys.count {
         let name = Screen.keys[Int(code)], isReturn = name == "enter"
@@ -308,7 +310,7 @@ func span(_ start: UInt32, _ end: UInt32) -> Range<Int>? { start == .max || end 
 
 private func cancelHostScroll() {
     Desktop.screen?.scrollingByTouch = false
-    Desktop.window.stopGlide(keepingSamples: false)
+    Desktop.window.cancelScroll()
     guard Desktop.stage?.endScroll(.cancelled) != true else { return }
     Desktop.screen?.cancelScroll()
 }
@@ -316,7 +318,7 @@ private func cancelHostScroll() {
 func listen() {
     Desktop.followWindows()
     loom_host_text_input({ kind, session, start, end, text, from, to in
-        Desktop.window.stopGlide()
+        Desktop.screen?.stopWheel()
         typeText(kind, session: session, range: span(start, end), text: String(cString: text), selected: span(from, to))
     }, { session, start, end in
         let rect = span(start, end).map { Desktop.stage?.caret(session, $0) ?? Desktop.screen?.caret(session, $0) } ?? Desktop.stage?.fieldFrame(session) ?? Desktop.screen?.fieldFrame(session)
@@ -345,7 +347,7 @@ func listen() {
     }
     loom_host_on_key_up { keyUp(String(cString: $0)) }
     loom_host_on_glide { Desktop.screen?.glide(CGPoint(x: Double($0), y: Double($1)), dx: Double($2), dy: Double($3)) ?? false }
-    loom_host_on_lift { Desktop.window.lift() }
+    loom_host_on_lift { Desktop.window.lift(velocity: CGPoint(x: $0, y: $1)) }
     loom_host_on_scroll_start { touch in
         cancelHostScroll()
         Desktop.screen?.scrollingByTouch = touch
@@ -369,7 +371,7 @@ private var fingerDrag = LoomFingerDrag()
 func finger(_ kind: UInt32, _ x: Float, _ y: Float) -> Bool {
     func send(_ kind: UInt32, _ p: CGPoint, button: UInt32 = 0, clicks: UInt32 = 1) { mouse(kind, Float(p.x), Float(p.y), button, clicks, 0) }
     guard let event = LoomFingerDrag.Event(rawValue: kind) else { return false }
-    if event == .down { Desktop.window.stopGlide() }
+    if event == .down { Desktop.screen?.stopWheel() }
     let steps = fingerDrag.follow(event, at: CGPoint(x: Double(x), y: Double(y))) { document(at: $0).map { $0.screen.fingerReach(at: $0.point, isInScroll: $0.isInScroll) } ?? .scrolls }
     for step in steps {
         switch step {

@@ -337,7 +337,7 @@ impl Output {
 pub(crate) fn query(id: u64, input: &[u8]) -> LoomBridgeAnswer {
     bytes(|| {
         let mut output = Output::default();
-        packet::page(input, |value| output.run(id, value))??;
+        packet::host_text(input, |value| output.run(id, value))??;
         Some(output.0)
     })
 }
@@ -380,4 +380,37 @@ pub(crate) fn index(_: u64, input: &[u8]) -> LoomBridgeAnswer {
             Some(Index::new(sections))
         },
     )
+}
+
+#[cfg(test)]
+mod reference_tests {
+    #[test]
+    fn a_prelude_longer_than_a_megabyte_is_documented() {
+        let prelude = format!(
+            "component Plain() {{ Text(\"a\") }}\n{}",
+            "//\n".repeat(400_000)
+        );
+        let mut input = b"LPI1\x06".to_vec();
+        input.extend(4u32.to_le_bytes());
+        for text in ["reference", &prelude, ""] {
+            input.push(5);
+            input.extend((text.len() as u32).to_le_bytes());
+            input.extend(text.as_bytes());
+        }
+        input.push(6);
+        input.extend(10u32.to_le_bytes());
+        input.extend([6, 0, 0, 0, 0].repeat(10));
+        let page = |bytes: &[u8]| loom_runtime::session::packet::page(bytes, |_| ());
+        assert!(page(&input).is_none());
+        let mut output = super::Output::default();
+        loom_runtime::session::packet::host_text(&input, |value| output.run(0, value))
+            .unwrap()
+            .unwrap();
+        assert!(output.0.len() > prelude.len());
+        let answer = super::query(0, &input);
+        assert_eq!(answer.state, crate::DONE);
+        let actual = crate::find::<Vec<u8>>(answer.id).unwrap();
+        assert!(crate::free(answer.id));
+        assert_eq!(actual.as_slice(), output.0.as_slice());
+    }
 }

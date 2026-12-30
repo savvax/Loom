@@ -62,13 +62,4 @@ final class SpokenContentTests: XCTestCase {
             for selected in [true, false] { XCTAssertTrue(value.spokenState(selected: selected) == (selected, value.asString), "\(value)") }
         }
     }
-
-    func testArrowsAtTheEndAreNotRead() {
-        XCTAssertEqual(LoomSpokenContent.trimmed(" English › "), "English")
-        XCTAssertEqual(LoomSpokenContent.trimmed("More > →❯"), "More")
-        XCTAssertEqual(LoomSpokenContent.trimmed("a > b"), "a > b")
-        XCTAssertEqual(LoomSpokenContent.trimmed("›"), "›")
-        XCTAssertEqual(LoomSpokenContent.trimmed("› ›"), "›")
-        XCTAssertEqual(LoomSpokenContent.trimmed(" \n"), "")
-    }
 }

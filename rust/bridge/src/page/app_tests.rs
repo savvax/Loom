@@ -729,3 +729,22 @@ fn only_the_parts_that_the_page_moves_count_as_moving() {
         assert_eq!(moving(&app), still);
     }
 }
+
+#[test]
+fn a_page_with_a_timer_takes_events_after_a_frame_of_an_older_window() {
+    let mut app = App::open(r#"
+        state rows = ""
+        on send(text) { rows = rows + text; after(1) { rows = rows + " later" } }
+        Text(rows)
+    "#, [120., 100.], 0, 0);
+    let mut expect = |now: f64, event: &[Input<'_>], rows: &str| {
+        app.now = now;
+        app.event(event);
+        let frame = [&b"LPI0"[..], &(now + 25.).to_le_bytes()].concat();
+        assert_eq!(step(app.id, Some(&frame), Output::Advance).state, crate::DONE);
+        assert_eq!(app.advance(&[Text("read"), Int(0)]), written(Text(rows)));
+    };
+    expect(4., &[Int(1), Text("send"), List(&[Text("one")])], "one");
+    expect(4.5, &[Int(1), Text("send"), List(&[Text(" two")])], "one two");
+    expect(5., &[Int(2), Int(0)], "one two later");
+}

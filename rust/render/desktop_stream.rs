@@ -99,3 +99,18 @@ impl Stream {
 fn area(text: Frame, [left, right]: [f64; 2], height: f64, outset: f64) -> Frame {
     Frame { x: text.x + left, y: text.y - outset, width: right - left, height: height + 2. * outset }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_cover_and_the_leaving_words_reach_past_the_text() {
+        let text = Frame { x: 0., y: 0., width: 100., height: 20. };
+        let plan = TextStreamPlan::new(100., 2., 40., None);
+        assert_eq!(area(text, [-2., plan.right()], 20., 3.), Frame { x: -2., y: -3., width: 156., height: 26. });
+        for (from, width) in [(34., 68.), (40., 62.), (-2., 104.)] {
+            assert_eq!(area(text, [from, 102.], 20., 3.), Frame { x: from, y: -3., width, height: 26. });
+        }
+    }
+}

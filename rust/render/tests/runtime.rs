@@ -2929,6 +2929,17 @@ fn a_text_on_a_path_reads_its_path_and_travels_with_the_clock() {
 }
 
 #[test]
+fn a_path_keeps_its_numbers_inside_their_limits() {
+    use loom_runtime::{display::TextPath, page::{Page, Surface}};
+    let bytes = drawing_document(r#"Text("Path").alongPath(speed: 99999.0, repeat: 20, radius: -4.0, anchor: "center")"#);
+    let page = Page::open_bytes(&bytes, Trust::App, &[], &[], Surface::default(), &mut Lines).unwrap();
+    let snapshot = page.snapshot().unwrap();
+    let found = (0..snapshot.layout.layout.tree.nodes.len() as u32).find_map(|at| snapshot.layout.text_path(at)).map(|(path, _)| path.clone());
+    let expected = TextPath { rect: None, radius: 0., offset: 0., speed: 10_000., inset: 0., is_centered: true, copies: 8, tracking: 0. };
+    assert_eq!(found, Some(expected));
+}
+
+#[test]
 fn changing_a_scaled_label_shapes_the_destination_text_before_the_move() {
     use loom_render::page_text::PageText;
     use loom_runtime::{
@@ -6659,6 +6670,30 @@ fn only_a_symbol_with_its_own_style_names_a_fallback() {
         let session = page.snapshot().unwrap().session;
         let symbol = session.properties().iter().find(|p| p.key == 270).map_or(Value::Null, |p| p.value);
         assert_eq!(loom_render::page_font::symbol_fallback(session.values(), symbol), fallback);
+    }
+}
+
+#[test]
+fn a_symbol_keeps_its_size_inside_its_limits_and_drops_empty_names() {
+    use loom_render::page_font::{symbol, symbol_fallback};
+    use loom_runtime::{model::Value, page::{Page, Surface}};
+    let source = |size: &str, weight: &str, fallback: &str| {
+        format!("state look = [\"size\": {size}, \"weight\": \"{weight}\", \"fallback\": \"{fallback}\"]\nText(look.fallback)")
+    };
+    for (source, style, fallback) in [
+        ("state look = \"invalid\"\nText(look)".to_owned(), None, None),
+        (source("5000.0", "", "arrow.right"), Some((1024., None)), Some("arrow.right")),
+        (source("-12.0", "semibold", ""), Some((0., Some(600.))), Some("")),
+        (source("16.0", "", "fallback.icon"), Some((16., None)), Some("fallback.icon")),
+        ("state look = [\"size\": 16.0]\nText(str(look.size))".to_owned(), Some((16., None)), Some("")),
+        ("state look = [\"weight\": \"bold\"]\nText(look.weight)".to_owned(), Some((0., Some(700.))), Some("")),
+    ] {
+        let bytes = compiled(&source);
+        let page = Page::open_bytes(&bytes, Trust::App, &[], &[], Surface::default(), &mut Room).unwrap();
+        let session = page.snapshot().unwrap().session;
+        let look: Value = session.state()[0];
+        assert_eq!(symbol(session.values(), look), style, "{source}");
+        assert_eq!(symbol_fallback(session.values(), look), fallback, "{source}");
     }
 }
 
@@ -10466,6 +10501,29 @@ FireTimer(deadline: deadline, timeout: 10.0, sparksWhilePaused: sparks)
     assert_eq!(paths, 1);
     assert!(!page.motion_schedule().0);
     assert!(page.motion_schedule().1.is_infinite());
+}
+
+#[test]
+fn a_text_finds_the_view_around_it_that_hears_its_actions() {
+    use loom_runtime::page::{Page, Surface};
+    let bytes = compiled(
+        r#"
+state heard = 0
+VStack {
+    VStack { VStack { Text("leaf").id("leaf") } }.onTextAction { heard = heard + 1 }.id("root")
+    Text("other").id("other")
+}
+"#,
+    );
+    let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], Surface::default(), &mut Room).unwrap();
+    let [root, leaf, other] = ["root", "leaf", "other"].map(|id| {
+        let instance = page.named_instance(id).unwrap();
+        page.session().instances()[instance as usize].identity
+    });
+    let found = page.text_action_handler(leaf).unwrap().unwrap();
+    assert_eq!(found.owner, root);
+    assert_eq!(page.text_action_handler(root).unwrap(), Some(found));
+    assert_eq!(page.text_action_handler(other).unwrap(), None);
 }
 
 #[test]

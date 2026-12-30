@@ -176,6 +176,11 @@ pub fn symbol(raw: &str) -> Option<String> {
         );
     }
     if exact.is_empty()
+        && let Some(row) = swiftui(name)
+    {
+        return Some(row);
+    }
+    if exact.is_empty()
         && !with(|c| {
             c.entries.iter().any(|e| {
                 matches!(get(e, "kind"), "function" | "keyword" | "timer") && get(e, "name") == name
@@ -222,6 +227,24 @@ pub fn symbol(raw: &str) -> Option<String> {
             })
             .collect();
         (!found.is_empty()).then(|| sections::clip(&found.join("\n\n"), 4000))
+    })
+}
+
+fn swiftui(name: &str) -> Option<String> {
+    let start = sections::sections(super::page("start")?);
+    let forms = [format!("`{name}`"), format!("`{name}(")];
+    [
+        ("SwiftUI names with a Loom form", format!("`{name}` in Loom")),
+        ("What a document cannot see or do", format!("Loom has no `{name}`")),
+    ]
+    .into_iter()
+    .find_map(|(heading, title)| {
+        let section = start.iter().find(|section| section.heading == heading)?;
+        let mut rows = section.body.iter().filter(|line| line.starts_with("| "));
+        let header = rows.next()?;
+        let names = |row: &str| row.split('|').nth(1).is_some_and(|names| forms.iter().any(|form| names.contains(form)));
+        let found: Vec<_> = rows.copied().filter(|row| names(row)).collect();
+        (!found.is_empty()).then(|| format!("start topic, {heading}: {title}\n\n{header}\n|---|---|\n{}", found.join("\n")))
     })
 }
 

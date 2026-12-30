@@ -129,8 +129,9 @@ open class LoomHostView: NSObject, LoomFocusHost, LoomMoving {
     public var userInteractionEnabled = true
     public var masksToBounds = true { didSet { if masksToBounds != oldValue { LoomHostMotion.requestFrame(in: window) } } }
     public var cornerRadius: CGFloat = 0 { didSet { if cornerRadius != oldValue { LoomHostMotion.requestFrame(in: window) } } }
-    public var viewport: CGRect? { didSet { if viewport != oldValue { LoomHostMotion.requestFrame(in: window) } } }
-    public var roundedClips: [LoomRoundedClip] = [] { didSet { if roundedClips != oldValue { LoomHostMotion.requestFrame(in: window) } } }
+    package var collectingPlacement = false
+    public var viewport: CGRect? { didSet { if !collectingPlacement, viewport != oldValue { LoomHostMotion.requestFrame(in: window) } } }
+    public var roundedClips: [LoomRoundedClip] = [] { didSet { if !collectingPlacement, roundedClips != oldValue { LoomHostMotion.requestFrame(in: window) } } }
     public var maskedCorners = CACornerMask.all { didSet { if maskedCorners != oldValue { LoomHostMotion.requestFrame(in: window) } } }
     package var blink: Range<Double>? { didSet { if blink != oldValue { LoomHostMotion.requestFrame(in: window) } } }
     open var backgroundColor: LoomColor = .clear { didSet { if backgroundColor != oldValue { LoomHostMotion.requestFrame(in: window) } } }
@@ -138,7 +139,7 @@ open class LoomHostView: NSObject, LoomFocusHost, LoomMoving {
     package var movesIn: LoomHostWindow? { window }
     private final class Travel {
         weak var owner: LoomHostView?
-        var section = false
+        var sectionSpeed: Double?
         let layer: LoomAnimationLayer, end: Double, awaited: Bool, initialY: Double
         init(_ state: LoomLayerState, _ end: Double, _ awaited: Bool) { (layer, self.end, self.awaited, initialY) = (LoomHostMotion.timeline.makeLayer(state), end, awaited, state.positionY) }
         deinit { LoomHostMotion.timeline.remove(layer) }
@@ -149,7 +150,7 @@ open class LoomHostView: NSObject, LoomFocusHost, LoomMoving {
     public var isSliding: Bool { sliding != nil }
     package var isGrowing: Bool { growth != nil }
     public var isFading: Bool { fading != nil }
-    package var pageTrack: UInt64? { superview is LoomNavigationStage || sliding?.section == true ? sliding?.layer.place : nil }
+    package var pageTrack: UInt64? { superview is LoomNavigationStage || sectionSpeed != nil ? sliding?.layer.place : nil }
     package var windowTracks: (UInt64?, UInt64?, UInt64?, Double) { (sliding?.layer.place, fading?.layer.place, growth?.layer.place, growth?.initialY ?? 0) }
     package var clipLag: (viewport: LoomClipLag?, rounded: [LoomClipLag], travel: [CGFloat])?
 
@@ -168,8 +169,10 @@ open class LoomHostView: NSObject, LoomFocusHost, LoomMoving {
         didSet {
             let fitted = Self.sanitized(frame)
             if fitted != frame { frame = fitted }
+            let collected = collectingPlacement && frame.size == oldValue.size
+            collectingPlacement = false
             guard frame != oldValue else { return }
-            LoomHostMotion.requestFrame(in: window)
+            if !collected { LoomHostMotion.requestFrame(in: window) }
             guard frame.size != oldValue.size else { return NotificationCenter.default.post(name: Self.frameDidChangeNotification, object: self) }
             frameSizeDidChange(from: oldValue.size)
             if !isSettingSize { announceSize() }
@@ -553,7 +556,7 @@ open class LoomHostView: NSObject, LoomFocusHost, LoomMoving {
         LoomHostMotion.requestFrame(in: window)
     }
 
-    package func retainSectionSlide() { sliding?.section = true }
+    package var sectionSpeed: Double? { get { sliding?.sectionSpeed } set { sliding?.sectionSpeed = newValue } }
     public func stopSliding() { sliding = nil }
     package func stopGrowing() { growth = nil }
     package func stopFading() { fading = nil }

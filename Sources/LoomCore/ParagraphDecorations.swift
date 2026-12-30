@@ -67,8 +67,8 @@ struct LoomParagraphDecorations {
               lineRange.location == range.location || start.primary != 0 else { return nil }
 
         let extent = line.glyphExtent(of: range)
-        let left = floor(extent?.minX ?? start.secondary)
-        let right = ceil(extent?.maxX ?? line.caret(at: NSMaxRange(range)).secondary)
+        let left = floor(extent.map { Double($0.minX) } ?? start.secondary)
+        let right = ceil(extent.map { Double($0.maxX) } ?? line.caret(at: NSMaxRange(range)).secondary)
         guard abs(right - left) < 200 else { return nil }
         var width = floor(abs(right - left))
         if Int(width) % 2 != 0 { width += 1 }

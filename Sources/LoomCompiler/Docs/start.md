@@ -6,7 +6,7 @@ What Loom is, the build loop, what works without a host, what a document cannot 
 
 ## Drive a screen
 
-Start with the screen driver. After building LoomDesktop, run `python3 tools/drive/drive.py my.loom --steps '[{"press":"save"}]'` from the Loom checkout. In Telegram run `tools/loom/loom drive chatlist.list --steps '[{"press":"chat-1"}]'`. Omit steps to list targets. Use ids or role and text. Never click coordinates. Reserve screenshots for appearance.
+Start with the screen driver. After building LoomDesktop, run `python3 tools/drive/drive.py my.loom --steps '[{"press":"save"}]'` from the Loom checkout. In Telegram run `tools/loom/loom drive chatlist.list --steps '[{"press":"chat-1"}]'`. Omit steps to list targets. Use ids or role and text. Never click coordinates. Keep screenshots for appearance.
 
 ## Mental model
 
@@ -47,10 +47,10 @@ loomc docs Toggle                     # one entry: a view, a modifier or a funct
 loomc docs search scroll bottom       # lines that mention every word, in any order
 ```
 
-Check when a change is complete and again before you show, install or publish it, not after every keystroke. Let `--fix` write the certain repairs, then repair the rest by hand.
-Over MCP every edit already answers with the `findings` of the changed file; `loom_check` looks at a whole project, and its `fix: true` repairs it.
+Check a complete change, and again before you show, install or publish it. `--fix` writes the certain repairs; do the rest by hand.
+Over MCP every edit answers with the `findings` of its file; `loom_check` looks at a project, and `fix: true` repairs it.
 
-Pass `--trust user` or `--trust untrusted` to `check` and `test` for plugins and widgets. Look at every PNG you render, in both themes.
+Pass `--trust user` or `--trust untrusted` to `check` and `test` for plugins and widgets. Look at every PNG, in both themes.
 
 ## Standalone and host
 

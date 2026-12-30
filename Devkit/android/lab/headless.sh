@@ -13,6 +13,9 @@ for part in src Cargo.toml Cargo.lock windows_shell wayland_window; do
     rm -rf "$root/$part"
     cp -R "../../gpui/$part" "$root/"
 done
+sed -i '' '/^\[features\]$/a\
+portable = []
+' "$root/Cargo.toml"
 cat >> "$root/Cargo.toml" <<'TOML'
 
 [build-dependencies]

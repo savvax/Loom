@@ -101,6 +101,14 @@ A glide is over for the script when nothing new was shown for more than 100 ms a
 
 The app gets `--sample`, `TG_OFFLINE_SEED_CHATS=200` and `TG_OFFLINE_SEED_ONLINE=1` through `debug.telegram.arguments`. An app that doesn't pass the `TG_` words on to its environment has only a short chat list; the script notices that and stops.
 
+## Why a frame was drawn
+
+While the system traces the app, every frame that stages or paints a page has a section in the trace that names what asked for it and counts what was laid out, recorded and painted. It stands inside the `Loom frame` that it belongs to, so the time of the frame is there too. A frame that is staged without waiting for the screen, like the first one of a window, stands outside of a `Loom frame`, and a `Loom frame` without a section had nothing to draw. [The desktop README](../desktop/README.md) explains the words. It works in the full app, while the [phone lab](lab/PHONE_LAB.md) times scenes of its own. It needs no other build and no setting of the app:
+
+```sh
+adb shell atrace -t 5 -b 65536 -a org.telegram.loom.preview gfx > trace.txt
+```
+
 ## Toolchain
 
 Atlas uses Homebrew `openjdk@21`, Android platform and build tools 35, Rust 1.100.0 with `aarch64-linux-android` and `cargo-ndk` 4.1.2. The [first official Android SDK shipped with Swift 6.3](https://www.swift.org/blog/swift-6.3-released/). Use the [Swift.org 6.4.4 toolchain](https://download.swift.org/swift-6.4.4-release/xcode/swift-6.4.4-RELEASE/swift-6.4.4-RELEASE-osx.pkg) under `~/Library/Developer/Toolchains`. The Apple Swift compiler in Xcode rejects the SDK's Foundation module. The [matching SDK](https://www.swift.org/documentation/articles/swift-sdk-for-android-getting-started.html) was installed with

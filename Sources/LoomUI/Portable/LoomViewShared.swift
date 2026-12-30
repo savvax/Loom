@@ -285,7 +285,6 @@ extension LoomView {
     var interactionRoot: Element { runtime.root }
     var interactionBounds: CGRect { bounds }
     func interactionElement(_ id: String) -> Element? { element(id: id) }
-    func interactionRadius(_ element: Element) -> CGFloat { element.appKitLayer?.cornerRadius ?? 0 }
     func makeInteractionProxy(_ id: String) -> LoomInteractionView { LoomInteractionView(host: self, elementId: id) }
 
     func attachInteractionProxy(_ proxy: LoomInteractionView) {

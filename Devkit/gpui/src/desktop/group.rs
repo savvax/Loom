@@ -195,23 +195,37 @@ pub fn erase(size: [u32; 2], window: &mut Window) {
 }
 
 pub fn capture(image: Rc<EffectImage>, window: &mut Window) {
+    window.paint_backdrop_effect(Rc::new(capture_effect(image)));
+}
+
+fn capture_effect(image: Rc<EffectImage>) -> BackdropEffect {
     let bounds = full(image.texture.size);
     let [w, h] = image.texture.size.map(|v| v as f32);
     let params = vec![0., 0., w, h, 1., 0., 0., 0.];
     let bindings = vec![EffectBinding::Frame, EffectBinding::Uniform(params.into()), EffectBinding::Image(image)];
     let copy = draw((SHADER, "group_vert"), "keep_frag", bindings, EffectTarget::Kept, None);
-    window.paint_backdrop_effect(Rc::new(BackdropEffect { bounds, textures: Vec::new(), steps: vec![copy, clear(bounds)] }));
+    BackdropEffect { bounds, textures: Vec::new(), steps: vec![copy, clear(bounds)] }
 }
 
-pub fn show(image: Rc<EffectImage>, [x, y]: [f32; 2], opacity: f32, bounds: Bounds<ScaledPixels>, window: &mut Window) {
+pub fn show(image: Rc<EffectImage>, offset: [f32; 2], opacity: f32, bounds: Bounds<ScaledPixels>, window: &mut Window) {
     if bounds.is_empty() || opacity <= 0. { return; }
+    window.paint_backdrop_effect(Rc::new(page_effect(image, offset, opacity, bounds)));
+}
+
+fn page_effect(image: Rc<EffectImage>, [x, y]: [f32; 2], opacity: f32, bounds: Bounds<ScaledPixels>) -> BackdropEffect {
     let params = vec![x, y, 0., 0., opacity, 0., 0., 0.];
     let pass = EffectStep::Draw {
         shader: SHADER, vertex: "group_vert", fragment: "page_frag",
         bindings: vec![EffectBinding::Image(image), EffectBinding::Uniform(params.into())],
         target: EffectTarget::Frame, blend: EffectBlend::SourceOver, vertices: 0..3, area: Some(bounds),
     };
-    window.paint_backdrop_effect(Rc::new(BackdropEffect { bounds, textures: Vec::new(), steps: vec![pass] }));
+    BackdropEffect { bounds, textures: Vec::new(), steps: vec![pass] }
+}
+
+pub fn page_samples() -> [BackdropEffect; 2] {
+    let texture = EffectTexture { size: [1, 1], format: EffectFormat::Rgba8Unorm, mip_levels: 1 };
+    let image = Rc::new(EffectImage { texture, contents: EffectContents::Kept });
+    [capture_effect(image.clone()), page_effect(image, [0., 0.], 1., full(texture.size))]
 }
 
 fn soften(sigma: f32, area: Bounds<ScaledPixels>, kept: Rc<EffectImage>) -> (Vec<EffectTexture>, Vec<EffectStep>) {

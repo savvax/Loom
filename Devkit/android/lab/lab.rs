@@ -30,7 +30,7 @@ macro_rules! document {
     };
 }
 
-pub const SCENES: [&str; 10] = ["list", "chat", "push", "back", "swipe", "modal", "menu", "tabs", "glass", "idle"];
+pub const SCENES: [&str; 11] = ["list", "chat", "push", "back", "swipe", "modal", "menu", "tabs", "folders", "glass", "idle"];
 
 thread_local! {
     static PICTURES: RefCell<Vec<DecodedPicture>> = RefCell::default();
@@ -119,6 +119,7 @@ pub struct Lab {
     pub start: Option<f64>,
     pub failure: Option<String>,
     pub distance: f64,
+    pub driven: Option<Motion>,
     pub placements: usize,
     pub dark: bool,
 }
@@ -131,6 +132,8 @@ struct Layer {
     desktop: DesktopPage,
     scroll: Option<u32>,
     dirty: bool,
+    #[cfg(feature = "portable")]
+    swift: bool,
 }
 
 impl Layer {
@@ -158,6 +161,8 @@ impl Layer {
             desktop: DesktopPage::default(),
             scroll,
             dirty: true,
+            #[cfg(feature = "portable")]
+            swift: false,
         })
     }
 
@@ -179,6 +184,18 @@ impl Layer {
     }
 
     fn place(&mut self, x: f32, y: f32) -> Result<(), String> {
+        #[cfg(feature = "portable")]
+        if self.swift {
+            let size = self.env.viewport;
+            android::portable::show(
+                size.width as f32,
+                size.height as f32,
+                self.env.grid.backing as f32,
+                window::staged_at(),
+                x,
+            );
+            return Ok(());
+        }
         if self.dirty {
             #[cfg(target_os = "android")]
             let _record = android::measure(android::RECORD);
@@ -209,10 +226,31 @@ impl Lab {
             ..Default::default()
         };
         PHOTO.set(0);
+        #[cfg(feature = "portable")]
+        {
+            let page: &[u8] = if name == "chat" {
+                document!("chat")
+            } else {
+                document!("list")
+            };
+            if let Err(e) = android::portable::open(page, dark) {
+                self.failure = Some(e.to_string());
+            }
+        }
     }
 
     fn scroll(&mut self, distance: f64, now: f64) {
         let Some(layer) = self.layers.first_mut() else { return };
+        #[cfg(feature = "portable")]
+        if layer.swift {
+            let size = layer.env.viewport;
+            if android::portable::scroll(size.width as f32 * 0.5, size.height as f32 * 0.5, -distance as f32) {
+                self.distance += distance;
+            } else {
+                self.failure = Some("Swift scroll rejected".into());
+            }
+            return;
+        }
         let Some(instance) = layer.scroll else {
             self.failure = Some("missing scroll view".into());
             return;
@@ -250,6 +288,24 @@ impl Lab {
         }
     }
 
+    #[cfg(any(test, feature = "portable"))]
+    pub fn drive_scroll(&mut self, now: f64) -> Option<f64> {
+        let env = self.layers[0].env;
+        let edges = loom_render::motion::Edges {
+            length: env.viewport.height,
+            furthest: f64::MAX,
+            bounces_at_start: false,
+            bounces_at_end: false,
+        };
+        let motion = Motion::fling(
+            now, self.distance, 4400., edges, env.grid.backing, loom_render::presentation::FlingCurve::Android,
+        )?;
+        self.start = Some(now);
+        self.driven = Some(motion);
+        window::loom_host_redraw();
+        Some(motion.end_time() - now)
+    }
+
     pub fn begin(&mut self, now: f64) -> f64 {
         if self.layers.is_empty() || self.failure.is_some() {
             self.failure.get_or_insert("page did not open".into());
@@ -263,12 +319,18 @@ impl Lab {
             if let Some(duration) = flight::fling(self.center(), now) {
                 return duration;
             }
+            #[cfg(feature = "portable")]
+            if let Some(duration) = self.drive_scroll(now) {
+                return duration;
+            }
             self.failure = Some("retained fling rejected".into());
             return 0.;
         }
         window::loom_host_redraw();
         if self.name == "swipe" {
             0.55
+        } else if self.name == "folders" {
+            0.4
         } else if self.name == "tabs" {
             0.8
         } else if matches!(self.name, "modal" | "menu") {
@@ -292,8 +354,9 @@ impl Lab {
         use loom_animation_clock::{Change, Kind, LayerState, Output, Preset, Property, Timeline, Timing};
         let panel = match self.name { "modal" => Some(330.), "menu" => Some(16.), _ => None };
         let returning = panel.is_some() && now >= start + 0.3;
-        let sections = self.name == "tabs";
-        let push = self.name == "push" || (sections && now < start + 0.4);
+        let folders = self.name == "folders";
+        let sections = self.name == "tabs" || folders;
+        let push = self.name == "push" || folders || (sections && now < start + 0.4);
         let width = f64::from(w);
         let swipe = self.name == "swipe";
         let dragging = swipe && now < start + 0.25;
@@ -304,6 +367,8 @@ impl Lab {
             if returning && i == 0 { continue; }
             let (from, target) = if let Some(travel) = panel {
                 ([travel, -travel][i], [0., travel][i])
+            } else if folders {
+                (width * 0.75, [-width, 0.][i])
             } else if push {
                 ([retreat, width][i], [-retreat, 0.][i])
             } else {
@@ -343,6 +408,7 @@ impl Lab {
                 time: now,
                 property: u8::from(panel.is_some()),
                 target,
+                speed: if folders { -width * 3.125 } else { 0. },
                 width,
                 height: h.into(),
                 first: if panel.is_some() { 1 } else { i },
@@ -399,11 +465,17 @@ impl Lab {
                 document!("list")
             };
             self.layers.push(Layer::new(base, env)?);
+            #[cfg(feature = "portable")]
+            {
+                self.layers[0].swift = true;
+                named_pictures::loom_host_page_image_source(Some(image));
+            }
             let overlay: Option<&[u8]> = match self.name {
                 "push" | "back" | "swipe" => Some(document!("chat")),
                 "modal" => Some(document!("modal")),
                 "menu" => Some(document!("menu")),
                 "tabs" => Some(document!("tabs")),
+                "folders" => Some(document!("folders")),
                 "glass" => Some(document!("glass")),
                 _ => None,
             };
@@ -413,9 +485,20 @@ impl Lab {
         }
         if let Some(start) = self.start {
             self.placements += 1;
+            if let Some(motion) = self.driven {
+                let sample = motion.sample(now);
+                let delta = sample.position - self.distance;
+                if delta >= 0.01 {
+                    self.scroll(delta, now);
+                }
+                if !sample.finished {
+                    window::loom_host_link(0.);
+                }
+            }
             let duration = match self.name {
                 "swipe" => 0.55,
                 "tabs" => 0.8,
+                "folders" => 0.4,
                 "modal" | "menu" => 0.6,
                 _ => 0.,
             };
@@ -425,6 +508,11 @@ impl Lab {
             if matches!(self.name, "push" | "back") && now < start + 0.3 && self.slide(w, h, start, now)? {
                 return Ok(());
             }
+        }
+        if self.name == "folders" {
+            let x = if self.start.is_some() { -w } else { -w * 0.25 };
+            self.layers[0].place(x, 0.)?;
+            return self.layers[1].place(w + x, 0.);
         }
         let together = matches!(self.name, "modal" | "menu" | "tabs");
         let t = self.start.map_or(0., |start| (now - start).max(0.));

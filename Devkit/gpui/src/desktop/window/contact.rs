@@ -1,6 +1,6 @@
 pub(in crate::desktop) mod flight;
 
-use super::{MOMENTUM, SHOWN, STAGING, NEXT, Shown, frame_time, input, page_size, stage, step};
+use super::{MOMENTUM, SHOWN, STAGING, NEXT, Shown, Why, frame_log, frame_time, input, page_size, stage, step};
 use gpui::{App, MouseMoveEvent, Pixels, Point, Window};
 use loom_render::presentation::Motion;
 use std::{cell::Cell, rc::Rc, time::{Duration, Instant}};
@@ -9,6 +9,7 @@ use std::{cell::Cell, rc::Rc, time::{Duration, Instant}};
 pub(super) enum Source {
     Drag,
     Glide,
+    Fling,
     Wheel,
 }
 
@@ -34,6 +35,12 @@ pub(super) fn begin(at: Point<Pixels>, vertical: bool) {
     }));
 }
 
+pub(super) fn forwarded() {
+    if let Some(route) = ROUTE.get() {
+        ROUTE.set(Some(Route { started: super::staged_at(), ..route }));
+    }
+}
+
 fn follows(at: Point<Pixels>, band: &stage::ScrollBand) -> bool {
     ROUTE.get().is_some_and(|route| route.at == at && route.started != super::staged_at()
         && route.initial != Some(band.origin))
@@ -46,10 +53,18 @@ thread_local! {
     pub(super) static HELD: Cell<Option<Change>> = const { Cell::new(None) };
 }
 
+pub(super) fn wheel_at(at: Point<Pixels>) -> bool {
+    HELD.get().is_some_and(|change| change.source == Source::Wheel && change.at == at)
+}
+
+pub(super) fn flush_fling() {
+    if HELD.get().is_some_and(|change| change.source == Source::Fling) { flush(); }
+}
+
 pub(super) fn flush() {
     let Some(Change { at, dy, source, .. }) = HELD.take() else { return };
     if dy == 0. { return; }
-    if source == Source::Glide {
+    if matches!(source, Source::Glide | Source::Fling) {
         step(at.x.into(), at.y.into(), 0., dy);
     } else {
         input(|h| (h.scroll)(at.x.into(), at.y.into(), 0., dy, true));
@@ -75,6 +90,7 @@ pub(in crate::desktop) fn drag_sheet(event: &gpui::TouchDragEvent, window: &mut 
         let Some(scene) = stage::turn_parts(&shown.scene, time, cx, window) else { return false };
         shown.scene = scene;
     }
+    frame_log::asked(Why::Scroll);
     cx.notify(shown.view);
     NEXT.set(Some(shown));
     window.prevent_default();
@@ -97,6 +113,7 @@ pub(super) fn travel(event: &MouseMoveEvent, window: &Window, cx: &mut App) -> b
             if let Some(shown) = next {
                 shown.scene.move_cursor(kind);
             } else if let Some(mut shown) = SHOWN.with_borrow(Option::clone) && shown.scene.move_cursor(kind) {
+                frame_log::asked(Why::Cursor);
                 cx.notify(shown.view);
                 *next = Some(shown);
             }
@@ -165,6 +182,7 @@ pub(super) fn prepare(window: &mut Window, cx: &App) {
             let held = HELD.get();
             flush();
             super::loom_host_drawing();
+            frame_log::asked(Why::Scroll);
             super::restage_at(window, cx, Some(time));
             if let Some(change) = held
                 && NEXT.with_borrow(|s| s.as_ref().is_some_and(|s| eligible(s, window) && s.scene.indicator_offset().is_some()))
@@ -177,13 +195,13 @@ pub(super) fn prepare(window: &mut Window, cx: &App) {
 
 pub(super) fn shift(at: Point<Pixels>, dx: f32, dy: f32, source: Source, window: &mut Window, cx: &mut App) -> bool {
     let previous = HELD.get();
-    if dx != 0. || dy == 0. || STAGING.get() || previous.is_some_and(|h| h.at != at || h.source != source)
-        || previous.is_none() && NEXT.with_borrow(Option::is_some)
+    if dx != 0. || dy == 0. || previous.is_some_and(|h| h.at != at || h.source != source)
+        || source == Source::Wheel && (STAGING.get() || previous.is_none() && NEXT.with_borrow(Option::is_some))
     {
         return false;
     }
-    let Some(mut shown) = NEXT.with_borrow(Option::clone).or_else(|| SHOWN.with_borrow(Option::clone)).filter(|s| eligible(s, window)) else { return false };
     let time = frame_time(cx);
+    let Some(mut shown) = NEXT.with_borrow(Option::clone).or_else(|| SHOWN.with_borrow(Option::clone)).filter(|s| eligible(s, window)) else { return false };
     if previous.is_some() && shown.scene.scroll_sample(0).is_some() {
         if shown.scene.shift_by(at, time, f64::from(dy)).is_none() {
             if let Some(held) = previous.filter(|_| REQUESTED.get()) {
@@ -195,14 +213,15 @@ pub(super) fn shift(at: Point<Pixels>, dx: f32, dy: f32, source: Source, window:
     } else {
         let band = shown.scene.strip(at, 0, |position| Motion::hold(time, position - f64::from(dy)));
         #[cfg(feature = "desktop")]
-        let band = band.or_else(|| (source == Source::Wheel).then(|| shown.scene.start_wheel(at, time, f64::from(dy))).flatten());
+        let band = band.or_else(|| matches!(source, Source::Wheel | Source::Fling).then(|| shown.scene.start_wheel(at, time, f64::from(dy))).flatten());
         let Some(band) = band else { return false };
-        if source != Source::Wheel && !follows(at, &band) || shown.scene.hold(band, time).is_none() { return false; }
+        if matches!(source, Source::Drag | Source::Glide) && !follows(at, &band) || shown.scene.hold(band, time).is_none() { return false; }
         shown.steps = Some(Rc::new(stage::Steps::continuing(&shown.scene, shown.steps.as_deref(), shown.scale, cx)));
     }
     if source == Source::Wheel && previous.is_none() {
         send_at_rest(window, cx);
     }
+    frame_log::asked(Why::Scroll);
     cx.notify(shown.view);
     HELD.set(Some(Change { at, dy: previous.map_or(dy, |p| p.dy + dy), source, last: cx.background_executor().now() }));
     NEXT.set(Some(shown));
@@ -261,9 +280,14 @@ pub(in crate::desktop) fn move_scene(scene: stage::Scene, at: Point<Pixels>) -> 
         let original = SHOWN.with_borrow(Option::clone);
         CALLS.set(0);
         for delta in [ScrollDelta::Pixels(point(px(0.), px(-5.))), ScrollDelta::Lines(point(0., -0.25))] {
+            frame_log::system::open(true);
             window.dispatch_event(PlatformInput::Scroll(ScrollEvent { position: at, delta, ..Default::default() }), cx);
             window.draw(cx).clear(cx);
             assert_eq!(CALLS.get(), 0, "covered wheel");
+            let [line] = frame_log::system::lines().try_into().unwrap();
+            let painted: usize = line.strip_prefix("[Scroll] measured=0 arranged=0 recorded=0 replayed=0 placed=0 painted=").unwrap().parse().unwrap();
+            assert!(painted > 0, "{line}");
+            frame_log::system::open(false);
         }
         assert_eq!(SHOWN.with_borrow(|s| s.as_ref()?.scene.indicator_offset()), Some(899.));
         flush();
@@ -275,6 +299,9 @@ pub(in crate::desktop) fn move_scene(scene: stage::Scene, at: Point<Pixels>) -> 
         assert!(!shift(at, 0., -5., Source::Drag, window, cx));
         ROUTE.set(Some(Route { at, started: -1., initial: Some(876.) }));
         CALLS.set(0);
+        NEXT.set(SHOWN.with_borrow(Option::clone));
+        STAGING.set(true);
+        assert!(!shift(at, 0., -5., Source::Wheel, window, cx));
         for dy in [-5., -2.5] {
             let event = ScrollEvent {
                 position: at, source: ScrollSource::Touch, touch_phase: TouchPhase::Moved,
@@ -286,6 +313,7 @@ pub(in crate::desktop) fn move_scene(scene: stage::Scene, at: Point<Pixels>) -> 
             window.draw(cx).clear(cx);
             assert_eq!(CALLS.get(), 0, "covered drag and stationary hover");
         }
+        assert!(STAGING.take());
         assert_eq!(MOVES.get(), (0, 0.));
         assert!(!shift(at, 0., -500., Source::Drag, window, cx));
         flush();
@@ -319,7 +347,7 @@ pub(in crate::desktop) fn move_scene(scene: stage::Scene, at: Point<Pixels>) -> 
     advance(0.03, 0., TouchPhase::Ended);
     assert_eq!(MOVES.get(), (2, -7.5));
     thread_local! { static LIFTS: Cell<usize> = const { Cell::new(0) }; }
-    extern "C" fn lifted() -> bool {
+    extern "C" fn lifted(_: f64, _: f64) -> bool {
         LIFTS.set(LIFTS.get() + 1);
         false
     }
@@ -342,7 +370,10 @@ pub(in crate::desktop) fn move_scene(scene: stage::Scene, at: Point<Pixels>) -> 
         ROUTE.set(Some(Route { at, started: -1., initial: Some(862.) }));
         MOVES.set((0, 0.));
         LIFTS.set(0);
-        touch(window, cx, TouchPhase::Ended, 51, 30.);
+        STAGING.set(true);
+        touch(window, cx, TouchPhase::Ended, 51, 32.);
+        assert!(STAGING.take());
+        assert_eq!(MOVES.replace((0, 0.)), (1, -2.));
         assert_eq!(LIFTS.get(), 1);
         let flight = flight::FLIGHT.get().unwrap();
         CALLS.set(0);
@@ -366,7 +397,7 @@ pub(in crate::desktop) fn move_scene(scene: stage::Scene, at: Point<Pixels>) -> 
         let before = pictures.last().unwrap().1;
         touch(window, cx, TouchPhase::Started, 60, 0.);
         assert!(flight::FLIGHT.get().is_none());
-        assert_eq!(MOVES.get(), (2, (884. - before) as f32));
+        assert_eq!(MOVES.get(), (2, (886. - before) as f32));
         touch(window, cx, TouchPhase::Ended, 70, 0.);
         assert_eq!(LIFTS.get(), 2);
         assert_eq!(PRESSES.get(), 0);
@@ -438,6 +469,7 @@ fn pointer_travel_across_a_hosted_page_only_reports_an_action() {
         window.refresh();
         window.draw(cx).clear(cx);
         CALLS.set(0);
+        frame_log::system::open(true);
         for (x, cursor) in [(40., 1), (80., 1), (110., 0), (150., 0), (200., 0)] {
             let position = point(px(x), px(50.));
             let event = MouseMoveEvent { position, pressed_button: None, modifiers: Default::default() };
@@ -446,11 +478,15 @@ fn pointer_travel_across_a_hosted_page_only_reports_an_action() {
                 assert_eq!(CALLS.get(), 2);
                 break;
             }
-            if NEXT.with_borrow(Option::is_some) { window.draw(cx).clear(cx); }
+            if NEXT.with_borrow(Option::is_some) {
+                window.draw(cx).clear(cx);
+                assert_eq!(frame_log::system::lines(), ["[Cursor] measured=0 arranged=0 recorded=0 replayed=0 placed=0 painted=0"]);
+            }
             assert_eq!(CALLS.get(), 0, "travel to {x}");
             assert_eq!(SHOWN.with_borrow(|s| s.as_ref()?.scene.travel(position)), Some((child, cursor, false)));
         }
     }).unwrap();
+    frame_log::system::open(false);
     crate::desktop::idle::loom_input_observe(ignored);
     assert!(loom_bridge::loom_bridge_free(root) && loom_bridge::loom_bridge_free(child));
     TEST_TIME.set(None);
@@ -467,6 +503,12 @@ fn a_long_wheel_scroll_requests_each_new_strip_outside_dispatch_and_draw() {
 #[test]
 fn a_drag_and_its_fling_refill_outside_the_window_frame() {
     check_rows(Source::Drag);
+}
+
+#[cfg(all(test, feature = "capture", feature = "desktop"))]
+#[test]
+fn a_trackpad_glide_moves_rows_without_host_calls_on_moving_frames() {
+    check_rows(Source::Fling);
 }
 
 #[cfg(all(test, feature = "capture", feature = "desktop"))]
@@ -552,9 +594,11 @@ fn check_rows(source: Source) {
         if dy != 0. { wheel(x, y, dx, dy, true); }
         dy != 0.
     }
-    extern "C" fn lift() -> bool { false }
+    extern "C" fn lift(_: f64, _: f64) -> bool { false }
     let at = point(px(160.), px(400.));
-    let dragging = source == Source::Drag;
+    let dragging = source != Source::Wheel;
+    let trackpad = source == Source::Fling;
+    if trackpad { super::GLIDES_AFTER_LIFT.set(Some(true)); }
     let frames: u32 = if dragging { 45 } else { 1700 };
     if dragging {
         super::STEP.set(Some(glide));
@@ -571,7 +615,7 @@ fn check_rows(source: Source) {
             };
             if dragging {
                 if n == 1 { event.touch_phase = TouchPhase::Started; }
-                event.source = ScrollSource::Touch;
+                if !trackpad { event.source = ScrollSource::Touch; }
             }
             window.dispatch_event(PlatformInput::Scroll(event), cx);
             window.refresh();
@@ -586,7 +630,7 @@ fn check_rows(source: Source) {
     if dragging {
         assert!(WHEELS.get() >= 2);
         cx.update_window(handle, |_, window, cx| {
-            super::scroll_event(&ScrollEvent { position: at, source: ScrollSource::Touch, touch_phase: TouchPhase::Ended, delta: ScrollDelta::Pixels(Default::default()), ..Default::default() }, window, cx);
+            super::scroll_event(&ScrollEvent { position: at, source: if trackpad { ScrollSource::default() } else { ScrollSource::Touch }, touch_phase: TouchPhase::Ended, delta: ScrollDelta::Pixels(Default::default()), ..Default::default() }, window, cx);
         }).unwrap();
         let motion = flight::FLIGHT.get().unwrap();
         let released = TEST_TIME.get().unwrap();
@@ -609,8 +653,13 @@ fn check_rows(source: Source) {
             assert_eq!(CALLS.get(), 0, "calls before queued delivery on frame {painted}");
             cx.run_until_parked();
         }
-        assert!(painted > 100);
-        assert!((2..20).contains(&(WHEELS.get() - before)));
+        if trackpad {
+            assert!(painted > 10);
+            assert!((1..painted as usize / 2).contains(&(WHEELS.get() - before)));
+        } else {
+            assert!(painted > 100);
+            assert!((2..20).contains(&(WHEELS.get() - before)));
+        }
         assert!((f64::from(SUM.get()) - motion.position_at(released + 5.)).abs() < 0.01);
         super::LIFT.set(None);
         super::STEP.set(None);

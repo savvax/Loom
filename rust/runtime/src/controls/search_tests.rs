@@ -360,3 +360,10 @@ fn editor_respects_responder_tokens_and_detachment() {
     assert_eq!(text.editor_action("cancel", true), Clear);
     assert_eq!(tokens.editor_action("cancel", true), Dismiss);
 }
+
+#[test]
+fn only_the_arrow_commands_move_the_caret_visually() {
+    assert_eq!(CaretMove::step("moveLeftAndModifySelection:"), Some((false, true)));
+    assert_eq!(CaretMove::step("moveRight:"), Some((true, false)));
+    assert_eq!(CaretMove::step("moveWordRight:"), None);
+}

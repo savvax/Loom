@@ -340,3 +340,24 @@ VStack {
     assert_eq!(n_names, vec!["x", "y"]);
     assert_eq!(n_vals, &[Value::Int(3), Value::Int(2)]);
 }
+
+#[test]
+fn a_string_table_refuses_broken_utf8_of_any_length() {
+    let bytes = compile_source("Text(\"QQQQ\")\n").encoded().unwrap();
+    let at = bytes.windows(4).position(|part| part == b"QQQQ").unwrap();
+    let changed = |part: [u8; 4]| {
+        let mut bytes = bytes.clone();
+        bytes[at..at + 4].copy_from_slice(&part);
+        bytes
+    };
+    for part in [[0xf0, 0x90, 0x80, 0x41], [0xc3, 0x41, 0x41, 0x41], [0x41, 0x41, 0x41, 0x80], [0xed, 0xa0, 0x80, 0x41]] {
+        assert!(decode_failure(&changed(part)).is_some(), "{part:x?}");
+    }
+    let valid = changed([0xc3, 0xa9, 0x41, 0x42]);
+    let decoded = decode(&valid, DecodeProfile::Bundled).unwrap();
+    let texts = decoded.tree.properties.iter().filter_map(|property| match property.value {
+        loom_runtime::model::PropertyValue::Constant(Value::String(id)) => Some(decoded.constants.string(id).unwrap()),
+        _ => None,
+    });
+    assert_eq!(texts.collect::<Vec<_>>(), ["éAB"]);
+}

@@ -21,6 +21,13 @@ fn fitted(natural: Size, frame: Frame, only_shrinks: bool) -> Frame {
     }
 }
 
+fn whole_pixels(size: Size, scale: f64) -> Size {
+    Size {
+        width: (size.width * scale).ceil() / scale,
+        height: (size.height * scale).ceil() / scale,
+    }
+}
+
 impl NamedPictures {
     pub(super) fn symbol_size(art: Size, points: f64) -> Option<Size> {
         let side = art.width.max(art.height);
@@ -57,7 +64,7 @@ impl NamedPictures {
         match &*request.mode {
             "" => request.shape.frame = fitted(natural, request.shape.frame, true),
             "center" => {
-                let factor = (natural.width * scale).ceil() / scale / art.width;
+                let factor = whole_pixels(natural, scale).width / art.width;
                 picture.width *= factor;
                 picture.height *= factor;
             }
@@ -116,8 +123,13 @@ impl NamedPictures {
             return Ok(HostPicture::default());
         };
         let (w, h) = (f64::from(made.w), f64::from(made.h));
-        let width = (w * scale).ceil() / scale;
-        let height = (h * scale).ceil() / scale;
+        let Size { width, height } = whole_pixels(
+            Size {
+                width: w,
+                height: h,
+            },
+            scale,
+        );
         if fills && !request.placement.clips() {
             let mut picture = frame;
             request.placement.parts(
@@ -162,5 +174,61 @@ impl NamedPictures {
             template: true,
             ..Default::default()
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn size(width: f64, height: f64) -> Size {
+        Size { width, height }
+    }
+
+    #[test]
+    fn a_picture_is_scaled_to_the_size_of_its_symbol() {
+        for (art, natural) in [
+            (size(24., 24.), Some(size(12., 12.))),
+            (size(10., 20.), Some(size(6., 12.))),
+            (size(6., 3.), Some(size(12., 6.))),
+            (size(0., 0.), None),
+            (size(f64::INFINITY, 1.), None),
+        ] {
+            assert_eq!(NamedPictures::symbol_size(art, 12.), natural);
+        }
+        assert_eq!(NamedPictures::symbol_size(size(24., 24.), 0.), None);
+    }
+
+    #[test]
+    fn a_symbol_is_drawn_in_whole_pixels_in_the_middle_of_its_room() {
+        assert_eq!(whole_pixels(size(10.1, 10.6), 2.), size(10.5, 11.));
+        let room = Frame {
+            x: 0.,
+            y: 0.,
+            width: 40.,
+            height: 40.,
+        };
+        for (only_shrinks, place) in [
+            (
+                false,
+                Frame {
+                    x: 10.,
+                    y: 0.,
+                    width: 20.,
+                    height: 40.,
+                },
+            ),
+            (
+                true,
+                Frame {
+                    x: 15.,
+                    y: 10.,
+                    width: 10.,
+                    height: 20.,
+                },
+            ),
+        ] {
+            assert_eq!(fitted(size(10., 20.), room, only_shrinks), place);
+        }
     }
 }

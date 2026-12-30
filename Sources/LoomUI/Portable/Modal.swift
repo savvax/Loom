@@ -222,10 +222,11 @@ struct ModalTraits: Equatable {
     private(set) var blocksScroll = true
     private(set) var acceptsChrome = true
     private(set) var acceptsContent = true
-    var placement: LoomModalPlacement { loom_modal_placement(fullScreen, contentBelow, sheet != nil) }
+    private(set) var repositions = false
 
     mutating func normalize() -> Bool {
-        let normalized = loom_modal_presentation(visualEffect, contentBelow, redirectsMouse, passive, fullScreen)
+        let normalized = loom_modal_presentation(visualEffect, contentBelow, redirectsMouse, passive, fullScreen, sheet != nil)
+        repositions = normalized.repositions
         blocksScroll = normalized.blocksScroll
         acceptsChrome = normalized.acceptsChrome
         acceptsContent = normalized.acceptsContent
@@ -508,10 +509,9 @@ extension ModalHost {
     func center() {
         let view = surfaces.view, container = surfaces.container
         centerContentBelow()
-        let placement = traits.placement
-        if placement.reposition {
+        if traits.repositions {
             if isAttached { resizeContent(to: state.contentSize, animated: false) }
-        } else if placement.fullScreen {
+        } else if traits.fullScreen {
             container.frame = view.bounds
             surfaces.clip.frame = ModalContainerLayout.clip(in: view.bounds.size, bordered: traits.bordered)
             surfaces.content.frame = surfaces.clip.bounds

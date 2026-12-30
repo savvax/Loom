@@ -11,6 +11,9 @@ use std::{
     rc::{Rc, Weak},
 };
 
+#[path = "join.rs"]
+mod join;
+
 const MAX_LABEL: usize = 1 << 10;
 const MAX_MASK_SIDE: i64 = 4096;
 const MAX_PROGRAMS: usize = 32;
@@ -224,7 +227,9 @@ impl ProgramCache {
             self.entries[index].used = self.tick;
             return Some(self.entries[index].glass());
         }
-        let effect = Rc::new(crate::glass::decode(program)?);
+        let mut effect = crate::glass::decode(program)?;
+        join::join(&mut effect);
+        let effect = Rc::new(effect);
         let program: Rc<[u8]> = Rc::from(program);
         let cost = program
             .len()
@@ -609,7 +614,11 @@ fn lens_sample() -> Option<BackdropEffect> {
 pub fn prepare(window: &gpui::Window, cx: &gpui::App) {
     prepare_programs(|shader, points| window.prepare_effect_shader(shader, points));
     if is_allowed() && window.supports_backdrop_effects() {
-        for effect in [lens_sample(), super::backdrop::Backdrop::sample()].into_iter().flatten() {
+        let mut sample = lens_sample();
+        if let Some(effect) = &mut sample {
+            join::join(effect);
+        }
+        for effect in [sample, super::backdrop::Backdrop::sample()].into_iter().flatten() {
             window.prepare_backdrop_effect(&effect, cx);
         }
     }

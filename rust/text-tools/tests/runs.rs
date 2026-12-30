@@ -169,3 +169,11 @@ fn direction_and_empty_lines() -> Result<(), &'static str> {
     assert_eq!(field.runs().map(|r| r.joins_previous).collect::<Vec<_>>(), [false, true, true, false]);
     Ok(())
 }
+
+#[test]
+fn a_replacement_keeps_every_script_beside_it() -> Result<(), &'static str> {
+    let edits = TextEdits::new("Привет 👍 world", &[mark(7, 2, Some("今日 😀"))]).ok_or("edits")?;
+    assert_eq!(edits.text(), "Привет 今日 😀 world");
+    assert_eq!(edits.ranges, [Some(7..12)]);
+    Ok(())
+}

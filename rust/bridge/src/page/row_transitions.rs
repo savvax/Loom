@@ -467,3 +467,60 @@ fn a_reused_row_does_not_show_the_part_that_leaves_its_old_row() {
     let drawn = stage.drawn(6., &[]);
     assert_eq!((named(&drawn, &["40"]).len(), named(&drawn, &["mark"])), (1, vec![]));
 }
+
+#[test]
+fn preparing_a_row_outside_the_viewport_does_not_wake_its_page() {
+    for view in [
+        r##"Rect().fill("#008844").keyframes(opacity: [1, 0.2], duration: 1, repeat: true)"##,
+        "InfiniteProgress(1, lineWidth: 1)",
+    ] {
+        let mut page = Stage::open(&format!(r##"
+            state rows = range(40)
+            ScrollView {{
+                List(spacing: 0) {{
+                    for i in rows key i {{
+                        ZStack {{
+                            Rect().fill("#333333").frame(width: 100, height: 20)
+                            if i == 15 {{ {view}.frame(width: 8, height: 8) }}
+                        }}.frame(width: 100, height: 20)
+                    }}
+                }}
+            }}.frame(width: 100, height: 100).id("scroll")
+        "##));
+        page.size = [100.; 2];
+        page.draw(0., &[]);
+        let mut idle = Vec::new();
+        for (i, y) in [180., 186., 190., 201., 201., 201., 210., 201., 201.].into_iter().enumerate() {
+            if page.offset("scroll") != y {
+                page.scroll("scroll", y);
+            }
+            let wake = page.draw((i + 1) as f64 / 90., &[]);
+            assert_eq!(page.offset("scroll"), y);
+            if y == 210. {
+                assert!(wake.is_some(), "{view}");
+            } else {
+                idle.push(wake);
+            }
+        }
+        assert!(!idle.windows(2).any(|pair| pair == [Some(0.), Some(0.)]), "{view}: {idle:?}");
+        assert!(idle.iter().all(Option::is_none), "{view}: {idle:?}");
+        page.time = 2.;
+        assert_eq!(page.wake(), None);
+        assert_eq!(page.draw(3., &[]), None);
+    }
+}
+
+#[test]
+fn a_fixed_offset_moves_the_entire_cycle_out_of_view() {
+    let mut page = Stage::open(r##"
+        state x = 500
+        ZStack {
+            Rect().fill("#008844").frame(width: 8, height: 8).offset(x: x)
+                .keyframes(opacity: [1, 0.2], duration: 1, repeat: true)
+        }.fillWidth().fillHeight()
+    "##);
+    for (i, x) in [500, 0, -500, 0].into_iter().enumerate() {
+        let wake = page.draw(i as f64, &[("x", Input::Int(x))]);
+        assert_eq!(wake.is_some(), x == 0);
+    }
+}

@@ -294,6 +294,7 @@ impl Session {
 
     fn apply(&self, kind: u32, range: Option<Range<usize>>, text: &str, selected: Option<Range<usize>>, window: &mut Window, cx: &mut App) {
         panes::enter(window);
+        super::window::stop_fling(true);
         if self.read(|_| ()).is_none() {
             return;
         }

@@ -2,11 +2,15 @@ use super::{LoomBridgeAnswer, bytes, frame::Writer};
 use loom_compiler::{NodeKind, PropKey};
 use loom_runtime::{
     controls::{drops::DropKinds, named_anchor, page::elastic_edges},
+    environment::Color,
     layout::{
         page::affects_layout,
         style::{Align, AlignCode, Input},
         tree::Kind,
     },
+    model::Value,
+    session::{Instance, Session},
+    values::Values,
 };
 
 use std::collections::HashMap;
@@ -587,11 +591,81 @@ fn realized_rows_keep_equal_indices_and_skip_an_ordered_projection() {
     assert_eq!(order, [4, 1, 2, 0, 3]);
 }
 
-pub(crate) fn pointers(kind: u8, hover: bool, cursor: bool, actions: bool, markup: bool, selectable: bool) -> u8 {
-    let code = Kind::from_code(kind);
-    let text = code == Some(Kind::Text);
+fn inspected_value(values: Values<'_>, value: Value) -> Option<Value> {
+    if let Value::Spans(id) = value {
+        let spans = values.spans(id).ok()?;
+        if spans.runs.is_empty() { return Some(Value::String(spans.text)); }
+    }
+    Some(value)
+}
+
+fn text_present(values: Values<'_>, value: Value) -> Option<bool> {
+    Some(match inspected_value(values, value)? {
+        Value::Null => false,
+        Value::String(id) => !values.string(id).ok()?.is_empty(),
+        _ => true,
+    })
+}
+
+fn enabled(values: Values<'_>, value: Value) -> Option<bool> {
+    let value = inspected_value(values, value)?;
+    Some(matches!(value, Value::Spans(_)) || values.truth(value).ok()?)
+}
+
+fn has_markdown(values: Values<'_>, value: Value) -> Option<bool> {
+    let (on, links, weight) = match value {
+        Value::Bool(on) => (on, false, None),
+        Value::Record(id) => {
+            let (keys, fields) = values.record(id).ok()?;
+            let (mut links, mut weight) = (false, None);
+            for (&key, &field) in keys.iter().zip(fields) {
+                match values.string(key).ok()? {
+                    "links" => links = enabled(values, field)?,
+                    "weight" => weight = Some(field),
+                    _ => {}
+                }
+            }
+            (true, links, weight)
+        }
+        _ => (true, false, Some(value)),
+    };
+    match markdown(on, links, weight.is_some()) {
+        0 => Some(false),
+        2 => text_present(values, weight?),
+        _ => Some(true),
+    }
+}
+
+pub(super) fn include_pointers(session: &Session<'_>, item: &Instance, census: &mut u8) -> Option<()> {
+    if *census == 31 || (item.properties.count == 0 && item.kind != Kind::StepSlider as u8) { return Some(()); }
+    let values = session.values();
+    let text = item.kind == Kind::Text as u8;
+    let (mut hover, mut cursor, mut actions) = (false, false, false);
+    let (mut markdown, mut spans, mut selectable) = (false, false, false);
+    for prop in item.properties.slice(session.properties())? {
+        match (property_key(prop.key), prop.action) {
+            (Some(PropKey::OnTextAction), Some(_)) => actions = true,
+            (Some(PropKey::HoverColor), None) if *census & 1 == 0 => {
+                hover = match inspected_value(values, prop.value)? {
+                    Value::String(id) => Color::parse(values.string(id).ok()?).is_some(),
+                    _ => false,
+                };
+            }
+            (Some(PropKey::Cursor), None) => cursor = text_present(values, prop.value)?,
+            (Some(PropKey::Markdown), None) if text => markdown = has_markdown(values, prop.value)?,
+            (Some(PropKey::Spans), None) if text => spans = prop.value != Value::Null,
+            (Some(PropKey::Selectable), None) if text => selectable = enabled(values, prop.value)?,
+            _ => {}
+        }
+    }
+    *census |= pointers(item.kind, hover, cursor, actions, markdown || spans, selectable);
+    Some(())
+}
+
+fn pointers(kind: u8, hover: bool, cursor: bool, actions: bool, markup: bool, selectable: bool) -> u8 {
+    let text = kind == Kind::Text as u8;
     u8::from(hover)
-        | u8::from(cursor || code == Some(Kind::StepSlider)) << 1
+        | u8::from(cursor || kind == Kind::StepSlider as u8) << 1
         | u8::from(text && markup) << 2
         | u8::from(text && selectable) << 3
         | u8::from(actions) << 4
@@ -663,4 +737,38 @@ fn optional_modifiers_distinguish_missing_and_false() {
     assert_eq!(choice(ContentTransition as u16, "textMorph"), 3);
     assert_eq!(choice(ContentTransition as u16, ""), 1);
     assert_eq!(choice(ContentTransition as u16, "morph"), 0);
+}
+
+#[test]
+fn the_flags_of_kinds_and_properties_match_the_language() {
+    let kinds = |bit: u32| -> Vec<_> {
+        NodeKind::ALL.iter().copied().filter(|&kind| (kind as u16) < 200 && kind_flags(kind as u8) & 1 << bit != 0).collect()
+    };
+    use NodeKind::*;
+    assert_eq!(kinds(0), [Conditional, ForEach, Group, Bind]);
+    assert_eq!(kinds(1), [SearchField, TokenField, TimePicker, CodeField, KeyEntry]);
+    assert_eq!(kinds(2), [Scroll, Hscroll]);
+    let keys = PropKey::ALL.iter().map(|&key| key as u16).filter(|&key| key < 1024);
+    assert_eq!(keys.filter(|&key| property_flags(key) & 4 == 0).count(), 182);
+    assert_eq!(node("Text\0x"), u8::MAX);
+}
+
+#[test]
+fn style_names_have_one_meaning() {
+    for (name, align) in [("fill", Align::Stretch), ("bottom", Align::End), ("middle", Align::Center), ("natural", Align::Start), ("top", Align::Start)] {
+        let code = choice(PropKey::TextAlign as u16, name);
+        assert_eq!((code & 3, code & 4 != 0), (align as u8, name == "natural"), "{name}");
+    }
+    let direction = |name| choice(PropKey::LayoutDirection as u16, name);
+    assert_eq!(["ltr", "rightToLeft", "automatic"].map(direction), [1, 2, 0]);
+    assert_eq!(["off", "leading", "bottom"].map(|name| choice(PropKey::Elastic as u16, name)), [3, 1, 2]);
+    assert_eq!(extent("1100%").percent, 10.);
+    assert!(extent("-1%").percent.is_nan());
+    assert_eq!(extent("fill").length, f64::INFINITY);
+    assert_eq!(coordinate(f64::NEG_INFINITY, true), -1e7);
+    assert!(coordinate(f64::INFINITY, false).is_nan());
+    use loom_runtime::session::Input::{Int, List, Text};
+    for (kinds, bits) in [(Text("files, images"), 3), (List(&[Text("file"), Text("string"), Int(42)]), 5), (List(&[Text("file,image")]), 7)] {
+        assert_eq!(DropKinds::parse(kinds).bits(), bits);
+    }
 }

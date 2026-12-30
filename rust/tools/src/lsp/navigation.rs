@@ -181,6 +181,36 @@ impl<'a> ByPath<'a> {
         crate::profile::module_source(path)
     }
 
+    pub(super) fn unsaved_module(
+        &self,
+        root: &Path,
+        name: &str,
+        from: &Path,
+    ) -> Option<(PathBuf, &'a str, &'a Rc<Open>)> {
+        if name.len() > 512
+            || !super::completion::relative_module_path(name)
+            || name.contains('\\')
+            || name.bytes().any(|b| b < 32)
+        {
+            return None;
+        }
+        let directory = from.parent()?.canonicalize().ok()?;
+        if !directory.starts_with(root) {
+            return None;
+        }
+        let path = directory.join(name);
+        let target = path.parent()?.canonicalize().ok()?.join(path.file_name()?);
+        if !target.starts_with(root)
+            || !target
+                .symlink_metadata()
+                .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+        {
+            return None;
+        }
+        let (uri, open) = self.find(&target)?;
+        (open.text.as_str().len() <= 1 << 20).then_some((target, uri, open))
+    }
+
     pub fn find(&self, path: &Path) -> Option<(&'a String, &'a Rc<Open>)> {
         let mut known = self.known.borrow_mut();
         if let Some(doc) = known.get(path) {
@@ -237,7 +267,14 @@ impl<'a> Navigation<'a> {
         }
         let from = importer?;
         let root = files::module_root(from);
-        let target = from.parent()?.join(path).canonicalize().ok()?;
+        let Ok(target) = from.parent()?.join(path).canonicalize() else {
+            let (target, uri, open) = self.by_path.unsaved_module(root, path, from)?;
+            return Some(Document {
+                uri: uri.into(),
+                path: Some(target),
+                open: open.clone(),
+            });
+        };
         if !target.starts_with(root) || target == root {
             return None;
         }

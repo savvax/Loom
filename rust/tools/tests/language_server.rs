@@ -892,6 +892,118 @@ fn cross_file_definitions_references_and_open_module_changes() {
     );
 }
 
+#[test]
+fn a_new_relative_module_is_visible_before_its_first_save() {
+    let root = Folder::new(&[(
+        "other.loom",
+        "import \"./shared tile.loom\"\nTile(text: \"ok\")",
+    )]);
+    fs::create_dir(root.0.join("pages")).unwrap();
+    let parts = root.uri("shared tile.loom");
+    let page = root.uri("pages/main.loom");
+    let view = "import p from \"../shared tile.loom\"\np.Tile(text: \"Hi\")";
+    let pos = at(&page, 1, 3);
+    for importer_first in [true, false] {
+        let mut c = Client::new();
+        if importer_first {
+            c.open(&page, view);
+            assert!(!c.issues()[&page].is_empty());
+        }
+        c.open(&parts, "\ncomponent Tile(text) { Text(text) }");
+        if !importer_first {
+            c.open(&page, view);
+        }
+        assert!(c.issues()[&page].is_empty());
+        let reply = c.ask("textDocument/definition", &pos);
+        assert_eq!(reply.field("result").string("uri"), Some(parts.as_str()));
+        assert_eq!(span(reply.field("result").field("range")), [1, 10, 1, 14]);
+        let refs = c.ask("textDocument/references", &position(&parts, 1, 11, false));
+        let uses = refs.field("result").as_list().unwrap();
+        assert_eq!(uses.len(), 2);
+        for uri in [&page, &root.uri("other.loom")] {
+            assert!(uses.iter().any(|r| r.string("uri") == Some(uri)));
+        }
+        let items = c.ask("textDocument/completion", &at(&page, 1, 2));
+        let labels = items.field("result").field("items").as_list().unwrap();
+        assert_eq!(labels[0].string("label"), Some("Tile"));
+        assert_eq!(
+            hover_signature(&c.ask("textDocument/hover", &pos)),
+            "p.Tile(text)"
+        );
+        let help = c.ask("textDocument/signatureHelp", &at(&page, 1, 7));
+        let signatures = help.field("result").field("signatures").as_list().unwrap();
+        assert_eq!(signatures[0].string("label"), Some("p.Tile(text)"));
+        c.change(
+            &parts,
+            r#"{"text":"component Tile(text) { Text(missing) }"}"#,
+        );
+        assert_eq!(
+            c.issues()[&parts][0].string("message"),
+            Some("unknown name missing")
+        );
+        c.tell("textDocument/didClose", &at(&parts, 0, 0));
+        assert!(!c.issues()[&page].is_empty());
+        assert_eq!(
+            c.ask("textDocument/definition", &pos).field("result"),
+            &Value::Null
+        );
+    }
+}
+
+#[test]
+fn deleting_an_open_module_keeps_the_buffer_until_close() {
+    let root = Folder::new(&[("parts.loom", "component Old() {}")]);
+    let parts = root.uri("parts.loom");
+    let file = root.0.join("parts.loom");
+    let page = root.uri("page.loom");
+    let mut c = Client::new();
+    c.open(&parts, "component Row() {}");
+    c.open(&page, "import \"./parts.loom\"\nRow()\n");
+    assert!(c.issues()[&page].is_empty());
+    fs::remove_file(&file).unwrap();
+    c.tell(
+        "workspace/didChangeWatchedFiles",
+        &format!(r#"{{"changes":[{{"uri":{},"type":3}}]}}"#, quote(&parts)),
+    );
+    assert!(c.issues()[&page].is_empty());
+    assert_eq!(
+        answers_about_row(&mut c, &page),
+        (true, Some(parts.clone()), 2, true)
+    );
+    fs::write(&file, "component Row(title) { Text(title) }").unwrap();
+    c.tell("textDocument/didClose", &at(&parts, 0, 0));
+    assert_eq!(
+        c.issues()[&page][0].string("message"),
+        Some("missing argument title for Row")
+    );
+}
+
+#[test]
+fn open_buffers_still_obey_the_module_root_and_size_limits() {
+    let root = Folder::new(&[]);
+    let outside = navigation::uri(&root.0.parent().unwrap().join("outside.loom"));
+    let page = root.uri("page.loom");
+    let mut c = Client::new();
+    let row = "component Row() {}";
+    c.open(&outside, row);
+    c.open(&page, "import \"../outside.loom\"\nRow()\n");
+    let missing = (false, None, 0, false);
+    assert_eq!(answers_about_row(&mut c, &page), missing);
+    c.open(
+        &root.uri("large.loom"),
+        &format!("{row}{}", " ".repeat(1 << 20)),
+    );
+    c.open(&page, "import \"./large.loom\"\nRow()\n");
+    assert_eq!(answers_about_row(&mut c, &page), missing);
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink("../outside.loom", root.0.join("link.loom")).unwrap();
+        c.open(&root.uri("link.loom"), row);
+        c.open(&page, "import \"./link.loom\"\nRow()\n");
+        assert_eq!(answers_about_row(&mut c, &page), missing);
+    }
+}
+
 const HOST_VIEWS: &str = "component GlassTile(text) { Text(text) }";
 
 fn with_prelude(source: &str) -> (Folder, Client) {

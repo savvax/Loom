@@ -919,4 +919,38 @@ mod tests {
             Some("<redacted>")
         );
     }
+
+    fn shown(source: &str, query: Option<&Query<'_>>) -> Vec<Value> {
+        static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let id = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let path = std::env::temp_dir().join(format!("loom-rows-{}-{id}.loom", std::process::id()));
+        std::fs::write(&path, source).unwrap();
+        let rows = chosen_at(&path, &Environment::default(), None, "default", |screen| match query {
+            Some(query) => inspected_rows(screen, query),
+            None => everything(screen, false),
+        });
+        std::fs::remove_file(&path).unwrap();
+        let Ok(rows) = rows else { panic!("{source}") };
+        rows.into_iter().map(|row| row.fields).collect()
+    }
+
+    #[test]
+    fn a_tree_has_a_limit_of_rows_and_of_bytes() {
+        let source = r#"VStack {
+    if true { Text("a").id("a") }
+    VStack { Text("b").id("b") Text("c").hidden(true).id("c") }.id("box")
+}.id("root")"#;
+        let limited = |limit| -> Vec<_> {
+            let query = Query { limit, budget: 1 << 20, ..Query::default() };
+            shown(source, Some(&query)).iter().map(|row| row.string("id").unwrap().to_owned()).collect()
+        };
+        assert_eq!(limited(3), ["root", "a", "box"]);
+        assert!(limited(0).is_empty());
+        assert_eq!([1, 70_000].map(|tokens| Query::new(None, None, tokens).budget), [768, 192_000]);
+        let rows = shown("VStack { for i in range(5000) { Rect() } }", None);
+        assert_eq!((rows.len(), rows[4999].field("more")), (5000, &Value::Bool(true)));
+        assert_eq!(rows[4998].field("more"), &Value::Null);
+        let far = shown("ZStack { Rect().frame(width: 10, height: 10).offset(x: -2000000).id(\"far\") }", None);
+        assert_eq!(far[1].field("frame").as_list().unwrap()[0], Value::Int(-1_000_000));
+    }
 }

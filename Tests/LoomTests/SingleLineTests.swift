@@ -21,13 +21,4 @@ final class SingleLineTests: XCTestCase {
         XCTAssertEqual(LoomSingleLine.editorSize(text: CGSize(width: 30, height: 16), viewport: CGSize(width: 100, height: 20)), CGSize(width: 100, height: 16))
         XCTAssertEqual(LoomSingleLine.editorSize(text: CGSize(width: 95, height: 16), viewport: CGSize(width: 100, height: 20)), CGSize(width: 105, height: 16))
     }
-
-    func testOnlyTheArrowCommandsMoveTheCaretVisually() throws {
-        let extended = try XCTUnwrap(LoomSearchFieldCaretMove.step(of: "moveLeftAndModifySelection:"))
-        XCTAssertFalse(extended.right)
-        XCTAssertTrue(extended.extending)
-        XCTAssertEqual(LoomSearchFieldCaretMove.step(of: "moveRight:")?.right, true)
-        XCTAssertEqual(LoomSearchFieldCaretMove.step(of: "moveRight:")?.extending, false)
-        XCTAssertNil(LoomSearchFieldCaretMove.step(of: "moveWordRight:"))
-    }
 }

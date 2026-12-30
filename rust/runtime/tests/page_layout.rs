@@ -2,7 +2,7 @@
 use loom_runtime::binary::DecodeProfile;
 use loom_runtime::document::decode;
 use loom_runtime::layout::box_model::Size;
-use loom_runtime::layout::engine::TextAnswer;
+use loom_runtime::layout::engine::{TextAnswer, take_work};
 use loom_runtime::layout::page::{PageLayout, TextHost, TextItem};
 use loom_runtime::layout::tree::Kind;
 use loom_runtime::model::{SlotId, Trust, Value};
@@ -134,7 +134,9 @@ fn an_idle_frame_measures_and_places_nothing() {
     let asked = host.asked;
     let work = (page.layout.measure_count, page.layout.arrange_count);
     assert!(asked > 0);
+    assert_eq!(take_work(), work);
     page.layout(&session, &mut host, viewport).unwrap();
+    assert_eq!(take_work(), (0, 0));
     assert_eq!(host.asked, asked);
     assert_eq!((page.layout.measure_count, page.layout.arrange_count), work);
 }

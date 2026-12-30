@@ -21,22 +21,14 @@ final class DesktopStageTests: LayerWindowTestCase {
     }
 
     func testPictureCacheReleasesDetachedSource() throws {
-        final class Source: LoomImageSource {
-            var requests = 0
-            func handles(_ name: String) -> Bool { true }
-            func loadImage(_ name: String, size: CGSize, scale: CGFloat, update: @escaping (LoomPixelImage?, Bool) -> Void) -> LoomImageRequest? {
-                requests += 1
-                return nil
-            }
-        }
         let (_, view, stage) = try makeStage("Rect()", size: CGSize(width: 60, height: 40), title: "Picture")
-        weak var marker: Source?
+        weak var marker: Pictures?
         do {
-            let source = Source()
+            let source = Pictures()
             marker = source
             view.images = source
             for _ in 0..<2 { _ = stage.loads("image", view.bounds.size, mode: "fit", of: view) }
-            XCTAssertEqual(source.requests, 1)
+            XCTAssertEqual(source.asked.count, 1)
             view.images = nil
         }
         withExtendedLifetime(stage) { XCTAssertNil(marker) }
@@ -4512,11 +4504,14 @@ final class DesktopStageTests: LayerWindowTestCase {
     }
 
     private final class Pictures: LoomImageSource {
+        let pixel = LoomPixelImage.made(width: 1, height: 1, bytesPerRow: 4, pixels: [1, 2, 3, 255])
         var asked: [String] = []
         var deliver: ((LoomPixelImage?, Bool) -> Void)?
         func handles(_ name: String) -> Bool { name.hasPrefix("peer:") }
         func loadImage(_ name: String, size: CGSize, scale: CGFloat, update: @escaping (LoomPixelImage?, Bool) -> Void) -> LoomImageRequest? {
             asked.append("\(name) \(Int(size.width))")
+            if name == "peer:2" { update(pixel, false) }
+            if name == "image" { return nil }
             deliver = update
             return LoomImageRequest {}
         }
@@ -4553,19 +4548,24 @@ final class DesktopStageTests: LayerWindowTestCase {
     }
 
     func testAHostedDocumentGetsPicturesFromItsHostOnce() throws {
-        let pictures = Pictures()
+        let pictures = Pictures(), host = TestRenderWindow()
         let view = LoomView(document: try LoomCompiler.compile("Rect().frame(width: 40, height: 40)"), context: LoomUIContext(theme: .light, localize: { $0 }), frame: CGRect(x: 0, y: 0, width: 40, height: 40), images: pictures, trust: .app)
         try show(view)
         let surface = try XCTUnwrap(view.surface as? Screen), size = CGSize(width: 20, height: 20)
+        host.stage = stage
+        hold(RenderWindows.current, host) { RenderWindows.current = $0 }
         XCTAssertNil(surface.images.host?("other", size))
-        XCTAssertNil(surface.images.host?("peer:1", size))
-        XCTAssertNil(surface.images.host?("peer:1", size))
+        for _ in 0..<2 { XCTAssertNil(surface.images.host?("peer:1", size)) }
         XCTAssertEqual(pictures.asked, ["peer:1 20"])
-        pictures.deliver?(LoomPixelImage.made(width: 1, height: 1, bytesPerRow: 4, pixels: [1, 2, 3, 255]), false)
+        pictures.deliver?(pictures.pixel, false)
+        XCTAssertEqual(host.redraws, 1)
         XCTAssertNotNil(surface.images.host?("peer:1", size))
         for _ in 0..<121 { stage.arrange(in: self.size, scale: 1, time: 0) }
         XCTAssertNil(surface.images.host?("peer:1", size))
         XCTAssertEqual(pictures.asked.count, 2)
+        host.redraws = 0
+        XCTAssertNotNil(surface.images.host?("peer:2", size))
+        XCTAssertEqual(host.redraws, 0)
     }
 
     func testAnEditorOfAViewTakesKeysTextCompositionsAndPresses() throws {

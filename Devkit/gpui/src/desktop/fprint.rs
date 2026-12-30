@@ -24,7 +24,13 @@ const COUNT_LIMIT: usize = 64;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
 const CALL_TIMEOUT: Duration = Duration::from_secs(10);
 
-type Event = extern "C" fn(u32, u32, u32, char_p::Raw);
+type Event = extern "C" fn(u64, u32, u32, u32, char_p::Raw);
+
+#[derive(Clone, Copy)]
+struct Listener {
+    generation: u64,
+    event: Event,
+}
 
 struct Call {
     id: u32,
@@ -52,10 +58,12 @@ enum Outcome {
     Answered(u32, bool),
     Status(u32, bool, String),
     Lost,
+    Disconnected,
     Abandoned(String),
 }
 
 struct Fprint {
+    generation: u64,
     connection: Connection,
     state: State,
     deadlines: mpsc::Sender<(Instant, NonZeroU32)>,
@@ -67,13 +75,13 @@ fn lock() -> MutexGuard<'static, Option<Fprint>> {
     FPRINT.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-fn fprint<T>(f: impl FnOnce(&mut Fprint) -> T) -> Option<T> {
-    lock().as_mut().map(f)
+fn fprint<T>(generation: u64, f: impl FnOnce(&mut Fprint) -> T) -> Option<T> {
+    lock().as_mut().filter(|current| current.generation == generation).map(f)
 }
 
-fn emit(event: Event, kind: u32, id: u32, code: u32, text: &str) {
+fn emit(listener: Listener, kind: u32, id: u32, code: u32, text: &str) {
     if let Ok(text) = char_p::Box::try_from(text.to_owned()) {
-        event(kind, id, code, text.as_ref().into());
+        (listener.event)(listener.generation, kind, id, code, text.as_ref().into());
     }
 }
 
@@ -166,8 +174,9 @@ impl State {
         let texts = texts(&call.member, reply);
         if call.member == "VerifyStart"
             && let Some(step) = self.last_steps.get_mut(&call.device)
+            && step.id == call.id
         {
-            step.checking = step.id == call.id;
+            step.checking = true;
         }
         let answered = Outcome::Answered(call.id, texts.is_some());
         texts.into_iter().flatten().map(|text| Outcome::Text(call.id, text)).chain([answered]).collect()
@@ -198,8 +207,9 @@ impl State {
     fn owner_changed(&mut self, signal: &Message) -> Vec<Outcome> {
         match signal.body().deserialize::<(String, String, String)>() {
             Ok((name, old, new)) if name == SERVICE => {
+                let replaced = self.owner.as_ref().is_some_and(|owner| owner != &new);
                 self.owner = Some(new).filter(|owner| !owner.is_empty());
-                if old.is_empty() { Vec::new() } else { self.lost() }
+                if old.is_empty() && !replaced { Vec::new() } else { self.lost() }
             }
             _ => Vec::new(),
         }
@@ -210,23 +220,35 @@ impl State {
         self.expired_claims.clear();
         iter::once(Outcome::Lost).chain(self.pending.drain().map(|(_, call)| Outcome::Answered(call.id, false))).collect()
     }
+
+    fn disconnect(&mut self) -> Vec<Outcome> {
+        self.owner = None;
+        self.last_steps.clear();
+        self.expired_claims.clear();
+        self.pending
+            .drain()
+            .map(|(_, call)| Outcome::Answered(call.id, false))
+            .chain(iter::once(Outcome::Disconnected))
+            .collect()
+    }
 }
 
-fn deliver(event: Event, outcomes: Vec<Outcome>) {
+fn deliver(listener: Listener, outcomes: Vec<Outcome>) {
     for outcome in outcomes {
         match outcome {
-            Outcome::Text(id, text) => emit(event, 1, id, 0, &text),
-            Outcome::Answered(id, accepted) => emit(event, 2, id, accepted as u32, ""),
-            Outcome::Status(id, done, result) => emit(event, 3, id, done as u32, &result),
-            Outcome::Lost => emit(event, 4, 0, 0, ""),
+            Outcome::Text(id, text) => emit(listener, 1, id, 0, &text),
+            Outcome::Answered(id, accepted) => emit(listener, 2, id, accepted as u32, ""),
+            Outcome::Status(id, done, result) => emit(listener, 3, id, done as u32, &result),
+            Outcome::Lost => emit(listener, 4, 0, 0, ""),
+            Outcome::Disconnected => emit(listener, 5, 0, 0, ""),
             Outcome::Abandoned(device) => {
-                fprint(|f| request("Release", &device, f.state.owner.as_deref()).map(|message| f.connection.send(&message)));
+                fprint(listener.generation, |f| request("Release", &device, f.state.owner.as_deref()).map(|message| f.connection.send(&message)));
             }
         }
     }
 }
 
-fn connect(connection: Connection, event: Event) -> zbus::Result<()> {
+fn connect(connection: Connection, listener: Listener) -> zbus::Result<bool> {
     let messages = MessageIterator::from(&connection);
     let bus = DBusProxy::new(&connection)?;
     let rules = [
@@ -238,47 +260,56 @@ fn connect(connection: Connection, event: Event) -> zbus::Result<()> {
     }
     let owner = bus.get_name_owner(SERVICE.try_into()?).ok().map(|name| name.to_string());
     let (deadlines, calls) = mpsc::channel::<(Instant, NonZeroU32)>();
-    *lock() = Some(Fprint { connection, state: State { owner, ..State::default() }, deadlines });
+    let generation = listener.generation;
+    let mut slot = lock();
+    if slot.is_some() {
+        return Ok(false);
+    }
     thread::Builder::new().name("loom-fprint-timeouts".into()).spawn(move || {
         for (deadline, serial) in calls {
             thread::sleep(deadline.saturating_duration_since(Instant::now()));
-            let outcomes = fprint(|f| f.state.expired(serial)).unwrap_or_default();
-            deliver(event, outcomes);
+            let Some(outcomes) = fprint(generation, |f| f.state.expired(serial)) else { break };
+            deliver(listener, outcomes);
         }
     })?;
     thread::Builder::new().name("loom-fprint".into()).spawn(move || {
         for message in messages {
             let Ok(message) = message else { break };
-            let outcomes = fprint(|f| f.state.receive(&message)).unwrap_or_default();
-            deliver(event, outcomes);
+            let Some(outcomes) = fprint(generation, |f| f.state.receive(&message)) else { return };
+            deliver(listener, outcomes);
         }
-        let ended = lock().take();
-        deliver(event, ended.map(|mut f| f.state.lost()).unwrap_or_default());
+        let ended = lock().take_if(|current| current.generation == generation);
+        if let Some(mut ended) = ended {
+            deliver(listener, ended.state.disconnect());
+        }
     })?;
-    Ok(())
+    *slot = Some(Fprint { generation, connection, state: State { owner, ..State::default() }, deadlines });
+    Ok(true)
 }
 
 #[ffi_export]
-pub fn loom_fprint_connect(event: extern "C" fn(u32, u32, u32, char_p::Raw)) -> bool {
-    lock().is_none()
-        && Builder::system()
-            .and_then(|builder| builder.method_timeout(CONNECT_TIMEOUT).build())
-            .and_then(|connection| connect(connection, event))
-            .is_ok()
+pub fn loom_fprint_connect(generation: u64, event: extern "C" fn(u64, u32, u32, u32, char_p::Raw)) -> bool {
+    if generation == 0 || lock().is_some() {
+        return false;
+    }
+    Builder::system()
+        .and_then(|builder| builder.method_timeout(CONNECT_TIMEOUT).build())
+        .and_then(|connection| connect(connection, Listener { generation, event }))
+        .unwrap_or(false)
 }
 
 #[ffi_export]
-pub fn loom_fprint_call(id: u32, member: char_p::Ref<'_>, device: char_p::Ref<'_>) -> bool {
-    fprint(|f| {
+pub fn loom_fprint_call(generation: u64, id: u32, member: char_p::Ref<'_>, device: char_p::Ref<'_>) -> bool {
+    fprint(generation, |f| {
         let (member, device) = (member.to_str(), device.to_str());
         let previous = f.state.last_steps.get(device).copied();
         let Some(message) = f.state.begin(id, member, device) else { return false };
         let serial = message.primary_header().serial_num();
-        if f.connection.send(&message).is_err() {
+        if f.connection.send(&message).is_err() || f.deadlines.send((Instant::now() + CALL_TIMEOUT, serial)).is_err() {
             f.state.rollback(serial, previous);
             return false;
         }
-        f.deadlines.send((Instant::now() + CALL_TIMEOUT, serial)).is_ok()
+        true
     }) == Some(true)
 }
 
@@ -584,5 +615,76 @@ mod tests {
         let list = state.begin(20, "ListEnrolledFingers", READER).unwrap();
         state.rollback(list.primary_header().serial_num(), None);
         assert_eq!(matched(&mut state), status_of(20, true, "verify-match"));
+    }
+
+    #[test]
+    fn disconnect_answers_pending_calls_before_emitting_disconnected() {
+        static EVENTS: Mutex<Vec<(u64, u32, u32, u32)>> = Mutex::new(Vec::new());
+        extern "C" fn record(generation: u64, kind: u32, id: u32, code: u32, _text: char_p::Raw) {
+            EVENTS.lock().unwrap_or_else(PoisonError::into_inner).push((generation, kind, id, code));
+        }
+        let listener = Listener { generation: 42, event: record };
+
+        let mut state = connected();
+        let late = state.begin(4, "Claim", READER).unwrap();
+        state.expired(late.primary_header().serial_num());
+        start_check(&mut state, 1);
+        let (stop, claim) = (state.begin(2, "VerifyStop", READER).unwrap(), state.begin(3, "Claim", READER).unwrap());
+
+        let mut outcomes = state.disconnect();
+        let last = outcomes.len() - 1;
+        assert_eq!(outcomes[last], Outcome::Disconnected);
+        outcomes[..last].sort_by_key(|outcome| matches!(outcome, Outcome::Answered(3, _)));
+        assert_eq!(outcomes[..last], [Outcome::Answered(2, false), Outcome::Answered(3, false)]);
+        assert_eq!(refuse(&mut state, BUS, &stop), []);
+        assert_eq!(reply(&mut state, OWNER, &claim, &()), []);
+        assert_eq!(state.expired(claim.primary_header().serial_num()), []);
+        assert!(state.expired_claims.is_empty());
+        assert_eq!(matched(&mut state), []);
+
+        let mut events = EVENTS.lock().unwrap_or_else(PoisonError::into_inner);
+        events.clear();
+        drop(events);
+        deliver(listener, outcomes);
+        let mut seen = EVENTS.lock().unwrap_or_else(PoisonError::into_inner).clone();
+        assert_eq!(seen.pop(), Some((42, 5, 0, 0)));
+        seen.sort();
+        assert_eq!(seen, [(42, 2, 2, 0), (42, 2, 3, 0)]);
+
+        let mut owner_loss = connected();
+        let mut events = EVENTS.lock().unwrap_or_else(PoisonError::into_inner);
+        events.clear();
+        drop(events);
+        deliver(listener, change_owner(&mut owner_loss, BUS, SERVICE, OWNER, ""));
+        assert_eq!(*EVENTS.lock().unwrap_or_else(PoisonError::into_inner), [(42, 4, 0, 0)]);
+    }
+
+    #[test]
+    fn replacement_drops_pending_starts_and_active_checks() {
+        for previous in [OWNER, ""] {
+            let mut state = connected();
+            start_check(&mut state, 1);
+            let start = state.begin(2, "VerifyStart", READER).unwrap();
+            assert_eq!(change_owner(&mut state, BUS, SERVICE, previous, STRANGER), [Outcome::Lost, Outcome::Answered(2, false)]);
+            assert_eq!(reply(&mut state, OWNER, &start, &()), []);
+            assert_eq!(reply(&mut state, STRANGER, &start, &()), []);
+            assert_eq!(matched(&mut state), []);
+            assert_eq!(signal(&mut state, STRANGER, READER, "VerifyStatus", &("verify-match", true)), []);
+            let next = state.begin(3, "VerifyStart", READER).unwrap();
+            assert_eq!(reply(&mut state, STRANGER, &next, &()), [Outcome::Answered(3, true)]);
+            assert_eq!(matched(&mut state), []);
+            assert_eq!(signal(&mut state, STRANGER, READER, "VerifyStatus", &("verify-match", true)), status_of(3, true, "verify-match"));
+        }
+    }
+
+    #[test]
+    fn an_older_start_cannot_cancel_the_new_check() {
+        let mut state = connected();
+        let late = state.begin(1, "VerifyStart", READER).unwrap();
+        start_check(&mut state, 2);
+        assert_eq!(reply(&mut state, OWNER, &late, &()), [Outcome::Answered(1, true)]);
+        assert_eq!(matched(&mut state), status_of(2, true, "verify-match"));
+        state.disconnect();
+        assert!(state.begin(3, "VerifyStart", READER).is_none());
     }
 }

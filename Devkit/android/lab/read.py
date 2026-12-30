@@ -6,7 +6,7 @@ if len(sys.argv) == 1:
     raise SystemExit("usage: python3 -B read.py result.json [other.json ...]")
 
 failed = False
-print("scene   Hz    shown miss   first   main p50/p90/p99     layout record prepare submit swift GPU     layouts records uploads(B) draws passes allocs placements points")
+print("scene   Hz    shown miss   first   main p50/p90/p99     CPU    layout record prepare submit vsync_age acquire stage encode finish queue present poll swift GPU     layouts records uploads(B) draws passes allocs placements swiftCalls points scroll_mode backend mid MHz")
 for path in sys.argv[1:]:
     doc = json.loads(Path(path).read_text())
     if doc.get("done") is not True:
@@ -22,13 +22,15 @@ for path in sys.argv[1:]:
                 return f"{n:6.2f}" if n is not None else "     -"
 
             def duration(key, percentile="p50"):
-                return fmt((ms[key] or {}).get(percentile))
+                return fmt((ms.get(key) or {}).get(percentile))
 
             print(f"{name:6} {run['refresh_hz']:5.1f} {run['presented']:5} {run['missed']:4}",
                   fmt(run["first_frame_ms"]), *(duration("main", p) for p in ["p50", "p90", "p99"]),
-                  *(duration(k) for k in ["layout", "record", "prepare", "submit", "swift", "gpu"]),
+                  fmt((run.get("cpu_ms", {}).get("main") or {}).get("p50")),
+                  *(duration(k) for k in ["layout", "record", "prepare", "submit", "vsync_age", "acquire", "staging", "encode", "finish", "queue", "present", "poll", "swift", "gpu"]),
                   *(counts[k] for k in ["layouts", "records", "uploads_bytes", "draws", "passes", "allocations"]),
-                  counts.get("placements", "-"), round(run["scroll_points"]), run["error"] or "")
+                  counts.get("placements", "-"), counts.get("swift_calls", "-"), round(run["scroll_points"]), run.get("scroll_mode", "-"), run.get("backend", "-"),
+                  "/".join(str(round(khz / 1000)) for khz in run.get("mid_cpu_khz", []) if khz), run["error"] or "")
             failed |= bool(run["error"])
 
 if failed:

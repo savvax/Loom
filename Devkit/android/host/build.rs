@@ -38,10 +38,13 @@ fn copy(from: &Path, to: &Path) -> io::Result<()> {
     fs::write(to, fs::read(from)?)
 }
 
+mod link;
+
 fn main() -> io::Result<()> {
     let gpui = Path::new(&env::var("CARGO_MANIFEST_DIR").unwrap()).join("../../gpui/src").canonicalize()?;
     println!("cargo:rerun-if-changed={}", gpui.display());
     println!("cargo:rerun-if-changed=build.rs");
+    println!("cargo:rerun-if-changed=link.rs");
     let out = Path::new(&env::var("OUT_DIR").unwrap()).join("shared");
     if out.exists() {
         fs::remove_dir_all(&out)?;
@@ -57,10 +60,7 @@ fn main() -> io::Result<()> {
     fs::write(&stay, text.replace(TEST_WAY.0, TEST_WAY.1))?;
     let reader = out.join("desktop/screen_reader.rs");
     fs::write(&reader, fs::read_to_string(&reader)? + SCREEN_READER)?;
-    println!("cargo:rustc-cdylib-link-arg=-Wl,-soname,libloomhost.so");
-    for name in ["pthread_key_create", "pthread_key_delete", "pthread_getspecific", "pthread_setspecific"] {
-        println!("cargo:rustc-cdylib-link-arg=-Wl,--wrap={name}");
-    }
+    link::main();
     let module = |name: &str, path: &str| format!("#[path = {:?}]\nmod {name};\n", out.join(path).display().to_string());
     let modules = module("budget", "budget.rs") + &module("gradient", "gradient.rs") + &module("glass", "glass/mod.rs") + &module("desktop", "desktop/mod.rs");
     fs::write(out.join("modules.rs"), modules)

@@ -549,7 +549,7 @@ fn glass_uniforms_from_scene(scene: &super::Scene) -> Vec<Vec<f32>> {
             };
             g.effect.steps.iter().find_map(|step| match step {
                 EffectStep::Draw {
-                    fragment: "glass_frag",
+                    fragment: "glass_frag" | "glass_rim_frag" | "glass_tint_rim_frag",
                     bindings,
                     ..
                 } => match bindings.get(2) {

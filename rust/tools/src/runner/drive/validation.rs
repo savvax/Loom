@@ -90,8 +90,11 @@ pub(super) fn measured(screen: &Screen, index: usize) -> Option<Measured> {
         full,
         available,
         limit,
-        truncated: limit > 0 && (lines > limit || limit == 1 && full > available + 0.5),
+        truncated: is_cut(limit, lines, full, available),
     })
+}
+fn is_cut(limit: usize, lines: usize, full: f64, available: f64) -> bool {
+    limit > 0 && (lines > limit || limit == 1 && full > available + 0.5)
 }
 fn truncation(screen: &Screen, index: usize) -> Option<String> {
     let text = measured(screen, index).filter(|text| text.truncated)?;
@@ -319,5 +322,17 @@ fn inner(area: Frame, inset: f64) -> Frame {
         y: area.y + inset,
         width,
         height,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_cut;
+
+    #[test]
+    fn a_line_is_cut_when_it_needs_over_half_a_point_more_than_it_has() {
+        for (lines, full, cut) in [(1, 42.5, false), (1, 42.6, true), (2, 2., true)] {
+            assert_eq!(is_cut(1, lines, full, 42.), cut, "{lines} {full}");
+        }
     }
 }

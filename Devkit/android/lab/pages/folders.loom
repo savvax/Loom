@@ -1,0 +1,14 @@
+ScrollView {
+    List {
+        for i in range(32) key i {
+            HStack(spacing: 12, alignment: .center) {
+                Image("avatar-\(i * 3)").frame(width: 48, height: 48).cornerRadius(24).clip()
+                VStack(spacing: 4, alignment: .leading) {
+                    Text("Group \(i + 1)").font(size: 16, weight: .semibold).color(.text).lineLimit(1)
+                    Text("Meet at the station at five").font(size: 14).color(.secondary).lineLimit(1)
+                }.grow()
+                Text("\(1 + i % 8)").font(size: 11, weight: .semibold).color(.accentText).frame(width: 20, height: 20).textAlign(.center).background(.accent).cornerRadius(10)
+            }.padding(h: 12).frame(height: 72).fillWidth().background(.card)
+        }
+    }
+}.fillWidth().fillHeight().background(.card).id("groups")

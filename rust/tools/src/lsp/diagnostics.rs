@@ -104,11 +104,23 @@ pub(super) fn resolve(
         });
     }
     let root = files::module_root(file.unwrap_or(Path::new("")));
-    let mut module = env.resolve(root, name, from)?;
-    if let Some((_, open)) = docs.find(Path::new(&module.id)) {
-        module.text = open.text.as_str().into();
+    match env.resolve(root, name, from) {
+        Ok(mut module) => {
+            if let Some((_, open)) = docs.find(Path::new(&module.id)) {
+                module.text = open.text.as_str().into();
+            }
+            Ok(module)
+        }
+        Err(error) => {
+            let (path, _, open) = from
+                .and_then(|id| docs.unsaved_module(root, name, Path::new(id)))
+                .ok_or(error)?;
+            Ok(loom_compiler::ModuleSource {
+                id: path.to_string_lossy().into_owned(),
+                text: open.text.as_str().into(),
+            })
+        }
     }
-    Ok(module)
 }
 
 pub(super) fn has_modules(file: Option<&Path>, source: &str, env: &Environment) -> bool {

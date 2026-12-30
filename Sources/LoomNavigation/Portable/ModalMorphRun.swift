@@ -25,21 +25,19 @@ extension LoomModalRun {
     }
 
     func retargeted(to modal: CGRect, timing: () -> ModalMotion.Timing) -> ModalMotion? {
-        guard loom_modal_run_target(self, .init(modal)) else { return nil }
-        return motion.retargeted(to: modal, timing: timing())
+        guard loom_modal_retarget(self, .init(modal), 0, 0, 1).duration >= 0 else { return nil }
+        let time = timing()
+        return loom_modal_retarget(self, .init(modal), time.now, time.begin, time.scale)
     }
 
-    enum Stop: UInt8 { case outdated, waits, finishes }
-
-    func stopped(_ generation: UInt64) -> Stop {
-        Stop(rawValue: loom_modal_run_stopped(self, generation)) ?? .outdated
+    mutating func stop(_ generation: UInt64) -> (current: Bool, finish: Finish?) {
+        complete(generation, cancel: false)
     }
 
-    mutating func finish() -> Finish? { complete(false) }
-    mutating func cancel() -> Finish? { complete(true) }
+    mutating func cancel() -> Finish? { complete(generation, cancel: true).finish }
 
-    private mutating func complete(_ cancel: Bool) -> Finish? {
-        let result = loom_modal_run_finish(&self, cancel)
-        return result.restore ? Finish(showsModal: result.show, removesBubble: result.remove) : nil
+    private mutating func complete(_ generation: UInt64, cancel: Bool) -> (current: Bool, finish: Finish?) {
+        let result = loom_modal_run_finish(&self, generation, cancel)
+        return (!result.outdated, result.restore ? Finish(showsModal: result.show, removesBubble: result.remove) : nil)
     }
 }

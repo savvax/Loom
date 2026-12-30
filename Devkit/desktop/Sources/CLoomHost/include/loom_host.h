@@ -804,6 +804,21 @@ size_t loom_clipboard_file_path(LoomClipboardBytes address, LoomClipboardBuffer 
 static inline size_t loom_file_path(const uint8_t *_Nonnull address, size_t length, uint8_t *_Nonnull path, size_t count) {
     return count > 0 ? loom_clipboard_file_path((LoomClipboardBytes){address, length}, (LoomClipboardBuffer){path, count}) : 0;
 }
+typedef struct { const uint8_t *_Nonnull data; size_t length; } LoomInheritedBytes;
+typedef struct { uint8_t *_Nonnull data; size_t length; } LoomInheritedBuffer;
+void loom_inherited_begin(uint32_t operation);
+void loom_inherited_argument(LoomInheritedBytes bytes);
+uint32_t loom_inherited_step(uint32_t status);
+size_t loom_inherited_count(void);
+size_t loom_inherited_size(size_t index);
+bool loom_inherited_read(size_t index, LoomInheritedBuffer bytes);
+void loom_inherited_finish(void);
+static inline void loom_inherited_give(const uint8_t *_Nonnull data, size_t length) {
+    loom_inherited_argument((LoomInheritedBytes){data, length});
+}
+static inline bool loom_inherited_take(size_t index, uint8_t *_Nonnull data, size_t length) {
+    return loom_inherited_read(index, (LoomInheritedBuffer){data, length});
+}
 #ifdef _WIN32
 #include <stddef.h>
 void loom_host_run_main_queue(void);
@@ -1129,8 +1144,8 @@ void loom_notifications_text(const char *_Nonnull name, const char *_Nonnull tex
 void loom_notifications_flag(const char *_Nonnull name, bool on);
 bool loom_notifications_send(uint32_t id, uint32_t replaces, const char *_Nonnull summary, const char *_Nonnull body);
 void loom_notifications_close(uint32_t id);
-bool loom_fprint_connect(void (*_Nonnull event)(uint32_t kind, uint32_t id, uint32_t code, const char *_Nonnull text));
-bool loom_fprint_call(uint32_t id, const char *_Nonnull member, const char *_Nonnull device);
+bool loom_fprint_connect(uint64_t generation, void (*_Nonnull event)(uint64_t generation, uint32_t kind, uint32_t id, uint32_t code, const char *_Nonnull text));
+bool loom_fprint_call(uint64_t generation, uint32_t id, const char *_Nonnull member, const char *_Nonnull device);
 typedef struct { const uint8_t *_Nonnull data; size_t length; } LoomSearchBytes;
 void loom_search_connect(const char *_Nonnull name, const char *_Nonnull path, uint64_t token,
                          void (*_Nonnull call)(uint64_t token, uint32_t kind, LoomSearchBytes ids, LoomSearchBytes terms));
@@ -1245,7 +1260,7 @@ void loom_host_on_turn(void (*_Nonnull change)(uint32_t kind, float x, float y, 
 void loom_host_on_finger(bool (*_Nonnull change)(uint32_t kind, float x, float y));
 void loom_host_on_wheel_press(bool (*_Nonnull scrolls)(float x, float y));
 void loom_host_on_glide(bool (*_Nonnull step)(float x, float y, float dx, float dy));
-void loom_host_on_lift(bool (*_Nonnull lift)(void));
+void loom_host_on_lift(bool (*_Nonnull lift)(double velocity_x, double velocity_y));
 typedef struct { double distance, velocity, age; uint32_t modifiers; bool tracked; } LoomScrollState;
 LoomScrollState loom_host_scroll_modifiers(void);
 void loom_host_on_scroll_start(void (*_Nonnull start)(bool touch));

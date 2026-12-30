@@ -145,8 +145,9 @@ impl AndroidPlatform {
         let is_any = !all.is_empty();
         for received in all {
             match received {
-                Received::Input(input) => {
-                    if let gpui::PlatformInput::Touch(touch) = &input {
+                Received::Input(mut input) => {
+                    if let gpui::PlatformInput::Touch(touch) = &mut input {
+                        if let Some(observe) = crate::TOUCH.get() { observe(touch); }
                         match touch.phase {
                             TouchPhase::Moved => window.finger_moved(),
                             TouchPhase::Ended | TouchPhase::Cancelled => window.finger_left(),

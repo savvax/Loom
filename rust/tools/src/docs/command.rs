@@ -294,6 +294,59 @@ component Badge(label = "(new)", total = 3) { Text(label) }"#;
         fs::remove_dir_all(root).unwrap();
     }
 
+    fn asked(query: &str, article: &str) -> Option<String> {
+        custom(
+            query,
+            false,
+            &BTreeMap::from([("example", article)]),
+            None,
+            &[],
+            0,
+        )
+    }
+
+    #[test]
+    fn a_grep_counts_the_words_it_misses_in_the_pages_of_a_host() {
+        let page = "## Sample\nZzfixture zzfixture\nZZFIXTURE";
+        let missed = asked("grep ZZfixture zzmissing zzfixture", page).unwrap();
+        assert_eq!(
+            missed
+                .lines()
+                .filter(|line| line.starts_with("- "))
+                .collect::<Vec<_>>(),
+            [
+                "- zzfixture: 2 lines; `loomc docs search zzfixture`",
+                "- zzmissing: no lines",
+                "- zzfixture: 2 lines; `loomc docs search zzfixture`",
+            ]
+        );
+        let found = asked("grep zzfixture zzmissing", "## Sample\nzzfixture zzmissing").unwrap();
+        assert!(
+            found.contains("example › Sample: zzfixture zzmissing"),
+            "{found}"
+        );
+    }
+
+    #[test]
+    fn a_grep_names_the_heading_without_its_line_ending() {
+        let article = "## Sample\r\n\r\nFind zzlineprobe\r\n";
+        assert_eq!(
+            asked("grep zzlineprobe", article).unwrap(),
+            "example › Sample: Find zzlineprobe"
+        );
+        let missed = loom_compiler::documentation::lookup::Miss::Explain;
+        let missed = loom_compiler::documentation::lookup::grep(
+            "zzlineprobe\r zzabsent",
+            &[],
+            &[("example", article)],
+            4000,
+            40,
+            missed,
+        );
+        assert!(missed.unwrap().contains("- zzlineprobe\r: no lines"));
+        assert_eq!(asked("example", article).unwrap(), article);
+    }
+
     #[test]
     fn symbol_definitions_include_table_headers_and_follow_topic_order() {
         let found = lookup("unknown", false).unwrap();

@@ -20,10 +20,6 @@ extension LoomModalMotion {
 
     package var modal: CGRect { target.frame }
 
-    package func retargeted(to modal: CGRect, timing: Timing) -> ModalMotion {
-        loom_modal_retarget(self, LoomControlRect(modal), timing.now, timing.begin, timing.scale)
-    }
-
     package func sample(at fraction: Double) -> (rect: CGRect, sizeFraction: CGFloat) {
         let sample = loom_modal_sample(self, fraction)
         return (sample.rect.frame, sample.fraction)

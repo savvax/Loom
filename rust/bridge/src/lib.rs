@@ -19,7 +19,9 @@ mod mixer;
 mod page;
 pub use loom_runtime::{
     controls::{
+        Point,
         caret_places::{CaretPlaces, GlyphEdges, Letter},
+        paging::Fling,
         typing::{Row, Rows},
     },
     identity::InstanceId,

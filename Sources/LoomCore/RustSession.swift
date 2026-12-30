@@ -992,8 +992,9 @@ public final class LoomRustSession {
                   } else { order = nil }
                   return (id, rows, key, flags, order)
               }) else { return false }
+        guard let pointers = hosting ? reader.byte() : 0, pointers <= 31 else { return false }
         let structural = update == 1, layout = update != 2
-        var pointers: PointerCensus = [], tooltips = 0
+        var tooltips = 0
         var changed: [Element] = []
         let old = instances
         let prior = ids.map { old[previous[$0.0] ?? $0.0] }
@@ -1044,7 +1045,6 @@ public final class LoomRustSession {
             if element.kind == .forEach { element.displayOrder = order }
             if structural && element.kind == .media { media.append(element) }
             if hosting {
-                pointers.formUnion(PointerCensus(of: element))
                 if !element.storedStyle.tooltip.isEmpty { tooltips += 1 }
                 if element.storedStyle.busy { self.hasBeenBusy = true }
                 if flags & 2 != 0 {
@@ -1098,7 +1098,7 @@ public final class LoomRustSession {
             for item in active where additions.contains(ObjectIdentifier(item)) { geometryTargets.append(LoomGeometryTarget(item)) }
         }
         if hosting {
-            pointerCensus = pointers
+            pointerCensus = PointerCensus(rawValue: pointers)
             realizedTooltipCount = tooltips
             if hasBusy { busyGeneration &+= 1 }
             if structural {

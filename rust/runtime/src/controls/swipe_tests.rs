@@ -109,6 +109,21 @@ fn an_option_fills_what_the_document_leaves_out() {
 }
 
 #[test]
+fn an_option_without_a_title_has_its_id_and_an_empty_title_stays_empty() {
+    let read = Record(&[("id", Text("Read")), ("icon", Text("eye")), ("color", Text("red"))]);
+    let skip = Record(&[("id", Text("skip")), ("title", Text(""))]);
+    let later = Record(&[("id", Text("later")), ("title", Text("Later")), ("destructive", Bool(true))]);
+    let row = Record(&[("leading", List(&[read, skip])), ("trailing", List(&[later]))]);
+    let shown = |direction| -> Vec<_> {
+        let items = items(row, direction, false).into_iter();
+        items.map(|item| (item.id, item.title, item.icon, item.destructive)).collect()
+    };
+    let option = |id: &str, title: &str, icon: &str, destructive| (id.to_owned(), title.to_owned(), icon.to_owned(), destructive);
+    assert_eq!(shown(1.), [option("Read", "Read", "eye", false), option("skip", "", "", false)]);
+    assert_eq!(shown(-1.), [option("later", "Later", "", true)]);
+}
+
+#[test]
 fn a_clear_color_of_an_option_is_none() {
     for name in ["clear", "none", "#zz"].map(Text) {
         let option = Record(&[("id", Text("pin")), ("color", name), ("iconColor", name), ("textColor", name)]);

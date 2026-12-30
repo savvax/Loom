@@ -26,6 +26,7 @@ pub use {cycle::loom_path_cycle, part::{loom_part_begin, loom_part_end}, layer::
 use super::{
     backdrop::Backdrop,
     blend::{Blend, MAX_STOPS, Pattern, soft::Painted},
+    frame_log,
     glass::{Glass, loom_glass_supported},
     group::{self, Group},
     media, pointer, shader, text,
@@ -177,11 +178,14 @@ impl Contours {
     }
 
     fn path(&self) -> Option<&Path> {
-        self.path.get_or_init(|| {
-            let path = self.style.builder(roomy(&self.steps));
-            let dash: Vec<_> = self.dash.iter().copied().map(px).collect();
-            contours(&self.steps, if dash.is_empty() { path } else { path.dash_array(&dash) })
-        }).as_ref()
+        self.path.get_or_init(|| self.build(Point::default())).as_ref()
+    }
+
+    fn build(&self, by: Point<Pixels>) -> Option<Path> {
+        let mut path = self.style.builder(roomy(&self.steps));
+        if by != Point::default() { path.translate(by); }
+        let dash: Vec<_> = self.dash.iter().copied().map(px).collect();
+        contours(&self.steps, if dash.is_empty() { path } else { path.dash_array(&dash) })
     }
 }
 
@@ -238,9 +242,15 @@ impl CachedPath {
 }
 
 impl Outline {
-    fn paint(&self, fill: &Fill, stops: &[Stop], window: &mut Window) {
-        let Some(path) = self.contours.path() else { return };
-        fill.paint(stops, window, self.bounds, self.area, None, |window, background, _| {
+    fn paint(&self, by: Point<Pixels>, fill: &Fill, stops: &[Stop], window: &mut Window) {
+        let shifted;
+        let Some(path) = (if by == Point::default() {
+            self.contours.path()
+        } else {
+            shifted = self.contours.build(by);
+            shifted.as_ref()
+        }) else { return };
+        fill.paint(stops, window, self.bounds + by, self.area + by, None, |window, background, _| {
             window.paint_path(path.clone(), background);
         });
     }
@@ -271,6 +281,7 @@ struct WindowPage {
 
 #[derive(Default)]
 struct Frame {
+    strip: Option<scroll::Strip>,
     #[cfg(feature = "desktop")]
     pages: Vec<WindowPage>,
     #[cfg(feature = "desktop")]
@@ -287,6 +298,8 @@ struct Frame {
     hidden: usize,
     behind: Vec<Range<usize>>,
     specks: usize,
+    replayed: usize,
+    placed: usize,
 }
 
 impl Frame {
@@ -295,6 +308,7 @@ impl Frame {
         self.page_text.clear();
         #[cfg(feature = "desktop")]
         self.pages.clear();
+        self.strip = None;
         self.snapshot = 0;
         self.items.clear();
         self.stops.clear();
@@ -306,6 +320,8 @@ impl Frame {
         self.hidden = 0;
         self.behind.clear();
         self.specks = 0;
+        self.replayed = 0;
+        self.placed = 0;
     }
 }
 
@@ -327,6 +343,7 @@ struct StepCaches {
 #[derive(Default)]
 pub struct Stage {
     navigation: navigation::Draft,
+    preparing: Option<(Bounds<Pixels>, Bounds<Pixels>)>,
     of_steps: StepCaches,
     conics: conic::Cache,
     drawings: drawing::Drawings,
@@ -530,6 +547,7 @@ pub fn end() -> Scene {
             }
         }
         s.frame.measure(s.frame.viewport, s.scale);
+        frame_log::staged(used + s.frame.packed, s.frame.replayed, s.frame.placed);
         let frame = (!s.frame.items.is_empty()).then(|| Rc::new(take(&mut s.frame)));
         s.layers.forget(0);
         if let Some(old) = s.replay.keep(frame.clone()).and_then(|old| Rc::try_unwrap(old).ok()) {
@@ -564,7 +582,9 @@ pub fn sweep(cx: &mut gpui::App, window: &mut Window) {
 }
 
 pub fn turn_parts(scene: &Scene, time: f64, cx: &mut gpui::App, window: &mut Window) -> Option<Scene> {
-    if scene.scroll.is_some() || scene.handing_over() && !scene.has_parts() {
+    if scene.scroll.is_some() && !scene.parts.iter().any(|part| part.due <= time && !part.is_loop() && !scene.is_behind(&part.items))
+        || scene.handing_over() && !scene.has_parts()
+    {
         return scene.step(time);
     }
     stage(|s| {
@@ -620,9 +640,13 @@ pub fn corners(a: f32, b: f32, c: f32, d: f32) -> Corners<Pixels> {
 }
 
 impl Stage {
+    fn inner_clip(&self, clip: Bounds<Pixels>) -> Bounds<Pixels> {
+        self.preparing.filter(|(outer, _)| *outer == clip).map_or(clip, |(_, full)| full)
+    }
+
     fn visible_clip(&mut self, bounds: Option<Bounds<Pixels>>) -> Option<Bounds<Pixels>> {
         let clip = self.clips.last().filter(|_| self.frame.items.len() + self.frame.packed < MAX_ITEMS);
-        let visible = clip.filter(|clip| !clip.is_empty() && (bounds.is_none_or(|b| b.intersects(clip)) || self.replay.keeps_row(clip)));
+        let visible = clip.filter(|clip| !clip.is_empty() && bounds.is_none_or(|b| b.intersects(clip) || self.preparing.is_some_and(|(outer, _)| outer == **clip) || self.replay.keeps_row(clip)));
         if visible.is_none() {
             self.replay.cull(clip);
         }
@@ -1011,6 +1035,10 @@ fn strip_pixels(strip: Bounds<Pixels>, scale: f32) -> Bounds<Pixels> {
 }
 
 impl Item {
+    fn drawings(&self) -> usize {
+        if let Shape::Row(row, _) = &self.shape { row.len() } else { 1 }
+    }
+
     fn is_outside(&self) -> bool {
         match &self.shape {
             Shape::Quad(bounds, ..) => !bounds.intersects(&self.clip),
@@ -1077,12 +1105,10 @@ fn visible_tail(all: &[Item], viewport: Bounds<Pixels>, scale: f32) -> &[Item] {
     }
 }
 
-#[cfg(test)]
 thread_local! {
     static PAINTED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-#[cfg(test)]
 pub fn painted_items() -> usize {
     PAINTED.get()
 }
@@ -1176,6 +1202,7 @@ impl Scene {
         let (items, stops) = (&self.items()[..range.end], self.stops());
         let mut turning = self.cycles_in(&range).iter().peekable();
         let mut last_text: Option<(u32, Rc<text::Block>)> = None;
+        let mut painted = 0;
         let mut i = match items {
             [background, next, ..] if range.start == 0 && next.covers(background) => 1,
             _ => range.start,
@@ -1186,11 +1213,10 @@ impl Scene {
             let run = &items[i..end];
             window.with_content_mask(Some(ContentMask { bounds: clip }), |window| {
                 for (at, item) in (i..).zip(run).filter(|(_, item)| !item.is_outside()) {
-                    #[cfg(test)]
-                    PAINTED.set(PAINTED.get() + 1);
+                    painted += item.drawings();
                     let turned = turning.next_if(|cycling| cycling.item == at).map(|cycling| cycling.color(self.colors(), self.time));
                     let mut paint = |window: &mut Window| match item.curve {
-                        _ if let (Shape::Path(outline, _), Some(color)) = (&item.shape, turned) => outline.paint(&Fill::Solid(color), stops, window),
+                        _ if let (Shape::Path(outline, _), Some(color)) = (&item.shape, turned) => outline.paint(Point::default(), &Fill::Solid(color), stops, window),
                         CornerCurve::Circular => item.shape.paint(stops, window, cx, &mut last_text, letters),
                         curve => window.with_corner_curve(curve, |window| item.shape.paint(stops, window, cx, &mut last_text, letters)),
                     };
@@ -1202,6 +1228,7 @@ impl Scene {
             });
             i = end;
         }
+        PAINTED.set(PAINTED.get() + painted);
     }
 }
 
@@ -1244,7 +1271,7 @@ impl Shape {
             Shape::Specks(specks) => window.paint_layer(|window| {
                 let scale = window.scale_factor();
                 for speck in specks {
-                    window.paint_quad(fill(settled(keep_thin(speck.bounds(), scale), scale), rgba(speck.color)));
+                    window.paint_quad(fill(settled(keep_thin(speck.bounds() + by, scale), scale), rgba(speck.color)));
                 }
             }),
             Shape::Shadow(bounds, radii, shadow) => {
@@ -1255,7 +1282,7 @@ impl Shape {
                     window.paint_drop_shadows(*bounds + by, radii, std::slice::from_ref(shadow));
                 }
             }
-            Shape::Path(outline, fill) => outline.paint(fill, stops, window),
+            Shape::Path(outline, fill) => outline.paint(by, fill, stops, window),
             Shape::Text(id, line, x, baseline, scale, zooms, opacity, ink) => {
                 if last_text.as_ref().is_none_or(|(cached_id, _)| *cached_id != *id) {
                     *last_text = text::block(*id).map(|block| (*id, block));
@@ -1269,10 +1296,10 @@ impl Shape {
             Shape::Pattern(pattern) if pattern.is_covered => {}
             Shape::Pattern(pattern) => pattern.paint(window),
             Shape::Backdrop(backdrop) => backdrop.paint(window),
-            Shape::Turned(turned) => turned.paint(window),
-            Shape::Group(group, bounds) => group.paint(*bounds, window),
+            Shape::Turned(turned) => turned.paint_at(by, window),
+            Shape::Group(group, bounds) => group.paint(*bounds + by, window),
             Shape::Blend(blend, bounds, radii, fill) => {
-                let bounds = keep_thin(*bounds, window.scale_factor());
+                let bounds = keep_thin(*bounds + by, window.scale_factor());
                 let radii = radii.clamp_radii_for_quad_size(bounds.size);
                 match *fill {
                     Fill::Solid(color) | Fill::FadeSheet { color, .. } => blend.paint(bounds, radii, 0., &[(0., color)], window),
@@ -1393,7 +1420,7 @@ pub fn loom_clip_push(x: f32, y: f32, w: f32, h: f32) {
         if let Some(outer) = s.clips.last() {
             s.replay.cut(&clip, outer);
         }
-        let clip = s.clips.last().map_or(clip, |c| c.intersect(&clip));
+        let clip = s.clips.last().map_or(clip, |c| s.inner_clip(*c).intersect(&clip));
         s.clips.push(clip);
     });
 }
@@ -1440,7 +1467,7 @@ pub fn loom_group_begin(x: f32, y: f32, w: f32, h: f32, clears: bool) -> bool {
         let bounds = rect(x, y, w, h);
         let Some(clip) = s.visible_clip(Some(bounds)).filter(|_| s.groups.len() < group::MAX_DEPTH) else { return false };
         s.replay.cut(&bounds, &clip);
-        let bounds = bounds.intersect(&clip);
+        let bounds = bounds.intersect(&s.inner_clip(clip));
         s.clips.push(bounds);
         s.groups.push(OpenGroup { bounds, kept: 1, start: s.frame.items.len() });
         s.frame.items.push(Item { clip: bounds, shape: Shape::Group(Group::Keep { clears }, bounds), curve: CornerCurve::Circular });

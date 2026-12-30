@@ -198,4 +198,34 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn the_round_ends_fit_a_low_bar_and_the_asked_radius() {
+        let quote = QuoteBar::new(BLUE, Some(FAINT), None);
+        for (height, radius, corner) in [(4., RADIUS, 2.), (4., 5., 2.), (60., RADIUS, 3.), (60., 5., 5.)] {
+            let bar = Frame { x: 0., y: 0., width: 3., height };
+            let mut first = None;
+            quote
+                .stripes_with_radius(bar, radius, |_, points| {
+                    first.get_or_insert_with(|| points[0]);
+                    Ok::<_, ()>(())
+                })
+                .unwrap();
+            assert_eq!(first, Some([0., corner]), "{height} {radius}");
+        }
+    }
+
+    #[test]
+    fn a_stripe_in_the_middle_is_a_slanted_box_and_one_at_the_end_is_cut() {
+        let stripes = QuoteBar::new(BLUE, Some(FAINT), None).stripes.unwrap();
+        let mut points = Vec::new();
+        stripes.trace(34., bar(60.), RADIUS, &mut points);
+        assert_eq!(points, [[10., 37.], [13., 34.], [13., 43.], [10., 46.]]);
+        points.clear();
+        let low = Frame { x: 0., y: 0., width: 3., height: 4. };
+        stripes.trace(16., low, RADIUS, &mut points);
+        for [x, y] in points {
+            assert!((-1e-9..=3. + 1e-9).contains(&x) && (-1e-9..=4. + 1e-9).contains(&y), "{x} {y}");
+        }
+    }
 }

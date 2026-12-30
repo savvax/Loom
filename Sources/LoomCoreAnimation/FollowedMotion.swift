@@ -85,12 +85,12 @@ package struct LoomFollowedTurn: Equatable {
     package private(set) var times: [Double]
 
     package init?(_ stops: [Double], times keyTimes: [Double]?, from rest: Double, curves: [Controls]) {
-        let count = loom_follow_turn_size(stops, stops.count, curves, curves.count)
-        guard count > 0 else { return nil }
         let keys = keyTimes ?? []
+        let count = loom_follow_turn(stops, stops.count, keys, keys.count, rest, curves, curves.count, nil, nil, 0)
+        guard count > 0 else { return nil }
         angles = Array(repeating: 0, count: count)
         times = Array(repeating: 0, count: count)
-        guard loom_follow_turn(stops, stops.count, keys, keys.count, rest, curves, curves.count, &angles, &times, count) else { return nil }
+        guard loom_follow_turn(stops, stops.count, keys, keys.count, rest, curves, curves.count, &angles, &times, count) == count else { return nil }
     }
 }
 

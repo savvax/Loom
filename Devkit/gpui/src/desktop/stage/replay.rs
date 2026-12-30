@@ -138,7 +138,7 @@ pub(super) fn translate_glass(effect: &gpui::BackdropEffect, by: Point<gpui::Sca
                         shift(&mut bindings[2], CANVAS_ORIGIN, -1.);
                         shift(&mut bindings[6], TARGET_ORIGIN, 1.);
                     }
-                    "glass_frag" | "tint_frag" | "rim_frag" | "foreground_frag" => {
+                    "glass_frag" | "glass_rim_frag" | "glass_tint_rim_frag" | "tint_frag" | "rim_frag" | "foreground_frag" => {
                         if frame { shift(&mut bindings[2], CANVAS_ORIGIN, -1.); }
                         if *fragment == "foreground_frag" && matches!(bindings[0], EffectBinding::Frame) {
                             shift(&mut bindings[3], FOREGROUND_ORIGIN, -1.);
@@ -300,6 +300,7 @@ impl Stage {
             let start = self.frame.items.len() as u32;
             self.replay.pictures.extend(row.pictures.iter().copied());
             self.frame.packed += row.len() - 1;
+            self.frame.replayed += row.len();
             self.frame.items.push(Item { shape: Shape::Row(row.clone(), offset), clip: outer, curve: *curve });
             return Some(LoomStretch { start, end: start + 1, whole: true, cut: false });
         }
@@ -335,6 +336,7 @@ impl Stage {
             }
             self.frame.items.push(Item { clip, shape, curve: item.curve });
         }
+        self.frame.replayed += self.frame.items.len() - from;
         Some(LoomStretch { start: from as u32, end: self.frame.items.len() as u32, whole: true, cut: false })
     }
 
@@ -549,7 +551,7 @@ mod tests {
         for step in &after.effect.steps {
             let at = match step {
                 EffectStep::Compute { entry: "lg_capture", .. } => 9,
-                EffectStep::Draw { target: EffectTarget::Frame, fragment: "glass_frag", .. } => 134,
+                EffectStep::Draw { target: EffectTarget::Frame, fragment: "glass_frag" | "glass_rim_frag" | "glass_tint_rim_frag", .. } => 134,
                 _ => continue,
             };
             let EffectBinding::Uniform(values) = &step.bindings()[2] else { panic!() };
@@ -613,6 +615,33 @@ mod tests {
         let painted = frame(|| row(30.));
         assert_eq!(places(&replayed), places(&painted));
         assert_eq!(places(&replayed).len(), 3);
+        reset();
+    }
+
+    #[test]
+    fn the_log_tells_a_replayed_row_from_a_painted_one() {
+        use crate::desktop::frame_log;
+        let _guard = exclusive();
+        reset();
+        frame_log::system::open(true);
+        let (mut row_at, mut number) = (LoomStretch::default(), 0);
+        frame(|| {
+            row_at = recorded(|| row(50.));
+            number = loom_replay_number();
+        });
+        frame_log::shown(0., None);
+        frame(|| assert!(loom_replay(number, row_at.start, row_at.end, 0., -20.).whole));
+        frame_log::shown(0., None);
+        frame(|| {
+            row_at = recorded(|| [50., 100.].into_iter().for_each(row));
+            stage(|s| s.retain_row(&mut row_at));
+            number = loom_replay_number();
+        });
+        frame_log::shown(0., None);
+        frame(|| assert!(loom_replay(number, row_at.start, row_at.end, 0., -20.).whole));
+        frame_log::shown(0., None);
+        assert_eq!(frame_log::system::lines(), [(3, 0), (1, 2), (5, 0), (1, 4)].map(|(recorded, replayed)| format!("[] measured=0 arranged=0 recorded={recorded} replayed={replayed} placed=0 unchanged")));
+        frame_log::system::open(false);
         reset();
     }
 

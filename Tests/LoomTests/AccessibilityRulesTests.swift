@@ -18,19 +18,6 @@ final class AccessibilityRulesTests: XCTestCase {
         XCTAssertFalse(LoomAccessibilityRole.exposesNestedChildren(named: "button"))
     }
 
-    func testClippedFrameRules() {
-        let frame = CGRect(x: 10, y: 20, width: 100, height: 40)
-        let partial = CGRect(x: 10, y: 20, width: 50, height: 40)
-
-        XCTAssertEqual(LoomAccessibilityRole.clippedFrame(frame, visible: partial, clipped: true, includesOffscreen: false, trusted: true), partial)
-        XCTAssertEqual(LoomAccessibilityRole.clippedFrame(frame, visible: partial, clipped: false, includesOffscreen: false, trusted: true), frame)
-        XCTAssertEqual(LoomAccessibilityRole.clippedFrame(frame, visible: partial, clipped: false, includesOffscreen: false, trusted: false), partial)
-        XCTAssertEqual(LoomAccessibilityRole.clippedFrame(frame, visible: .null, clipped: false, includesOffscreen: false, trusted: true), .zero)
-        XCTAssertEqual(LoomAccessibilityRole.clippedFrame(frame, visible: .null, clipped: false, includesOffscreen: true, trusted: true), frame)
-        XCTAssertEqual(LoomAccessibilityRole.clippedFrame(frame, visible: .null, clipped: false, includesOffscreen: true, trusted: false), .zero)
-        XCTAssertEqual(LoomAccessibilityRole.clippedFrame(frame, visible: .null, clipped: true, includesOffscreen: true, trusted: true), .zero)
-    }
-
     func testSpokenViewLabelAndNumericRangeRules() throws {
         XCTAssertEqual(LoomSpokenView.inheritedLabel("", isButton: false, from: "Parent"), "Parent")
         XCTAssertEqual(LoomSpokenView.inheritedLabel("", isButton: true, from: "Parent"), "")

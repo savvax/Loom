@@ -599,3 +599,63 @@ fn heading_labels<'a>(rows: impl Iterator<Item = (Option<u32>, &'a str, bool, bo
     }
     named
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    enum Item {
+        Text(&'static str),
+        Control(&'static str),
+        Other,
+    }
+    use Item::{Control, Other, Text};
+
+    fn read(items: &[Item]) -> Vec<String> {
+        let rows = items.iter().map(|item| match *item {
+            Text(label) => (None, label, false, true),
+            Control(label) => (None, label, true, false),
+            Other => (None, "", false, false),
+        });
+        let mut found: Vec<_> = heading_labels(rows).into_iter().collect();
+        found.sort();
+        found.into_iter().map(|(index, label)| format!("{index} {label}")).collect()
+    }
+
+    #[test]
+    fn controls_with_the_same_name_are_read_with_the_text_before_them() {
+        assert_eq!(
+            read(&[Text("Sound"), Control("Edit"), Text("Photos"), Control("Edit"), Text("Finish"), Control("Done")]),
+            ["1 Sound, Edit", "3 Photos, Edit"]
+        );
+        assert_eq!(read(&[Text("Sound"), Control("Edit"), Other, Control("Edit")]), ["1 Sound, Edit"]);
+    }
+
+    #[test]
+    fn only_the_text_directly_before_a_control_is_its_heading() {
+        assert_eq!(read(&[Text("Sound"), Control("Edit"), Control("Edit"), Control("Edit")]), ["1 Sound, Edit"]);
+        assert!(read(&[Control("Edit"), Text("Sound"), Other, Control("Edit")]).is_empty());
+    }
+
+    #[test]
+    fn a_heading_in_capitals_is_read_as_words() {
+        assert_eq!(
+            read(&[Text("SOUND AND HAPTICS"), Control("Edit"), Text("macOS 15"), Control("Edit"), Text("2"), Control("Edit")]),
+            ["1 Sound And Haptics, Edit", "3 macOS 15, Edit", "5 2, Edit"]
+        );
+    }
+
+    #[test]
+    fn controls_and_texts_without_words_are_left_out() {
+        assert!(read(&[Text("Sound"), Control(""), Text("Photos"), Control("")]).is_empty());
+        assert_eq!(read(&[Text(""), Control("Edit"), Other, Control("Edit"), Text("Photos"), Control("Edit")]), ["5 Photos, Edit"]);
+    }
+
+    #[test]
+    fn names_stay_as_they_are_when_no_heading_is_possible() {
+        assert!(read(&[]).is_empty());
+        assert!(read(&[Text("Sound"), Control("Edit")]).is_empty());
+        assert!(read(&[Control("Edit"), Control("Edit"), Other, Control("Edit")]).is_empty());
+        assert!(read(&[Control("Done"), Text("Sound"), Control("Edit")]).is_empty());
+    }
+}

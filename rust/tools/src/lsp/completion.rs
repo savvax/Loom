@@ -145,6 +145,10 @@ fn is_builtin(name: &str) -> bool {
     Builtin::named(name).is_some() || EachOp::named(name).is_some()
 }
 
+pub fn relative_module_path(path: &str) -> bool {
+    path.ends_with(".loom") && (path.starts_with("./") || path.starts_with("../"))
+}
+
 fn unique_items(pool: &mut Pool, partial: &str, locals: usize) -> Vec<Item> {
     let mut positions = std::collections::HashMap::with_capacity(pool.len());
     for i in 0..pool.len() {
@@ -939,10 +943,8 @@ impl Data<'_> {
     }
 
     fn module_path<'p>(&self, path: &'p str) -> Option<&'p str> {
-        let is_file =
-            path.ends_with(".loom") && (path.starts_with("./") || path.starts_with("../"));
         let is_known = path.starts_with("loom:") || self.modules.contains_key(path);
-        (path.len() <= 512 && (is_file || is_known)).then_some(path)
+        (path.len() <= 512 && (relative_module_path(path) || is_known)).then_some(path)
     }
 
     pub fn browser_modules(&self) -> Vec<Item> {

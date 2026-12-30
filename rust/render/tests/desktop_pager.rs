@@ -190,6 +190,87 @@ ScrollView(.horizontal, reveal: "tab-\(tab)", justify: .center) {{
     }
 }
 
+fn centred_strip(row: &str) -> Vec<u8> {
+    compiled(&format!(
+        r#"state tab = 0
+state height = 40
+on show(t) {{ tab = t }}
+on grow() {{ height = 60 }}
+VStack {{ ScrollView(.horizontal, reveal: "tab-\(tab)", justify: .center) {{
+    {row} {{ for i in range(20) key i {{ Media("\(i)").frame(width: 50).fillHeight().id("tab-\(i)") }} }}
+}}.fillWidth().frame(height: height) }}"#
+    ))
+}
+
+const ROWS: [&str; 2] = ["HStack(spacing: 0)", "List(.horizontal, spacing: 0)"];
+
+#[test]
+fn a_centred_strip_opens_at_its_revealed_child() {
+    for row in ROWS {
+        let document = centred_strip(row);
+        let mut screen = Screen::open(&document, square(), &[(SlotId(0), Input::Int(10))]);
+        for seconds in [0., 0.1, 1.] {
+            assert_eq!(screen.painted(seconds).get(&10), Some(&75.), "{row} {seconds}");
+        }
+        let mut screen = Screen::open(&document, square(), &[(SlotId(0), Input::Int(-1))]);
+        assert_eq!(screen.painted(1.).get(&0), Some(&0.), "{row}");
+        screen.send("show", &[Input::Int(10)]);
+        for seconds in [0., 0.1, 1.] {
+            assert_eq!(screen.painted(seconds).get(&10), Some(&75.), "{row} {seconds}");
+        }
+    }
+}
+
+#[test]
+fn a_centred_strip_laid_out_again_stays_where_it_is() {
+    for row in ROWS {
+        let document = centred_strip(row);
+        for scrolled in [0., 400.] {
+            let mut screen = Screen::open(&document, square(), &[(SlotId(0), Input::Int(10))]);
+            if scrolled != 0. {
+                let place = screen.places(0.)[&10];
+                screen.scroll(Point { x: 100., y: place[1] + place[3] / 2. }, scrolled, 0.);
+            }
+            let before = screen.painted(1.);
+            assert_eq!(before.get(&(10 - scrolled as i64 / 50)), Some(&75.), "{row} {scrolled}");
+            screen.send("grow", &[]);
+            for seconds in [0., 0.1, 1.] {
+                let places = screen.places(seconds);
+                assert!(places.values().all(|place| place[3] == 60.), "{row} {scrolled}");
+                let across: BTreeMap<_, _> = places.into_iter().map(|(name, place)| (name, place[0])).collect();
+                assert_eq!(across, before, "{row} {scrolled} {seconds}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_centred_strip_slides_once_from_where_it_was() {
+    for row in ROWS {
+        let document = centred_strip(row);
+        let mut screen = Screen::open(&document, square(), &[(SlotId(0), Input::Int(10))]);
+        screen.send("show", &[Input::Int(6)]);
+        assert_eq!(screen.painted(0.).get(&10), Some(&75.), "{row}");
+        let moving = screen.painted(0.1)[&8];
+        assert!((-24. ..=174.).contains(&moving), "{row} {moving}");
+        screen.send("grow", &[]);
+        let places = screen.places(0.);
+        assert!(places.values().all(|place| place[3] == 60.), "{row}");
+        assert_eq!(places[&8][0], moving, "{row}");
+        let rest = screen.painted(1.);
+        assert_eq!(rest.get(&6), Some(&75.), "{row}");
+        screen.send("show", &[Input::Int(6)]);
+        screen.send("grow", &[]);
+        screen.set(1, Input::Int(50));
+        for seconds in [0., 0.1, 1.] {
+            let places = screen.places(seconds);
+            assert!(places.values().all(|place| place[3] == 50.), "{row}");
+            let across: BTreeMap<_, _> = places.into_iter().map(|(name, place)| (name, place[0])).collect();
+            assert_eq!(across, rest, "{row} {seconds}");
+        }
+    }
+}
+
 #[test]
 fn a_slide_that_is_hidden_ends_at_its_place() {
     for (selection, modifier) in [("outer", ""), ("still", ".hidden(outer == 1)")] {

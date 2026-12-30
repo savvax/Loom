@@ -15,7 +15,7 @@ pub(super) struct Samples {
 }
 
 impl Samples {
-    pub fn push(&mut self, event: &TouchEvent, now: Instant) -> Option<f64> {
+    pub fn push(&mut self, event: &TouchEvent, now: Instant) -> Option<(f64, f32)> {
         if event.phase == TouchPhase::Started {
             self.points.clear();
             self.pan = None;
@@ -36,7 +36,7 @@ impl Samples {
         self.point(event.phase, event.position.y.into(), event.timestamp.map_or(now, |time| time.min(now)))
     }
 
-    pub fn pan(&mut self, event: &gpui::ScrollEvent, now: Instant) -> Option<f64> {
+    pub fn pan(&mut self, event: &gpui::ScrollEvent, now: Instant) -> Option<(f64, f32)> {
         if self.touches != 0 { return None; }
         let phase = event.touch_phase;
         if phase == TouchPhase::Started {
@@ -51,7 +51,7 @@ impl Samples {
         self.point(phase, y, now)
     }
 
-    fn point(&mut self, phase: TouchPhase, y: f32, mut time: Instant) -> Option<f64> {
+    fn point(&mut self, phase: TouchPhase, y: f32, mut time: Instant) -> Option<(f64, f32)> {
         if let Some(&(last, _)) = self.points.back() {
             time = time.max(last);
             if time - last > GAP { self.points.clear(); }
@@ -70,9 +70,10 @@ impl Samples {
             }
             TouchPhase::Ended => {
                 self.id = None;
-                if self.points.back()?.1 != y { return None; }
+                let dy = y - self.points.back()?.1;
                 let speed = -self.velocity()? as f32;
-                (speed.is_finite() && speed.abs() >= 50.).then_some(f64::from(speed.clamp(-8000., 8000.)))
+                (speed.is_finite() && speed.abs() >= 50. && dy.is_finite() && dy * speed <= 0.)
+                    .then_some((f64::from(speed.clamp(-8000., 8000.)), dy))
             }
             TouchPhase::Cancelled => {
                 self.id = None;
@@ -128,11 +129,14 @@ mod tests {
             input(0, Moved, 10, 59.);
             input(0, Moved, 20, 56.);
             input(0, Moved, 30, 51.);
-            assert_eq!(input(0, Ended, 30 + pause, 51.), (pause == 1).then_some(600.));
+            assert_eq!(input(0, Ended, 30 + pause, 51.), (pause == 1).then_some((600., 0.)));
         }
         input(1, Started, 0, 10.);
         input(1, Moved, 10, 70.);
-        assert!(input(1, Ended, 12, 80.).is_none());
+        assert_eq!(input(1, Ended, 12, 80.), Some((-6000., 10.)));
+        input(1, Started, 0, 10.);
+        input(1, Moved, 10, 70.);
+        assert!(input(1, Ended, 12, 68.).is_none());
         input(2, Started, 0, 10.);
         input(3, Started, 5, 10.);
         input(2, Moved, 10, 70.);
@@ -140,6 +144,6 @@ mod tests {
         assert!(input(3, Cancelled, 13, 70.).is_none());
         input(1, Started, 0, 10.);
         input(1, Moved, 10, 180.);
-        assert_eq!(input(1, Ended, 11, 180.), Some(-8000.));
+        assert_eq!(input(1, Ended, 11, 180.), Some((-8000., 0.)));
     }
 }

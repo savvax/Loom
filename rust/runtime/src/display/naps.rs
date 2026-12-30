@@ -117,7 +117,7 @@ impl PageLayout {
             still = widened(still, effects.map_or(0.0, |effects| effects.spread()));
             let keys = effects.and_then(|fx| fx.motions.as_ref()?.keyframes.as_ref());
             if let Some(keys) = keys.filter(|keys| keys.repeats()) {
-                still = self.cycle_bounds(e, still, keys);
+                still = joined(still, self.cycle_bounds(e, still, keys));
             } else if let Some(pose) = self.posed(e, node.frame) {
                 still = joined(still, around(pose.bounds(framed(still))));
             }
@@ -130,7 +130,8 @@ impl PageLayout {
         let frame = self.layer(e, self.layout.tree.n(e).frame);
         let turn = self.turn(e);
         let mut scale = turn.scale.map(f64::abs);
-        let mut offset = turn.offset.map(f64::abs);
+        let mut fixed = turn.offset;
+        let mut offset = [0.; 2];
         let mut rotates = turn.angle != 0.;
         let mut resize = 0.;
         let mut grow = self.effects.get(&e).and_then(|fx| fx.shadow).map_or(0., |shadow| {
@@ -142,8 +143,8 @@ impl PageLayout {
                 Channel::Scale => scale = [peak; 2],
                 Channel::ScaleX => scale[0] = peak,
                 Channel::ScaleY => scale[1] = peak,
-                Channel::X => offset[0] = peak,
-                Channel::Y => offset[1] = peak,
+                Channel::X => (fixed[0], offset[0]) = (0., peak),
+                Channel::Y => (fixed[1], offset[1]) = (0., peak),
                 Channel::Rotation => rotates = true,
                 Channel::Blur => grow += 3. * peak,
                 Channel::LineWidth => grow += peak,
@@ -170,15 +171,12 @@ impl PageLayout {
             let dy = radius[1] * scale[1] + offset[1] + resize;
             [center[1] - dy, center[1] + dy]
         };
-        joined(
-            still,
-            around(Frame {
-                x: lo_x,
-                y: lo_y,
-                width: (hi_x - lo_x).max(0.0),
-                height: (hi_y - lo_y).max(0.0),
-            }),
-        )
+        around(Frame {
+            x: lo_x + fixed[0],
+            y: lo_y + fixed[1],
+            width: (hi_x - lo_x).max(0.0),
+            height: (hi_y - lo_y).max(0.0),
+        })
     }
 
     pub(super) fn cycle_is_far(&self, e: u32, clip: Frame, origin: [f64; 2]) -> bool {
@@ -200,7 +198,8 @@ impl PageLayout {
         }
         let Some(fx) = self.effects.get(&e) else { return false };
         let Some(keys) = fx.motions.as_ref().and_then(|m| m.keyframes.as_ref()) else { return false };
-        let sides = if outside(reach.sides, clip, origin) {
+        let offset = self.turn(e).offset != [0.; 2];
+        let sides = if !offset && outside(reach.sides, clip, origin) {
             reach.sides
         } else {
             let Some(mut exact) = self.scene_sides(e, 0) else { return false };
@@ -216,7 +215,7 @@ impl PageLayout {
             if exact == NOWHERE {
                 return true;
             }
-            if !outside(exact, clip, origin) {
+            if !offset && !outside(exact, clip, origin) {
                 return false;
             }
             exact

@@ -19,6 +19,7 @@ const AFTER_HOLD: f32 = 200.;
 
 thread_local! {
     static GOT: RefCell<Vec<Got>> = RefCell::default();
+    static VELOCITY: Cell<(f64, f64)> = const { Cell::new((0., 0.)) };
     static LIFT_IS_TAKEN: Cell<bool> = const { Cell::new(false) };
     static NOTICED: Cell<usize> = const { Cell::new(0) };
 }
@@ -39,7 +40,8 @@ extern "C" fn started(touch: bool) {
     assert!(touch);
     got(Start);
 }
-extern "C" fn lifted() -> bool {
+extern "C" fn lifted(x: f64, y: f64) -> bool {
+    VELOCITY.set((x, y));
     got(Lift);
     LIFT_IS_TAKEN.get()
 }
@@ -235,4 +237,198 @@ fn a_flick_that_the_screen_carries_on_gets_no_glide_of_gpui() {
     for _ in 0..600 {
         assert_eq!(screen.frame(), []);
     }
+}
+
+impl Screen {
+    fn scroll_event(&mut self, delta: ScrollDelta, touch_phase: TouchPhase) -> Vec<Got> {
+        let event = ScrollEvent {
+            position: gpui::point(px(100.), px(50.)),
+            delta,
+            touch_phase,
+            ..Default::default()
+        };
+        self.cx.update_window(self.handle, |_, window, cx| window.dispatch_event(PlatformInput::Scroll(event), cx)).unwrap();
+        GOT.take()
+    }
+
+    fn trackpad_move(&mut self, dy: f32, times: usize) -> Vec<Got> {
+        let mut seen = Vec::new();
+        for _ in 0..times {
+            self.wait(8);
+            seen.extend(self.scroll_event(ScrollDelta::Pixels(gpui::point(px(0.), px(dy))), Moved));
+        }
+        self.wait(8);
+        seen
+    }
+
+    fn trackpad_lift(&mut self) -> Vec<Got> {
+        self.scroll_event(ScrollDelta::Pixels(gpui::point(px(0.), px(0.))), Ended)
+    }
+
+    fn trackpad_flick(&mut self, dy: f32) -> Vec<Got> {
+        let mut seen = self.trackpad_move(dy, 12);
+        seen.extend(self.trackpad_lift());
+        seen
+    }
+
+    fn run_frames(&mut self, frames: usize) -> Vec<Got> {
+        let mut seen = Vec::new();
+        for _ in 0..frames {
+            seen.extend(self.frame());
+        }
+        seen
+    }
+}
+
+fn glide_travel(events: &[Got]) -> f32 {
+    events.iter().filter_map(|event| match *event {
+        Glide(dy) => Some(dy),
+        _ => None,
+    }).sum()
+}
+
+#[test]
+fn a_fast_lift_carries_velocity_to_the_edge_and_a_still_lift_does_not() {
+    let _guard = media::tests::exclusive();
+    for synthetic in [false, true] {
+        let mut screen = Screen::open();
+        GLIDES_AFTER_LIFT.set(Some(synthetic));
+        LIFT_IS_TAKEN.set(true);
+        assert_eq!(screen.trackpad_flick(-16.).last(), Some(&Lift));
+        let (x, y) = VELOCITY.get();
+        assert_eq!(x, 0.);
+        assert!(y > 1000., "{y}");
+        assert_eq!(screen.run_frames(20), []);
+        screen.trackpad_move(-16., 12);
+        screen.wait(100);
+        assert_eq!(screen.trackpad_lift(), [Lift]);
+        assert_eq!(VELOCITY.get(), (0., 0.));
+        assert_eq!(screen.run_frames(20), []);
+        LIFT_IS_TAKEN.set(false);
+        screen.trackpad_flick(-16.);
+        if synthetic {
+            assert!(glide_travel(&screen.run_frames(2)) < 0.);
+        } else {
+            assert_eq!(screen.run_frames(2), []);
+            assert_eq!(screen.trackpad_move(-4., 1), [Glide(-4.)]);
+        }
+    }
+}
+
+#[test]
+fn a_wheel_does_not_glide() {
+    let _guard = media::tests::exclusive();
+    let mut screen = Screen::open();
+    GLIDES_AFTER_LIFT.set(Some(true));
+    let mut scrolled = 0.;
+    for _ in 0..5 {
+        screen.wait(16);
+        for event in screen.scroll_event(ScrollDelta::Lines(gpui::point(0., -1.)), Moved) {
+            if let Scroll(dy) = event {
+                scrolled += dy;
+            }
+        }
+    }
+    assert_eq!(scrolled, -200.);
+    assert_eq!(screen.run_frames(90), []);
+    let moved = screen.trackpad_move(-16., 12);
+    assert_eq!(moved.iter().filter(|e| matches!(e, Scroll(dy) if *dy == -16.)).count(), 12);
+    assert_eq!(screen.run_frames(90), []);
+    assert_eq!(screen.trackpad_lift(), [Lift]);
+    assert_eq!(screen.run_frames(90), []);
+}
+
+#[test]
+fn a_trackpad_glide_that_is_caught_or_turned_stays_there() {
+    let _guard = media::tests::exclusive();
+    let mut screen = Screen::open();
+    GLIDES_AFTER_LIFT.set(Some(true));
+    assert_eq!(screen.trackpad_flick(-32.).last(), Some(&Lift));
+    let first = screen.run_frames(6);
+    assert!(glide_travel(&first) < -200., "{first:?}");
+    let click = MouseDownEvent {
+        button: MouseButton::Left,
+        position: gpui::point(px(100.), px(50.)),
+        click_count: 1,
+        ..Default::default()
+    };
+    screen.cx.update_window(screen.handle, |_, window, cx| window.dispatch_event(PlatformInput::MouseDown(click), cx)).unwrap();
+    assert_eq!(GOT.take(), [Glide(0.), Mouse(1)]);
+    assert_eq!(screen.run_frames(90), []);
+    assert_eq!(screen.trackpad_flick(-32.).last(), Some(&Lift));
+    assert!(glide_travel(&screen.run_frames(6)) < -200.);
+    let turned = screen.trackpad_move(4., 6);
+    assert_eq!(turned, [Glide(0.), Scroll(4.), Scroll(4.), Scroll(4.), Scroll(4.), Scroll(4.), Scroll(4.)]);
+    assert_eq!(screen.trackpad_lift(), [Lift]);
+    let reverse = screen.run_frames(90);
+    assert!(glide_travel(&reverse) > 50., "{reverse:?}");
+    assert_eq!(reverse.last(), Some(&Glide(0.)));
+}
+
+#[test]
+fn a_trackpad_flick_tells_the_screen_its_momentum_and_its_end() {
+    let _guard = media::tests::exclusive();
+    let mut screen = Screen::open();
+    GLIDES_AFTER_LIFT.set(Some(true));
+    let initial = screen.trackpad_flick(-16.);
+    assert_eq!(initial.iter().filter(|e| **e == Lift).count(), 1);
+    let glided = screen.run_frames(90);
+    let steps = glided.iter().filter(|e| matches!(e, Glide(dy) if *dy < 0.)).count();
+    assert!(steps > 20, "{glided:?}");
+    assert_eq!(glided.last(), Some(&Glide(0.)));
+    assert_eq!(screen.run_frames(10), []);
+}
+
+#[test]
+fn a_finger_ends_a_trackpad_glide_that_runs() {
+    let _guard = media::tests::exclusive();
+    for touches in [false, true] {
+        let mut screen = Screen::open();
+        GLIDES_AFTER_LIFT.set(Some(true));
+        assert_eq!(screen.trackpad_flick(-16.).last(), Some(&Lift));
+        if touches {
+            assert_eq!(screen.touch(Started, 100., 100.), [Glide(0.), Finger(0, 100.)]);
+        }
+        let glided = screen.run_frames(30);
+        assert_eq!(glide_travel(&glided) < -50., !touches, "touches={touches} {glided:?}");
+    }
+}
+
+#[test]
+fn a_trackpad_glide_stops_on_key_wheel_cancel_resize_and_taken_lift() {
+    let _guard = media::tests::exclusive();
+    let mut screen = Screen::open();
+    GLIDES_AFTER_LIFT.set(Some(true));
+
+    screen.trackpad_flick(-32.);
+    assert!(glide_travel(&screen.run_frames(2)) < 0.);
+    let press = KeyDownEvent { keystroke: Keystroke::parse("a").unwrap(), is_held: false, prefer_character_input: false };
+    screen.cx.update_window(screen.handle, |_, window, cx| window.dispatch_event(PlatformInput::KeyDown(press), cx)).unwrap();
+    assert!(GOT.take().contains(&Glide(0.)));
+    assert_eq!(screen.run_frames(10), []);
+
+    screen.trackpad_flick(-32.);
+    assert!(glide_travel(&screen.run_frames(2)) < 0.);
+    assert_eq!(screen.scroll_event(ScrollDelta::Lines(gpui::point(0., -1.)), Moved), [Glide(0.), Scroll(-40.)]);
+    assert_eq!(screen.run_frames(10), []);
+
+    screen.trackpad_flick(-32.);
+    assert!(glide_travel(&screen.run_frames(2)) < 0.);
+    assert_eq!(screen.scroll_event(ScrollDelta::Pixels(gpui::point(px(0.), px(0.))), Cancelled), [Glide(0.)]);
+    assert_eq!(screen.run_frames(10), []);
+
+    screen.trackpad_flick(-32.);
+    assert!(glide_travel(&screen.run_frames(2)) < 0.);
+    screen.cx.platform().window(screen.handle).unwrap().simulate_resize(size(px(520.), px(360.)));
+    assert_eq!(GOT.take(), [Glide(0.)]);
+    assert_eq!(screen.run_frames(10), []);
+
+    LIFT_IS_TAKEN.set(true);
+    assert_eq!(screen.trackpad_flick(-32.).last(), Some(&Lift));
+    assert_eq!(screen.run_frames(10), []);
+    LIFT_IS_TAKEN.set(false);
+
+    GLIDES_AFTER_LIFT.set(Some(false));
+    assert_eq!(screen.trackpad_flick(-32.).last(), Some(&Lift));
+    assert_eq!(screen.run_frames(10), []);
 }

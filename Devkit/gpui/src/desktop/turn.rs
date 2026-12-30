@@ -113,18 +113,20 @@ impl Turned {
         self.reach
     }
 
-    pub fn paint(&self, window: &mut Window) {
+    pub fn paint_at(&self, by: gpui::Point<Pixels>, window: &mut Window) {
         let scale = window.scale_factor();
-        let Some(area) = area(self.bounds().dilate(px(1. / scale)), scale) else { return };
-        let mut params = if self.place.is_flat() {
+        let place = self.place.moved(by.x.into(), by.y.into());
+        let Some(area) = area((self.bounds() + by).dilate(px(1. / scale)), scale) else { return };
+        let mut params = if place.is_flat() {
             let [w, h] = self.picture.texture.size.map(|side| side as f32);
-            let Some(back) = self.place.flat.post_scale(scale, scale).invert().map(|t| t.post_scale(1. / w, 1. / h)) else { return };
+            let Some(back) = place.flat.post_scale(scale, scale).invert().map(|t| t.post_scale(1. / w, 1. / h)) else { return };
             vec![back.sx, back.kx, back.tx, self.clips.len() as f32, back.ky, back.sy, back.ty, self.opacity, 0., 0., 0., 0.]
         } else {
-            let Some([across, down, depth]) = self.place.back(scale, self.picture.texture.size.map(|side| side as f32)) else { return };
+            let Some([across, down, depth]) = place.back(scale, self.picture.texture.size.map(|side| side as f32)) else { return };
             [(across, self.clips.len() as f32), (down, self.opacity), (depth, 1.)].iter().flat_map(|([x, y, z], last)| [*x, *y, *z, *last]).collect()
         };
         for (clip, radii) in &self.clips {
+            let clip = *clip + by;
             params.extend([clip.left(), clip.top(), clip.right(), clip.bottom()].map(|edge| f32::from(edge) * scale));
             params.extend(radii.map(|radius| radius * scale));
         }

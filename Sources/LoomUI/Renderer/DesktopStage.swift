@@ -342,6 +342,7 @@ extension Screen: LoomViewSurface {
     }
 
     public func closeSwipedRow() {
+        guard painter.swipes.tracks || !painter.swipes.isEmpty else { return }
         closeSwipe()
         loom_host_redraw()
     }
@@ -683,13 +684,8 @@ extension Screen: LoomViewSurface {
         images.hostUsesDeclaredNames = true
         images.hostLoads = { [weak self] name, size, mode in self?.images.hostHandles(name) != true ? false : self?.hostingView.flatMap { DesktopStage.holding($0)?.loads(name, size, mode: mode, of: $0) } ?? false }
         painter.mountEmoji = { [weak self] items, element, origin, ink in
-            guard let view = self?.hostingView else { return nil }
-            let emoji = view.mountEmoji(items, of: element, at: origin, tint: ink.map { LoomColor.loomSRGB(red: $0.r, green: $0.g, blue: $0.b, alpha: $0.a) })
-            return { [weak view, weak emoji] in
-                guard let view, let emoji else { return [] }
-                view.keepEmoji(emoji)
-                return DesktopStage.pictures(of: emoji)
-            }
+            guard let view = self?.hostingView else { return [] }
+            return DesktopStage.pictures(of: view.mountEmoji(items, of: element, at: origin, tint: ink.map { LoomColor.loomSRGB(red: $0.r, green: $0.g, blue: $0.b, alpha: $0.a) }))
         }
         emitted = { [weak self, weak view] name, arguments in
             guard let self, let view else { return false }
@@ -904,6 +900,7 @@ public final class DesktopStage: LoomWindowSystem {
         private var arrivals: LoomSourceImageState<LoomPixelImage>
         private var fade: LoomContentSwap<Picture>?
         var request: LoomImageRequest?
+        var isRequesting = true
         private(set) var answered: Int?
         var turn = 0
         var isOwed: Bool { answered == nil && request != nil && Loaded.clock - asked < DesktopStage.picturePatience }
@@ -918,6 +915,7 @@ public final class DesktopStage: LoomWindowSystem {
         deinit { request?.cancel() }
 
         func show(_ image: LoomPixelImage?, animated: Bool) {
+            defer { if !isRequesting { loom_host_page_registered_image_changed(); loom_host_redraw() } }
             answered = turn
             guard let animated = arrivals.accept(hasImage: image != nil, animated: animated) else { return }
             let older = shown
@@ -1429,7 +1427,7 @@ public final class DesktopStage: LoomWindowSystem {
         }
         followText()
         LoomView.updateWaiting()
-        for view in order where view.followsScroll && (view.surface as? Screen)?.hostedPage?.advanceSlots(at: time) == true { view.mountMedia() }
+        for view in order where view.followsScroll && (view.surface as? Screen)?.hostedPage?.advanceSlots(at: time) == true { view.mountMedia(collecting: true) }
         for view in order where view.runtime.hasPagers && !view.subviews.isEmpty {
             guard let page = view.surface as? Screen, !page.drawsRustPage else { continue }
             page.stepSlides(at: time, pagers: true)
@@ -1729,6 +1727,7 @@ public final class DesktopStage: LoomWindowSystem {
                 (track.clock, track.layer, track.view, track.time, track.property) = (pageClock, layer, UInt64(UInt(bitPattern: id)), LoomHostMotion.latest, property)
                 (track.left, track.top, track.width, track.height, track.first, track.end) = (clip.minX, clip.minY, clip.width, clip.height, first, placed.count)
                 (track.target, track.base, track.gripLeft) = (target, base, frame.minX)
+                if property == 0 { track.speed = view.sectionSpeed ?? 0 }
                 if property == 1, let modal = view.superview as? LoomModalView, modal.containerView === view, modal.style.sheet == .bottom { track.gripWidth = frame.width }
                 if finger, let drag {
                     (track.active, track.full, track.rtl, track.inverted) = (drag.active == id, drag.full, LoomNavigationStage.rightToLeft, LoomSwipeInput.isInverted)
@@ -2011,16 +2010,11 @@ public final class DesktopStage: LoomWindowSystem {
         requests += 1
         let entry = Loaded(source, name: name, size: size, scale: scale, identity: identity, number: requests, lent: lent?.value)
         (entry.turn, loaded[asked]) = (turn, entry)
-        var loading = true
-        defer { loading = false }
         entry.request = source.loadImage(name, size: size, scale: scale, options: options) { [weak entry] image, animated in
-            let show = {
-                guard let entry else { return }
-                entry.show(image, animated: animated)
-                if !loading { loom_host_page_registered_image_changed(); loom_host_redraw() }
-            }
+            let show: () -> Void = { entry?.show(image, animated: animated) }
             if Thread.isMainThread { show() } else { DispatchQueue.main.async(execute: show) }
         }
+        entry.isRequesting = false
         return entry
     }
 

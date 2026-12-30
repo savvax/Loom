@@ -1,16 +1,17 @@
 use super::{
-    loom_modal_delays_close, loom_modal_events, loom_modal_placement, loom_modal_presentation,
+    loom_modal_delays_close, loom_modal_events, loom_modal_presentation, loom_modal_motion, loom_modal_retarget, loom_modal_run,
+    loom_modal_run_finish, loom_modal_run_play,
     loom_modal_source, loom_modal_visibility,
 };
 
 #[test]
 fn a_passive_modal_has_no_effect_no_content_below_and_takes_no_mouse() {
-    let passive = loom_modal_presentation(true, true, true, true, false);
+    let passive = loom_modal_presentation(true, true, true, true, false, false);
     assert!(!passive.visual_effect);
     assert!(!passive.content_below);
     assert!(!passive.redirects_mouse);
     assert!(!passive.releases_pointer_lock);
-    let active = loom_modal_presentation(true, true, true, false, false);
+    let active = loom_modal_presentation(true, true, true, false, false, false);
     assert!(active.visual_effect);
     assert!(active.content_below);
     assert!(active.redirects_mouse);
@@ -19,8 +20,8 @@ fn a_passive_modal_has_no_effect_no_content_below_and_takes_no_mouse() {
 
 #[test]
 fn a_modal_blocks_scroll_unless_it_redirects_and_input_unless_closing_or_passive() {
-    assert!(loom_modal_presentation(false, false, false, false, false).blocks_scroll);
-    assert!(!loom_modal_presentation(false, false, true, false, false).blocks_scroll);
+    assert!(loom_modal_presentation(false, false, false, false, false, false).blocks_scroll);
+    assert!(!loom_modal_presentation(false, false, true, false, false, false).blocks_scroll);
     assert!(loom_modal_visibility(false, false, false, false).blocks_input);
     assert!(!loom_modal_visibility(false, true, false, false).blocks_input);
     assert!(!loom_modal_visibility(false, false, true, false).blocks_input);
@@ -28,14 +29,10 @@ fn a_modal_blocks_scroll_unless_it_redirects_and_input_unless_closing_or_passive
 
 #[test]
 fn a_full_screen_modal_is_not_repositioned_and_a_sheet_only_without_content_below() {
-    assert!(!loom_modal_placement(true, false, false).reposition);
-    assert!(loom_modal_placement(true, false, false).full_screen);
-    assert!(loom_modal_placement(false, false, true).reposition);
-    assert!(!loom_modal_placement(false, false, true).full_screen);
-    assert!(!loom_modal_placement(false, true, true).reposition);
-    assert!(!loom_modal_placement(false, true, true).full_screen);
-    assert!(!loom_modal_placement(false, false, false).reposition);
-    assert!(!loom_modal_placement(false, false, false).full_screen);
+    assert!(!loom_modal_presentation(false, false, false, false, true, false).repositions);
+    assert!(loom_modal_presentation(false, false, false, false, false, true).repositions);
+    assert!(!loom_modal_presentation(false, true, false, false, false, true).repositions);
+    assert!(!loom_modal_presentation(false, false, false, false, false, false).repositions);
 }
 
 #[test]
@@ -110,13 +107,31 @@ fn after_a_morph_the_source_view_is_held_before_the_region() {
 
 #[test]
 fn a_modal_strips_its_border_full_screen_or_over_content_and_accepts_chrome_or_content() {
-    assert!(loom_modal_presentation(false, false, false, false, true).strip_border);
-    assert!(loom_modal_presentation(false, true, false, false, false).strip_border);
-    assert!(!loom_modal_presentation(false, false, false, false, false).strip_border);
-    assert!(loom_modal_presentation(false, false, false, false, false).accepts_chrome);
-    assert!(loom_modal_presentation(false, false, true, false, false).accepts_content);
-    assert!(!loom_modal_presentation(false, false, true, false, false).accepts_chrome);
+    assert!(loom_modal_presentation(false, false, false, false, true, false).strip_border);
+    assert!(loom_modal_presentation(false, true, false, false, false, false).strip_border);
+    assert!(!loom_modal_presentation(false, false, false, false, false, false).strip_border);
+    assert!(loom_modal_presentation(false, false, false, false, false, false).accepts_chrome);
+    assert!(loom_modal_presentation(false, false, true, false, false, false).accepts_content);
+    assert!(!loom_modal_presentation(false, false, true, false, false, false).accepts_chrome);
     assert!(loom_modal_visibility(true, false, false, false).presented);
     assert!(!loom_modal_visibility(true, true, false, false).presented);
     assert!(!loom_modal_visibility(false, false, false, false).presented);
+}
+
+#[test]
+fn only_the_animation_in_play_ends_an_opening_and_only_an_opening_is_retargeted() {
+    let control = loom_motion::Rect::new(10., 20., 40., 30.);
+    let modal = loom_motion::Rect::new(100., 50., 300., 400.);
+    let next = loom_motion::Rect::new(110., 70., 280., 360.);
+    let mut run = loom_modal_run(true, false);
+    assert!(loom_modal_retarget(run, next, 0., 0., 1.).duration < 0.);
+    loom_modal_run_play(&mut run, loom_modal_motion(control, modal, true, modal), 1.);
+    assert!(loom_modal_retarget(run, modal, 0.1, 0., 1.).duration < 0.);
+    assert!(loom_modal_retarget(run, next, 0.1, 0., 1.).duration > 0.);
+    let stale = loom_modal_run_finish(&mut run, 0, false);
+    assert!(stale.outdated && !stale.restore);
+    let ended = loom_modal_run_finish(&mut run, 1, false);
+    assert!(!ended.outdated && ended.restore && ended.show && ended.remove);
+    assert!(loom_modal_retarget(run, next, 0.1, 0., 1.).duration < 0.);
+    assert!(!loom_modal_run_finish(&mut run, 1, true).restore);
 }

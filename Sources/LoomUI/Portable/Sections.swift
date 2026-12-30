@@ -95,9 +95,7 @@ public final class LoomSections {
         }
     }
 
-    func pageFrame(_ index: Int) -> CGRect {
-        pages.frame(of: index, size: bounds.size, rightToLeft: rightToLeft)
-    }
+    func pageFrame(_ index: Int) -> CGRect { pages.frame(of: index, size: bounds.size, rightToLeft: rightToLeft) }
 
     private func layoutPages() {
         for index in pages.order where pages.placement(of: index) == .page { host.show(index, in: pageFrame(index)) }
@@ -152,7 +150,7 @@ public final class LoomSections {
         layoutPages()
     }
 
-    private func settle(to target: Int, animated: Bool) {
+    private func settle(to target: Int, animated: Bool, speed: Double = 0) {
         let current = pages.beginSettle()
         layoutPages()
         if pages.select(target) {
@@ -170,6 +168,7 @@ public final class LoomSections {
             guard let self, self.pages.generation == current else { return }
             self.pages.others.forEach(self.detach)
         }
+        host.releaseSpeed = speed
         LoomLayerTransaction.begin()
         if !host.hasContent(target) { LoomLayerTransaction.onCompletion { finish(true) } }
         for i in pages.order where i != target { host.move(i, to: pageFrame(i).origin) }
@@ -198,7 +197,7 @@ public final class LoomSections {
             if target != selectedIndex, let requestSelection {
                 requestSelection(target)
             } else {
-                settle(to: target, animated: true)
+                settle(to: target, animated: true, speed: velocity)
             }
         }
         return consumed
@@ -220,10 +219,9 @@ extension LoomSections {
     final class Host {
         var contents: [LoomPlatformView?]
         var explicitRightToLeft: Bool?
+        var releaseSpeed = 0.0
 
-        init(_ contents: [LoomPlatformView?]) {
-            self.contents = contents
-        }
+        init(_ contents: [LoomPlatformView?]) { self.contents = contents }
 
         func hasContent(_ index: Int) -> Bool { contents[index] != nil }
 

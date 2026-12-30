@@ -308,3 +308,14 @@ fn unmatched_brackets_keep_later_spoilers_hidden() {
         }
     }
 }
+
+#[test]
+fn rich_markdown_keeps_every_script() {
+    let parsed =
+        rich("**Привет** 👍🏽 [今日 `é`](https://example.org/страница) e\u{301} *שלום*").unwrap();
+    assert_eq!(
+        parsed.text.as_bytes(),
+        "Привет 👍🏽 今日 é e\u{301} שלום".as_bytes()
+    );
+    assert_eq!(parsed.links, ["https://example.org/страница"]);
+}

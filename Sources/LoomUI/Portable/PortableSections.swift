@@ -22,7 +22,7 @@ extension LoomSections.Host {
         guard from != origin else { completion?(true); return }
         let spring = LoomAnimationTiming(kind: .spring(mass: 3, stiffness: 1000, damping: 500, springDuration: 0.5), duration: LoomSections.settleDuration, delay: 0)
         content.slide(from: CGPoint(x: from.x - origin.x, y: from.y - origin.y), spring, completion: completion)
-        if from.y == origin.y { content.retainSectionSlide() }
+        if from.y == origin.y { content.sectionSpeed = releaseSpeed }
     }
 
     func preservePositionAnimation(from previous: LoomHostView?, to content: LoomHostView, placement: SectionPages.Placement) {

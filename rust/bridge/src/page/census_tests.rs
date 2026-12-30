@@ -1,8 +1,8 @@
-use super::{motion_tests::test_document, pointer_tests::{Host, Pointer, at}, style::pointers};
+use super::{LivePage, PageHandle, find, frame::Writer, pointer_tests::Host, queries, state_tests::PointerPage};
 use loom_runtime::{
     layout::tree::Kind,
-    model::{Trust, Value},
-    session::{HostRows, Input},
+    model::SlotId,
+    session::{Event, HostRows, Input},
 };
 
 const HOVER_COLOR: u8 = 1;
@@ -12,69 +12,177 @@ const SELECTABLE: u8 = 8;
 const TEXT_ACTIONS: u8 = 16;
 
 struct Page {
-    view: Pointer,
+    host: PointerPage,
     list: Option<u32>,
+    revision: Option<i64>,
+    flags: u8,
+}
+
+fn u32_field(bytes: &mut &[u8]) -> u32 {
+    u32::from_le_bytes(bytes.split_off(..4).unwrap().try_into().unwrap())
 }
 
 impl Page {
     fn open(source: &str) -> Self {
-        let view = Pointer::load(test_document(source), Trust::App, 300., 4000.);
-        let mut page = Self { view, list: None };
-        let session = page.view.page.session();
-        page.list = session.instances().iter().find(|item| session.lazy_rows(item.identity).is_some()).map(|item| item.node.0);
+        let host = PointerPage::at_size(source, 0, [300, 4000], 1., 0);
+        let mut page = Self { host, list: None, revision: None, flags: 0 };
+        page.list = page.with(|view| {
+            let session = view.page.session();
+            session.instances().iter().find(|item| session.lazy_rows(item.identity).is_some()).map(|item| item.node.0)
+        });
         if page.list.is_some() {
             page.realize(&[]);
         }
         page
     }
 
+    fn with<T>(&self, work: impl FnOnce(&mut LivePage) -> T) -> T {
+        let handle = find::<PageHandle>(self.host.0).unwrap();
+        let mut guard = handle.lock().unwrap();
+        work(guard.as_mut().unwrap())
+    }
+
     fn realize(&mut self, rows: &[u32]) {
         let rows = HostRows::sparse(self.list.unwrap(), rows.to_vec()).unwrap();
-        self.view.page.set_host_rows(vec![rows]);
-        self.view.page.step(&[], &[], self.view.surface, &mut Host).unwrap();
+        self.with(|view| {
+            view.page.set_host_rows(vec![rows]);
+            view.page.step(&[], &[], view.surface, &mut Host).unwrap();
+        });
     }
 
     fn set(&mut self, name: &str, value: Input<'_>) {
-        let session = self.view.page.session();
-        let slot = session.document().slots.iter().position(|slot| session.values().string(slot.name).unwrap() == name).unwrap();
-        self.view.set(slot as u32, value);
+        self.with(|view| {
+            let session = view.page.session();
+            let slot = session.document().slots.iter().position(|slot| session.values().string(slot.name).unwrap() == name).unwrap();
+            view.page.step(&[Event::Set(SlotId(slot as u32), value)], &[], view.surface, &mut Host).unwrap();
+        });
     }
 
     fn turn(&mut self, names: &[&str], on: bool) {
         names.iter().for_each(|name| self.set(name, Input::Bool(on)));
     }
 
-    fn has_markup(&self, instance: usize) -> bool {
-        const MARKDOWN: u16 = 67;
-        const SPANS: u16 = 125;
-        let session = self.view.page.session();
-        let props = session.instances()[instance].properties.slice(session.properties()).unwrap_or_default();
-        let last = |key| props.iter().rev().find(|prop| prop.key == key).map_or(Value::Null, |prop| prop.value);
-        last(SPANS) != Value::Null || !matches!(last(MARKDOWN), Value::Null | Value::Bool(false))
+    fn read(&mut self, command: &str) -> Vec<u8> {
+        let since = self.revision.map_or(Input::Null, Input::Int);
+        let bytes = queries::query(self.host.0, &[Input::Text(command), since]).unwrap();
+        let revision = i64::from_le_bytes(bytes[16..24].try_into().unwrap());
+        if self.revision == Some(revision) { assert_eq!(bytes.len(), 24); }
+        self.revision = Some(revision);
+        bytes
+    }
+
+    fn tree<'a>(&self, packet: &'a [u8]) -> &'a [u8] {
+        let mut bytes = &packet[25..];
+        let count = u32_field(&mut bytes) as usize;
+        assert!(count > 0);
+        for index in 0..count {
+            let flags = bytes.split_off(..13).unwrap()[12];
+            if flags & 16 != 0 { bytes = &bytes[8..]; }
+            if flags & 1 != 0 {
+                self.with(|view| {
+                    let session = view.page.session();
+                    let mut key = Writer(Vec::new());
+                    key.value(session.values(), session.instances()[index].row_key.unwrap(), 0).unwrap();
+                    bytes = bytes.strip_prefix(key.0.as_slice()).unwrap();
+                });
+            }
+            if flags & 4 != 0 {
+                let rows = u32_field(&mut bytes) as usize;
+                bytes = &bytes[4 * rows..];
+            }
+        }
+        bytes
     }
 
     fn census(&mut self) -> u8 {
-        let mut census = 0;
-        for instance in 0..self.view.page.session().instances().len() {
-            let kind = self.view.page.session().instances()[instance].kind;
-            let (mut hover, mut cursor, mut actions, mut selectable) = (false, false, false, false);
-            if let Ok(frame) = self.view.page.control_frame(instance as u32) {
-                let middle = at(frame.x + frame.width / 2., frame.y + frame.height / 2.);
-                self.view.page.hit_target(middle, |found, target| {
-                    if found as usize == instance {
-                        (hover, cursor) = (target.hover_color, target.cursor.is_some());
-                        (actions, selectable) = (target.on_text_action.is_some(), target.selectable);
-                    }
-                    false
-                }).unwrap();
-            }
-            census |= pointers(kind, hover, cursor, actions, self.has_markup(instance), selectable);
+        let bytes = self.read("hostElements");
+        if bytes.len() > 24 {
+            let (flags, root) = self.tree(&bytes).split_first().unwrap();
+            assert!(root.len() >= 4);
+            self.flags = *flags;
         }
-        census
+        self.flags
     }
 
     fn built(&self) -> Vec<u32> {
-        self.view.page.session().instances().iter().filter_map(|item| item.row_index).collect()
+        self.with(|view| view.page.session().instances().iter().filter_map(|item| item.row_index).collect())
+    }
+}
+
+#[test]
+fn the_host_receives_the_census_before_a_fresh_or_kept_root() {
+    let source = r#"
+        state pick = false
+        VStack {
+            for i in range(2) {
+                Text("row \(i)").cursor(i == 1 ? "crosshair" : "").selectable(i == 0 && pick)
+            }
+        }
+    "#;
+    let (mut full, mut host) = (Page::open(source), Page::open(source));
+    for (pick, expected) in [(None, CURSOR), (Some(true), CURSOR | SELECTABLE), (Some(false), CURSOR)] {
+        if let Some(on) = pick {
+            full.turn(&["pick"], on);
+            host.turn(&["pick"], on);
+        }
+        let placed = full.read("elements");
+        let hosted = host.read("hostElements");
+        assert!(host.with(|view| view.projection.is_some()));
+        let mut a = full.tree(&placed);
+        let (&census, mut b) = host.tree(&hosted).split_first().unwrap();
+        assert_eq!(census, expected);
+        let count = u32::from_le_bytes(placed[25..29].try_into().unwrap());
+        assert_eq!(placed[24..29], hosted[24..29]);
+        let mut fresh = 0;
+        let mut kept_texts = Vec::new();
+        for index in 0..count {
+            let parent = u32_field(&mut a);
+            if index == 0 {
+                assert_eq!(parent, 0);
+            } else {
+                assert!(parent < index);
+                assert_eq!(u32_field(&mut b), parent);
+            }
+            let node = u32_field(&mut a);
+            assert_eq!(u32_field(&mut b), node);
+            if index == 0 { assert_eq!(node == u32::MAX, pick.is_some()); }
+            if host.with(|view| view.page.session().instances()[index as usize].kind == Kind::Text as u8) {
+                kept_texts.push(node == u32::MAX);
+            }
+            if node == u32::MAX { continue; }
+            fresh += 1;
+            assert_eq!(a[0], b[0]);
+            a = &a[38..];
+            b = &b[1..];
+            let length = u32_field(&mut a);
+            assert_eq!(u32_field(&mut b), length);
+            assert_eq!(a.split_off(..length as usize).unwrap(), b.split_off(..length as usize).unwrap());
+        }
+        assert!(a.is_empty() && b.is_empty());
+        assert_eq!(kept_texts, [false, pick.is_some()]);
+        assert!(fresh > 0);
+        assert_eq!(placed.len() - hosted.len(), 37 * fresh + 3);
+        assert_eq!(host.read("hostElements").len(), 24);
+        assert_eq!(full.read("elements").len(), 24);
+    }
+}
+
+#[test]
+fn the_census_uses_inspected_styles_even_when_nothing_can_be_hit() {
+    for (source, expected) in [
+        (r#"Text("hidden").selectable().cursor("custom").hidden()"#, SELECTABLE | CURSOR),
+        (r##"Text("clear").hoverColor("#00000000").frame(width: 0, height: 0)"##, HOVER_COLOR),
+        (r#"Rect().hoverColor("none").cursor("")"#, 0),
+        (r#"Rect().cursor(false)"#, CURSOR),
+        (r#"Rect().cursor(0)"#, CURSOR),
+        (r#"Text("plain").markdown("")"#, 0),
+        (r#"Text("plain").markdown(["weight": ""])"#, 0),
+        (r#"Text("link").markdown(["weight": "", "links": true])"#, MARKUP),
+        (r#"Text("default").markdown(["links": false])"#, MARKUP),
+        (r#"Text(spans: [])"#, MARKUP),
+        (r#"Text("disabled").disabled().onTextAction {}"#, TEXT_ACTIONS),
+    ] {
+        assert_eq!(Page::open(source).census(), expected, "{source}");
     }
 }
 
@@ -148,8 +256,7 @@ fn spans_and_a_step_slider_count() {
     page.turn(&["spans"], true);
     assert_eq!(page.census(), MARKUP);
     let texts = |page: &Page| -> Vec<_> {
-        let instances = page.view.page.session().instances().iter();
-        instances.filter(|item| item.kind == Kind::Text as u8).map(|item| item.identity).collect()
+        page.with(|view| view.page.session().instances().iter().filter(|item| item.kind == Kind::Text as u8).map(|item| item.identity).collect())
     };
     let shown = texts(&page);
     assert_eq!(shown.len(), 1);
@@ -302,7 +409,7 @@ fn the_size_of_a_page_does_not_change_what_it_asks() {
         }}
     "##));
     let (mut small, mut large) = (open(8), open(400));
-    let count = |page: &Page| page.view.page.session().instances().len();
+    let count = |page: &Page| page.with(|view| view.page.session().instances().len());
     assert!(count(&large) > count(&small) * 10);
     assert_eq!([small.census(), large.census()], [CURSOR | HOVER_COLOR; 2]);
 }

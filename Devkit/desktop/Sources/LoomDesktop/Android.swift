@@ -1,22 +1,18 @@
-#if LOOM_ANDROID_DEMO
+#if LOOM_ANDROID_DEMO || LOOM_PHONE_LAB
 import Foundation
 import CLoomHost
 import LoomCore
 import LoomRenderer
 
 private var screen: Screen?
+#if LOOM_ANDROID_DEMO
 private var home: Screen?
 private var pendingAckSeq: UInt64 = 0
 
 private func readImeText() -> String {
     let count = Int(loom_android_ime_text_len())
     guard count > 0 else { return "" }
-    var bytes: [UInt8] = []
-    bytes.reserveCapacity(count)
-    for index in 0..<count {
-        bytes.append(loom_android_ime_text_byte(UInt32(index)))
-    }
-    return String(decoding: bytes, as: UTF8.self)
+    return String(decoding: (0..<count).map { loom_android_ime_text_byte(UInt32($0)) }, as: UTF8.self)
 }
 
 private func syncField(_ field: Field?, restart: Bool) {
@@ -32,24 +28,34 @@ private func syncField(_ field: Field?, restart: Bool) {
     if screen?.hasMultipleFields == true { flags |= 16 }
     let sel = field.editor.utf16Selection
     let marked = field.editor.utf16Marked
-    loom_android_ime_state(
-        UInt64(field.session),
-        flags,
-        Int32(field.edit.limit),
-        field.edit.text,
-        Int32(sel.start),
-        Int32(sel.end),
-        Int32(marked?.start ?? -1),
-        Int32(marked?.end ?? -1),
-        UInt64(field.editor.commitCount),
-        pendingAckSeq,
-        restart
-    )
+    loom_android_ime_state(UInt64(field.session), flags, Int32(field.edit.limit), field.edit.text,
+        Int32(sel.start), Int32(sel.end), Int32(marked?.start ?? -1), Int32(marked?.end ?? -1),
+        UInt64(field.editor.commitCount), pendingAckSeq, restart)
 }
+
+private func attach(_ loaded: Screen) -> Screen {
+    loaded.emitted = { name, args in
+        let summary = args.isEmpty ? name : "\(name) \(args.map(\.text).joined(separator: " "))"
+        loom_android_log(summary)
+        return true
+    }
+    loaded.onFieldSync = syncField
+    return loaded
+}
+#endif
 
 @_cdecl("loom_android_start")
 public func start() -> Bool {
     do {
+        #if LOOM_PHONE_LAB
+        let data = try Data(contentsOf: URL(fileURLWithPath: "page.loomb"))
+        let theme = try Palette(file: nil, name: FileManager.default.fileExists(atPath: "dark") ? "dark" : "day")
+        screen = try Screen(.init(document: Document(data: data), title: "", size: .zero, theme: theme,
+            images: Images(icons: nil, media: nil), environment: Environment(nil), libraries: .standard, clock: Clock(runs: true)))
+        screen?.scrollingByTouch = true
+        loom_host_on_glide(scroll)
+        return loom_host_run("Lab", 360, 800, frame, { _, _, _, _, _, _ in }, { _, _, _, _, _ in }, { _, _, _ in })
+        #else
         if FileManager.default.fileExists(atPath: "demo/android-ime.loom") {
             screen = try attach(Screen(Options(["demo/android-ime.loom"])))
             return true
@@ -71,22 +77,11 @@ public func start() -> Bool {
         home = made
         screen = made
         return true
+        #endif
     } catch {
         loom_android_log(String(describing: error))
         return false
     }
-}
-
-private func attach(_ loaded: Screen) -> Screen {
-    loaded.emitted = { name, args in
-        let summary = args.isEmpty ? name : "\(name) \(args.map(\.text).joined(separator: " "))"
-        loom_android_log(summary)
-        return true
-    }
-    loaded.onFieldSync = { field, restart in
-        syncField(field, restart: restart)
-    }
-    return loaded
 }
 
 @_cdecl("loom_android_frame")
@@ -94,6 +89,16 @@ public func frame(_ width: Float, _ height: Float, _ scale: Float, _ time: Doubl
     screen?.frame(CGSize(width: Double(width), height: Double(height)), scale: Double(scale), time: time)
 }
 
+@_cdecl("loom_android_scroll")
+public func scroll(_ x: Float, _ y: Float, _ dx: Float, _ dy: Float) -> Bool {
+    let moved = screen?.scroll(CGPoint(x: Double(x), y: Double(y)), dx: Double(dx), dy: Double(dy), precise: true) ?? false
+    #if LOOM_ANDROID_DEMO
+    screen?.exit()
+    #endif
+    return moved
+}
+
+#if LOOM_ANDROID_DEMO
 @_cdecl("loom_android_tap")
 public func tap(_ x: Float, _ y: Float, _ clicks: UInt32) {
     let point = CGPoint(x: Double(x), y: Double(y))
@@ -110,13 +115,6 @@ public func holdDelay(_ x: Float, _ y: Float) -> Double {
 @_cdecl("loom_android_hold")
 public func hold(_ x: Float, _ y: Float) {
     screen?.hold(CGPoint(x: Double(x), y: Double(y)))
-}
-
-@_cdecl("loom_android_scroll")
-public func scroll(_ x: Float, _ y: Float, _ dx: Float, _ dy: Float) -> Bool {
-    let moved = screen?.scroll(CGPoint(x: Double(x), y: Double(y)), dx: Double(dx), dy: Double(dy), precise: true) ?? false
-    screen?.exit()
-    return moved
 }
 
 @_cdecl("loom_android_back")
@@ -198,4 +196,5 @@ public func imeDismiss(_ session: UInt64, _ seq: UInt64) {
 public func stop() {
     screen = nil
 }
+#endif
 #endif

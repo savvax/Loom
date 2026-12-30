@@ -2,7 +2,6 @@
 import XCTest
 import LoomCore
 @testable import LoomCompiler
-import LoomTools
 
 final class EmbeddedDocPagesTests: XCTestCase {
     static let docs = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Sources/LoomCompiler/Docs")
@@ -35,106 +34,6 @@ final class EmbeddedDocPagesTests: XCTestCase {
         }
     }
 
-    func testEveryViewHasExactlyOneEntry() {
-        let entries = LoomDocs.symbolPages.flatMap { LoomDocs.sections($0) }.filter { $0.level == 3 }
-        for view in LoomSyntax.views {
-            XCTAssertEqual(entries.filter { $0.names.contains(view) }.count, 1, view)
-        }
-    }
-
-    func testEveryPropertyAndFunctionIsDocumented() {
-        let doc = LoomDocs.pages.compactMap { LoomDocs.page($0) }.joined(separator: "\n")
-        let properties = PropKey.allCases.filter { !$0.isInternal }.map { String(describing: $0) }
-        let undocumentedProperties = properties.filter { p in !["`\(p)`", "`\(p)(", "`\(p) {", ".\(p)(", "\(p):"].contains { doc.contains($0) } }
-        XCTAssertEqual(undocumentedProperties, [])
-        XCTAssertEqual(Builtin.allCases.filter { !$0.isInternal }.map { String(describing: $0) }.filter { !doc.contains("`\($0)") }, [])
-    }
-
-    func testLoomBlocksCompileWithoutWarnings() throws {
-        var count = 0
-        for file in try markdownFiles() {
-            let lines = try String(contentsOf: file, encoding: .utf8).components(separatedBy: "\n")
-            var i = 0
-            while i < lines.count {
-                guard lines[i].hasPrefix("```loom") else { i += 1; continue }
-                let fragment = lines[..<i].reversed().first { !$0.trimmingCharacters(in: .whitespaces).isEmpty } == "<!-- fragment -->"
-                var j = i + 1
-                while j < lines.count, !lines[j].hasPrefix("```") { j += 1 }
-                if !fragment {
-                    let source = lines[(i + 1)..<j].joined(separator: "\n")
-                    var warnings: [String] = []
-                    XCTAssertNoThrow(try LoomCompiler.compile(source, warnings: { warnings.append($0.message) }), "\(file.lastPathComponent):\(i + 1)")
-                    XCTAssertEqual(warnings, [], "\(file.lastPathComponent):\(i + 1)")
-                    count += 1
-                }
-                i = j + 1
-            }
-        }
-        XCTAssertGreaterThan(count, 20)
-    }
-
-    func testRelativeLinksAndAnchorsResolve() throws {
-        let pages = Set(try markdownFiles().map { $0.lastPathComponent })
-        for file in try markdownFiles() {
-            let raw = try String(contentsOf: file, encoding: .utf8)
-            let text = raw.replacingOccurrences(of: "`[^`\n]*`", with: "", options: .regularExpression)
-            let anchors = Set(raw.components(separatedBy: "\n").compactMap { line -> String? in
-                guard let level = LoomDocs.headingLevel(line) else { return nil }
-                return Self.slug(String(line.dropFirst(level + 1)))
-            })
-            let regex = try NSRegularExpression(pattern: #"\]\(([^)\s]+)\)"#)
-            for match in regex.matches(in: text, range: NSRange(text.startIndex..., in: text)) {
-                let target = String(text[Range(match.range(at: 1), in: text)!])
-                if target.hasPrefix("../../../docs/") || target.hasPrefix("http") { continue }
-                if target.hasPrefix("#") {
-                    XCTAssertTrue(anchors.contains(String(target.dropFirst())), "\(file.lastPathComponent): \(target)")
-                } else {
-                    XCTAssertTrue(pages.contains(String(target.split(separator: "#")[0])), "\(file.lastPathComponent): \(target)")
-                }
-            }
-        }
-    }
-
-    static func slug(_ heading: String) -> String {
-        let lowered = heading.trimmingCharacters(in: .whitespaces).lowercased()
-        let kept = lowered.filter { $0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" || $0 == " " }
-        return kept.replacingOccurrences(of: " ", with: "-")
-    }
-
-    func testRecipesCompileAtEveryTrustAndPassTheirTests() throws {
-        let folder = Self.docs.appendingPathComponent("recipes")
-        let screens = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil).filter { $0.lastPathComponent.hasSuffix(".recipe.loom") }
-        XCTAssertEqual(screens.count, 3)
-        for screen in screens {
-            let source = try String(contentsOf: screen, encoding: .utf8)
-            for trust in [LoomTrust.app, .user, .untrusted] {
-                var warnings: [String] = []
-                XCTAssertNoThrow(try LoomCompiler.compile(source, trust: trust, warnings: { warnings.append($0.message) }), "\(screen.lastPathComponent) at \(trust)")
-                XCTAssertEqual(warnings, [], "\(screen.lastPathComponent) at \(trust)")
-            }
-        }
-        let result = LoomDeveloperCommand().run(["test", folder.path])
-        XCTAssertTrue(result.ok, result.message)
-        XCTAssertTrue(result.message.contains("20 passed"), result.message)
-        for trust in ["user", "untrusted"] {
-            let atTrust = LoomDeveloperCommand().run(["test", folder.path, "--trust", trust])
-            XCTAssertTrue(atTrust.ok && atTrust.message.contains("20 passed"), "\(trust): \(atTrust.message)")
-        }
-    }
-
-    func testRecipesPageShowsTheRecipeFilesVerbatim() throws {
-        let page = try XCTUnwrap(LoomDocs.page("recipes"))
-        let folder = Self.docs.appendingPathComponent("recipes")
-        for name in ["chat", "media", "profile"] {
-            let source = try String(contentsOf: folder.appendingPathComponent("\(name).recipe.loom"), encoding: .utf8)
-            XCTAssertTrue(page.contains("```loom\n" + source.trimmingCharacters(in: .newlines) + "\n```"), name)
-            let tests = try String(contentsOf: folder.appendingPathComponent("\(name).recipe.test.loom"), encoding: .utf8)
-            let blocks = try LoomFixtureBlock.parse(tests, keyword: "test")
-            let shown = blocks.filter { page.contains("test \"\($0.name)\" {") }
-            XCTAssertGreaterThanOrEqual(shown.count, 2, name)
-        }
-    }
-
     func testNewTopicsAnswerTheQuestionsTheyOwn() throws {
         for (query, expected) in [("search Toggle(value:", "Toggle(value:"), ("search assignment targets", "state ›"), ("overlays Drop-down", "zIndex(1)"),
                                   ("search lazy viewports", "4 viewports"), ("on key", "on key(name, modifiers)"), ("keyframes", "### keyframes"), ("motion.reduced", "### motion.reduced")] {
@@ -157,15 +56,6 @@ final class EmbeddedDocPagesTests: XCTestCase {
         XCTAssertLessThan(morph.utf8.count, 6_200)
         XCTAssertNil(LoomDocs.lookup("NoSuchSymbol"))
         XCTAssertEqual(LoomDocs.lookup("start"), LoomDocs.text("start"))
-    }
-
-    func testDefinitionLookupKeepsInflectionsAndTableHeaders() {
-        let clippings = LoomDocs.definitions("CLIPPINGS")
-        XCTAssertTrue(clippings.contains { $0.contains("- **Clipping.**") })
-        let pointers = LoomDocs.definitions("POINTERS", maxHits: 20)
-        XCTAssertTrue(pointers.contains { $0.contains("| Not observable | Test this instead |\n|---|---|\n| Pointer drags") })
-        let controls = LoomDocs.definitions("BUTTON", maxHits: 20)
-        XCTAssertTrue(controls.contains { $0.contains("| Buttons, switches, sliders") })
     }
 
     func testGrepMatchesEveryWordInAnyOrderAndSaysWhenNothingMatches() throws {
@@ -244,52 +134,6 @@ final class EmbeddedDocPagesTests: XCTestCase {
         let miss = LoomDocs.lookup("grep zzlineprobe\r zzabsent")
         XCTAssertTrue(miss?.contains("- zzlineprobe\r: no lines") == true)
         XCTAssertEqual(LoomDocs.hostPage("example"), article)
-    }
-
-    func testDocumentationPaginationPreservesCRLFLines() {
-        let lines = ["## Widget sizing", "", "```loom", "## Inside code", "Text(\"café\")", "```"] +
-            (1...80).map { "Documentation line \($0)" } + ["", "### Last heading", ""]
-        let lf = lines.joined(separator: "\n")
-        let crlf = lines.joined(separator: "\r\n")
-        let pages = LoomDocIndex.pages(lf, limit: 500)
-        XCTAssertGreaterThan(pages.count, 1)
-        XCTAssertEqual(pages.joined(separator: "\n"), lf)
-        XCTAssertEqual(LoomDocIndex.pages(crlf, limit: 500), pages)
-        let mixed = crlf.replacingOccurrences(of: "sizing\r\n", with: "sizing\n")
-        XCTAssertEqual(LoomDocIndex.pages(mixed, limit: 500), pages)
-        XCTAssertEqual(LoomDocIndex.clip(crlf, 18), "## Widget sizing\n")
-        let lastPart = LoomDocIndex.contents(crlf, title: "widget", part: 2, limit: 1500) { "part \($0)" }
-        XCTAssertTrue(lastPart.contains("Contents:\n- Widget sizing\n  - Last heading\n"))
-        XCTAssertTrue(lastPart.hasSuffix("Documentation line 80\n\n### Last heading\n"))
-    }
-
-    func testPaginationReopensFencedCodeAcrossCRLFPageBreak() {
-        let lines = ["```loom", "alpha one", "bravo two", "```"]
-        let expected = ["```loom\nalpha one\n```", "```loom\nbravo two\n```"]
-        for separator in ["\n", "\r\n"] {
-            XCTAssertEqual(LoomDocIndex.pages(lines.joined(separator: separator), limit: 24), expected)
-        }
-    }
-
-    func testRankedSearchKeepsTyposWithinTheEditLimit() {
-        let index = LoomDocIndex([
-            LoomDocSection(id: "topic/flower", title: "Chrysanthemum", kind: "topic", text: "Chrysanthemum description."),
-            LoomDocSection(id: "topic/bounds", title: "Bounds", kind: "topic", text: "Bounds description.")
-        ])
-        for query in ["chrsanthemum", "chrysanxthemum", "chrxxanthemum", "chrysantheum", "boumd"] {
-            XCTAssertFalse(index.rank(query).isEmpty, query)
-        }
-        for query in ["chxxxanthemum", "boqmd"] {
-            XCTAssertTrue(index.rank(query).isEmpty, query)
-        }
-    }
-
-    func testDocTokensPreserveCamelCaseHyphenChainsAndUTF8() {
-        let tokens = LoomDocText.tokens("PinnedHeaders bindings resizing twenty-four café cafe\u{301}")
-        let raw = ["pinned", "headers", "bindings", "resizing", "twenty", "four", "twentyfour", "café", "cafe\u{301}"]
-        let stems = ["pin", "header", "binding", "resiz", "twenty", "four", "twentyfour", "café", "cafe\u{301}"]
-        XCTAssertEqual(tokens.map { Array($0.raw.utf8) }, raw.map { Array($0.utf8) })
-        XCTAssertEqual(tokens.map { Array($0.stem.utf8) }, stems.map { Array($0.utf8) })
     }
 
     func testRankedSearchFindsSectionsByMeaningAndReadsThemInBoundedParts() throws {

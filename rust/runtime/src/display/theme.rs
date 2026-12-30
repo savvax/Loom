@@ -258,7 +258,7 @@ impl Theme {
     pub(crate) fn with_tokens(&self, tokens: &[(String, String)]) -> Self {
         let mut theme = self.clone();
         for (name, color) in tokens {
-            if let Some(rgba) = self.resolve_color(color) {
+            if let Some(rgba) = Color::parse(color).and_then(|color| self.resolved(&color, 0)) {
                 theme.tokens.insert(name.clone(), rgba);
             }
         }
@@ -516,6 +516,87 @@ mod tests {
         for mode in [Blend::Rgb, Blend::Hsb] {
             for (t, want) in [(0.0, blue), (1.0, teal), (-2.0, blue), (3.0, teal)] {
                 assert_eq!(blend(blue, teal, mode, t), want);
+            }
+        }
+    }
+
+    fn close(found: Rgba, want: Rgba) {
+        assert!(found.iter().zip(want).all(|(a, b)| (a - b).abs() <= 1e-12), "{found:?} {want:?}");
+    }
+
+    #[test]
+    fn a_gray_has_no_hue_and_a_whole_turn_starts_again() {
+        assert_eq!(from_hsb([0.7, 0., 0.4]), [0.4; 3]);
+        assert_eq!(from_hsb([1., 1., 1.]), from_hsb([0., 1., 1.]));
+        assert_eq!(from_hsb([1.25, 1., 1.]), from_hsb([0.25, 1., 1.]));
+        assert_eq!(from_hsb([-0.25, 1., 1.]), from_hsb([0.75, 1., 1.]));
+    }
+
+    #[test]
+    fn a_mix_around_the_wheel_keeps_its_ends() {
+        let (ink, paper) = ([0.2, 0.4, 0.8, 0.2], [0.9, 0.3, 0.6, 0.6]);
+        close(mixed_hsb(ink, paper, 0.), ink);
+        close(mixed_hsb(ink, paper, 1.), paper);
+        close(mixed_hsb([0.5, 0.5, 0.5, 1.], [0., 0., 1., 1.], 0.5), [0.75, 0.375, 0.75, 1.]);
+    }
+
+    #[test]
+    fn a_shade_scales_the_strongest_channel_and_keeps_the_alpha() {
+        close(shaded([0.2, 0.4, 0.8, 0.75], 0.5), [0.1, 0.2, 0.4, 0.75]);
+        close(shaded([0.2, 0.4, 0.8, 0.75], 1.5), [0.25, 0.5, 1., 0.75]);
+        close(shaded([0., 0., 0., 0.5], 1.5), [0., 0., 0., 0.5]);
+    }
+
+    #[test]
+    fn a_mix_counts_each_color_by_its_alpha() {
+        for (from, to, t, want) in [
+            ([1., 0., 0., 1.], [0., 0., 1., 1.], 0.25, [0.75, 0., 0.25, 1.]),
+            ([0., 0., 0., 1.], [1., 0.5, 0., 0.5], 0.5, [1. / 3., 0.5 / 3., 0., 0.75]),
+            ([0.2, 0.4, 0.8, 1.], [0.; 4], 0.5, [0.2, 0.4, 0.8, 0.5]),
+            ([1., 0., 0., 0.], [0., 0., 1., 0.], 0.5, [0.; 4]),
+        ] {
+            close(blend(from, to, Blend::Premultiplied, t), want);
+        }
+    }
+
+    #[test]
+    fn a_shaded_token_names_its_base_and_factor() {
+        let base = [0.2, 0.4, 0.6, 1.];
+        for (token, own, factor) in [("red.darker", "red", 0.85), ("card.lighter", "card", 1.15), ("red.darker.lighter", "red.darker", 1.15), (".darker", "", 0.85)] {
+            let theme = Theme::new(false, [(own.to_owned(), base)].into());
+            assert_eq!(theme.named(token), Some(shaded(base, factor)), "{token}");
+        }
+        let theme = Theme::new(false, [("red".to_owned(), base)].into());
+        for plain in ["", "darker", "red.darkers", "red.Darker", "red.lighter "] {
+            assert_eq!(theme.named(plain), None, "{plain}");
+        }
+        assert_eq!(theme.named("red"), Some(base));
+    }
+
+    #[test]
+    fn day_and_night_have_their_own_colors() {
+        let [day, night] = [false, true].map(Theme::standard);
+        let names = |theme: &Theme| {
+            let mut names: Vec<_> = theme.tokens.keys().cloned().collect();
+            names.sort();
+            names
+        };
+        assert_eq!(names(&day), names(&night));
+        for (name, light, dark) in [
+            ("text", 0x0000_00ff, 0xffff_ffff),
+            ("accent", 0x2481_ccff, 0x3e88_f7ff),
+            ("background", 0xffff_ffff, 0x1c1c_1eff),
+            ("overlay", 0x0000_0066, 0x0000_0099),
+            ("clear", 0, 0),
+        ] {
+            assert_eq!([day.tokens[name], night.tokens[name]], [unpacked(light), unpacked(dark)], "{name}");
+        }
+        let mut system: Vec<_> = day.tokens.keys().filter(|name| name.starts_with("system")).map(String::as_str).collect();
+        system.sort();
+        assert_eq!(system, ["systemBlue", "systemOrange", "systemTeal", "systemYellow"]);
+        for theme in [&day, &night] {
+            for name in &system {
+                assert_eq!(theme.tokens[*name], theme.tokens[&name["system".len()..].to_lowercase()], "{name}");
             }
         }
     }

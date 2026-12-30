@@ -22,11 +22,17 @@ jar="$ANDROID_HOME/platforms/android-36/android.jar"
 export LAB_SRC=$PWD
 test -x "$CC_aarch64_linux_android" || { echo "Check Android SDK and NDK" >&2; exit 1; }
 python3 -B prepare.py "$out"
-cargo build --release --target "$target" --manifest-path "$out/Devkit/android/host/Cargo.toml"
+args=(--release --target "$target" --manifest-path "$out/Devkit/android/host/Cargo.toml")
+if [[ "${LAB_SWIFT:-0}" == 1 ]]; then args+=(--features portable); fi
+cargo build "${args[@]}"
 lib="$out/lib/arm64-v8a"
+rm -rf "$lib"
 mkdir -p "$lib"
 "$ndk/bin/llvm-strip" --strip-unneeded -o "$lib/libloomhost.so" "$CARGO_TARGET_DIR/$target/release/libloomhost.so"
 cp "$ndk/sysroot/usr/lib/$target/libc++_shared.so" "$lib/"
+if [[ "${LAB_SWIFT:-0}" == 1 ]]; then
+    source swift.sh
+fi
 rm -rf "$out/classes" "$out/dex"
 mkdir -p "$out/classes" "$out/dex"
 javac --release 11 -classpath "$jar" -d "$out/classes" ../java/org/telegram/loom/android/Loom{,Host}Activity.java LabActivity.java

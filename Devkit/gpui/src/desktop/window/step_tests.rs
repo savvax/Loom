@@ -59,6 +59,7 @@ enum Part {
     ClipClose,
     Text(usize, [f32; 3], f32, u32),
     Moving(f32, f32),
+    Flash,
     Picture(u32, [f32; 4]),
     Turned([f32; 4], f32, u32),
     BlurOpen,
@@ -250,6 +251,15 @@ fn show(part: &Part, time: f64) {
         Part::ClipClose => loom_clip_pop(),
         Part::Text(words, [x, y, scale], opacity, ink) => loom_text_paint(text_of(words), 0, x, y, scale, opacity, ink > 0, ink),
         Part::Moving(x, y) => moving(x, y, time),
+        Part::Flash => {
+            extern "C" fn flash(_: u32, _: f64) -> f64 {
+                block(70., 42., 14., 8., 0xff3b30ff);
+                1.
+            }
+            loom_part_begin();
+            block(63., 41., 12., 8., 0x34c759ff);
+            loom_part_end(0., flash);
+        }
         Part::Turned([x, y, w, h], degrees, color) => {
             let (sin, cos) = degrees.to_radians().sin_cos();
             assert!(loom_turn_begin());
@@ -3477,6 +3487,32 @@ fn one_release_presents_the_same_pixels_without_staging_another_page() {
 }
 
 #[test]
+fn independent_parts_keep_playing_inside_and_outside_a_scroll() {
+    use loom_render::presentation::Motion;
+    let _guard = exclusive();
+    WAIT.set(Some(0.));
+    let expected = whole_at(&[
+        Part::Block([0., 0., 120., 90.], 0., 0x0a162aff),
+        Part::Block([70., 37., 14., 8.], 6., 0xff3b30ff),
+        Part::Moving(5., 5.), Part::Moving(5., 70.),
+    ], 2., 10.1);
+    PARTS.set(vec![
+        Part::Block([0., 0., 120., 90.], 0., 0x0a162aff),
+        Part::Flash, Part::Moving(5., 5.), Part::Moving(5., 70.),
+    ]);
+    let mut stand = Stand::new(Content::Parts, 2.);
+    assert!(release_scroll(ScrollBand {
+        generation: 8, items: 3..4, viewport: rect(0., 20., 120., 48.),
+        prepared: 0. ..=10., origin: 0., motion: Motion::hold(10., 5.).unwrap(),
+    }));
+    let pages = stand.painted().0;
+    stand.pass(10.1);
+    assert_eq!(stand.painted().0, pages);
+    assert!(stand.pixels() == expected);
+    WAIT.set(None);
+}
+
+#[test]
 fn a_line_beyond_the_scroll_clip_is_ready_before_it_appears() {
     let _guard = exclusive();
     let rows: Vec<_> = (0..15).map(|row| (row % WORDS.len(), 10.3 + row as f32 * 0.5, 1., 0)).collect();
@@ -3494,4 +3530,92 @@ fn a_line_beyond_the_scroll_clip_is_ready_before_it_appears() {
     assert_eq!(built, 0);
 }
 
+#[test]
+fn the_log_names_why_a_frame_came_and_what_it_cost() {
+    let _guard = exclusive();
+    let logged = |stand: &mut Stand, time| {
+        frame_log::system::open(true);
+        stand.pass(time);
+        frame_log::system::lines()
+    };
+    assert_eq!(logged(&mut Stand::new(Content::Steady, 1.), 10.02), ["[Pace] measured=0 arranged=0 recorded=3 replayed=0 placed=0 unchanged"]);
+    let mut stand = Stand::new(Content::Bare, 1.);
+    assert_eq!(logged(&mut stand, moment(1)), ["[Turn] measured=0 arranged=0 recorded=0 replayed=0 placed=0 painted=8"]);
+    assert_eq!(logged(&mut stand, moment(2)), ["[Turn] measured=0 arranged=0 recorded=0 replayed=0 placed=0 painted=5"]);
+    WAIT.set(Some(EVERY));
+    assert_eq!(logged(&mut Stand::new(Content::Bare, 1.), moment(1)), ["[Turn] measured=0 arranged=0 recorded=1 replayed=0 placed=0 painted=4"]);
+    WAIT.set(None);
+
+    let mut stand = Stand::new(Content::Steady, 1.);
+    frame_log::system::open(true);
+    loom_host_redraw();
+    loom_host_wake(0.);
+    stand.cx.update_window(stand.window, |_, window, cx| settle(window, cx)).unwrap();
+    stand.pass(10.02);
+    assert_eq!(frame_log::system::lines(), ["[Redraw, Wake, Pace] measured=0 arranged=0 recorded=3 replayed=0 placed=0 unchanged"]);
+
+    stand.repaint();
+    assert_eq!(frame_log::system::lines(), ["[Window] measured=0 arranged=0 recorded=3 replayed=0 placed=0 painted=3"]);
+    frame_log::system::open(false);
+    stand.repaint();
+    assert!(frame_log::system::lines().is_empty());
+}
+
+#[test]
+fn a_reason_stays_with_its_window_and_ends_with_the_log() {
+    let _guard = exclusive();
+    let line = || {
+        frame_log::shown(0., None);
+        frame_log::system::lines().concat()
+    };
+    let mut other = frame_log::Frame::default();
+    frame_log::system::open(true);
+    frame_log::asked(Why::Redraw);
+    frame_log::swap(&mut other);
+    frame_log::asked(Why::Picture);
+    assert!(line().starts_with("[Picture] "));
+    frame_log::swap(&mut other);
+    assert!(line().starts_with("[Redraw] "));
+
+    frame_log::asked(Why::Wake);
+    frame_log::system::open(false);
+    assert_eq!(line(), "");
+    frame_log::system::open(true);
+    frame_log::asked(Why::Link);
+    forget();
+    assert!(line().starts_with("[] "));
+    frame_log::system::open(false);
+}
+
 mod navigation_tests;
+
+#[test]
+fn icons_paths_and_groups_move_with_a_transparent_strip() {
+    use loom_render::presentation::Motion;
+    let _guard = exclusive();
+    let parts = |y: f32| vec![
+        Part::Block([0., 0., 120., 90.], 0., 0x0a162aff),
+        Part::Line([16., y, 6., 9.], 0xabcdefff),
+        Part::Gradient([26., y, 8., 10.], 30., 0xff0000ff, 0xff00ffff, None),
+        Part::Turned([39., y, 10., 12.], 20., 0xff0000ff),
+        Part::Mixed([54., y, 9., 15.], 0xff8000ff),
+        Part::GroupOpen([72., y, 10., 10.]),
+        Part::Block([72., y, 10., 10.], 2., 0x34c759ff),
+        Part::GroupClose(0.75),
+    ];
+    let edges = loom_render::motion::Edges { furthest: 100., length: 66., bounces_at_start: false, bounces_at_end: false };
+    let motion = Motion::fling(10., 0., 190., edges, 2., loom_render::presentation::FlingCurve::Android).unwrap();
+    let expected = whole(&parts(28. - motion.sample(10.04).position as f32), 2.);
+    PARTS.set(parts(28.));
+    let mut stand = Stand::new(Content::Parts, 2.);
+    assert!(release_scroll(ScrollBand {
+        generation: 9, items: 3..10, viewport: rect(0., 8., 120., 66.),
+        prepared: 0. ..=30., origin: 0., motion,
+    }));
+    let pages = stand.painted().0;
+    stand.cx.update_window(stand.window, |_, window, cx| settle(window, cx)).unwrap();
+    stand.pass(10.04);
+    assert_eq!(stand.painted().0, pages);
+    assert_eq!(scroll_sample(9), Some(motion.sample(10.04)));
+    assert!(stand.pixels() == expected);
+}

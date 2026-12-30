@@ -10,29 +10,6 @@ const MOST_PIXELS: usize = 1 << 22;
 const LEAST_GROWTH: f32 = 2.;
 const STILL_FRAMES: u32 = 8;
 
-struct Side {
-    texels: usize,
-    start: f32,
-    extent: f32,
-}
-
-impl Side {
-    fn new(visible: [Pixels; 2], image: [Pixels; 2], texels: usize) -> Self {
-        let [start, extent] = [visible[0] - image[0], visible[1]].map(|length| length / image[1] * texels as f32);
-        Self { texels, start, extent }
-    }
-
-    fn cuts_a_texel(&self) -> bool {
-        let (end, texels) = (self.start + self.extent, self.texels as f32);
-        self.start < texels - 0.5 && end > 0.5 && (self.start.fract() != 0. || end.fract() != 0.)
-    }
-
-    fn whole_texels(&self) -> Range<usize> {
-        let start = (self.start.round() as usize).min(self.texels - 1);
-        start..start + (self.extent.round() as usize).clamp(1, self.texels - start)
-    }
-}
-
 struct Position {
     first: usize,
     second: usize,
@@ -41,34 +18,31 @@ struct Position {
 
 #[derive(PartialEq)]
 struct Span {
-    texels: Range<usize>,
+    texels: usize,
     place: Range<i32>,
     seen: Range<i32>,
 }
 
 impl Span {
     fn both(bounds: Bounds<Pixels>, image: Bounds<Pixels>, texels: Size<DevicePixels>, scale: f32) -> [Self; 2] {
-        let visible = bounds.intersect(&image);
-        let sides = [Axis::Horizontal, Axis::Vertical].map(|axis| {
-            let side = |area: Bounds<Pixels>| [area.origin.along(axis), area.size.along(axis)];
-            let [place, near] = [image, bounds].map(side).map(|[start, length]| snapped(start, scale) as i32..snapped(start + length, scale) as i32);
+        [Axis::Horizontal, Axis::Vertical].map(|axis| {
+            let span = |area: Bounds<Pixels>| {
+                let start = area.origin.along(axis);
+                snapped(start, scale) as i32..snapped(start + area.size.along(axis), scale) as i32
+            };
+            let [place, near] = [image, bounds].map(span);
             let seen = near.start.max(place.start)..near.end.min(place.end);
-            (Side::new(side(visible), side(image), texels.along(axis).0 as usize), place, seen)
-        });
-        let whole = visible == image || sides.iter().any(|(side, ..)| side.cuts_a_texel());
-        sides.map(|(side, place, seen)| match whole {
-            true => Self { texels: 0..side.texels, place, seen },
-            false => Self { texels: side.whole_texels(), place: seen.clone(), seen },
+            Self { texels: texels.along(axis).0 as usize, place, seen }
         })
     }
 
     fn positions(&self) -> impl Iterator<Item = Position> {
-        let (count, length) = (self.texels.len(), self.place.len() as f32);
+        let (count, length) = (self.texels, self.place.len() as f32);
         self.seen.clone().map(move |pixel| {
             let at = (pixel as f32 + 0.5 - self.place.start as f32) / length * count as f32;
             let fixed = (at.clamp(0.5, count as f32 - 0.5) * 256.) as usize - 128;
             let first = fixed >> 8;
-            Position { first: self.texels.start + first, second: self.texels.start + (first + 1).min(count - 1), weight: fixed as u32 & 255 }
+            Position { first, second: (first + 1).min(count - 1), weight: fixed as u32 & 255 }
         })
     }
 }
@@ -131,7 +105,7 @@ impl<'a> Ground<'a> {
     }
 
     pub fn key(&self) -> Vec<u32> {
-        self.spans.iter().flat_map(|Span { texels, place, seen }| [texels.start as u32, texels.end as u32, place.start as u32, place.end as u32, seen.end as u32]).collect()
+        self.spans.iter().flat_map(|Span { texels, place, seen }| [*texels as u32, place.start as u32, place.end as u32, seen.end as u32]).collect()
     }
 
     pub fn colors(&self) -> Option<Vec<u8>> {

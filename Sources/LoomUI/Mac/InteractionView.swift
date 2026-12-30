@@ -18,6 +18,11 @@ private extension CALayer {
 extension LoomView: LoomInteractionHost {
     var interactionScale: CGFloat { window?.loomRasterScale ?? 2 }
     func interactionFrame(_ element: Element) -> CGRect { rect(of: element) }
+    func interactionRadius(_ element: Element) -> CGFloat {
+        guard showsRustRows else { return element.appKitLayer?.cornerRadius ?? 0 }
+        let drawn = attachmentLayers(id: element.style.id).flatMap { [$0] + ($0.sublayers ?? []) }.first { $0.cornerRadius > 0 && $0.bounds.size == element.frame.size }
+        return drawn?.cornerRadius ?? (element.kind == .image ? min(element.style.cornerRadius, min(element.frame.width, element.frame.height) / 2) : 0)
+    }
     func interactionDidChange() { invalidateRenderedText() }
 
     func concealElement(_ hidden: Bool, id: String) {

@@ -42,7 +42,7 @@ final class InlineEmojiPlaybackTests: XCTestCase {
         func playsAfterAFrame(scrolledBy offset: CGFloat = 0, draws: Bool = true) -> Bool? {
             view.scroll(feed, toOffset: offset, animated: false)
             view.updateNow()
-            if draws { view.keepEmoji(emoji) }
+            if draws { XCTAssertTrue(view.mountEmoji([(place, "play", false)], of: text, at: .zero, tint: nil) === emoji) }
             view.didDrawEmoji()
             return media.playback.last
         }

@@ -35,10 +35,11 @@ final class ModalMorphRunTests: XCTestCase {
         XCTAssertEqual(playback.duration, motion().duration * 2)
         let generation = run.generation
         XCTAssertTrue(run.isOpening)
-        XCTAssertEqual(run.stopped(generation), .finishes)
-        XCTAssertEqual(run.finish(), .init(showsModal: true, removesBubble: true))
+        let stop = run.stop(generation)
+        XCTAssertTrue(stop.current)
+        XCTAssertEqual(stop.finish, .init(showsModal: true, removesBubble: true))
         XCTAssertFalse(run.isOpening)
-        XCTAssertNil(run.finish())
+        XCTAssertNil(run.stop(generation).finish)
         XCTAssertNil(run.cancel())
     }
 
@@ -47,7 +48,9 @@ final class ModalMorphRunTests: XCTestCase {
         _ = run.play(motion(opening: false), scale: 1)
         let generation = run.generation
         XCTAssertFalse(run.isOpening)
-        XCTAssertEqual(run.stopped(generation), .waits)
+        let stop = run.stop(generation)
+        XCTAssertTrue(stop.current)
+        XCTAssertNil(stop.finish)
         XCTAssertEqual(run.cancel(), .init(showsModal: false, removesBubble: false))
     }
 
@@ -55,8 +58,7 @@ final class ModalMorphRunTests: XCTestCase {
         var run = ModalMorphRun(opening: false, landsLive: true)
         _ = run.play(motion(opening: false), scale: 1)
         let generation = run.generation
-        XCTAssertEqual(run.stopped(generation), .finishes)
-        XCTAssertEqual(run.finish(), .init(showsModal: false, removesBubble: true))
+        XCTAssertEqual(run.stop(generation).finish, .init(showsModal: false, removesBubble: true))
     }
 
     func testAnAnimationReplacedByARetargetDoesNotFinishTheMorph() throws {
@@ -70,8 +72,8 @@ final class ModalMorphRunTests: XCTestCase {
         XCTAssertEqual(next.sample(at: 0).rect.midX, original.sample(at: 0.1 / original.duration).rect.midX, accuracy: 0.0001)
         _ = run.play(next, scale: 1)
         let second = run.generation
-        XCTAssertEqual(run.stopped(first), .outdated)
-        XCTAssertEqual(run.stopped(second), .finishes)
+        XCTAssertFalse(run.stop(first).current)
+        XCTAssertEqual(run.stop(second).finish, .init(showsModal: true, removesBubble: true))
     }
 
     func testACancelledMorphIgnoresItsAnimation() {
@@ -79,7 +81,7 @@ final class ModalMorphRunTests: XCTestCase {
         _ = run.play(motion(), scale: 1)
         let generation = run.generation
         XCTAssertEqual(run.cancel(), .init(showsModal: true, removesBubble: true))
-        XCTAssertEqual(run.stopped(generation), .outdated)
+        XCTAssertFalse(run.stop(generation).current)
     }
 
     func testOnlyARunningOpeningMorphIsRetargeted() {
@@ -93,7 +95,7 @@ final class ModalMorphRunTests: XCTestCase {
         XCTAssertEqual(opening.play(motion(), scale: 0).count, 2)
         XCTAssertNil(opening.retargeted(to: modal, timing: time))
         XCTAssertNil(opening.retargeted(to: CGRect(x: 0, y: 0, width: 0, height: 9), timing: time))
-        _ = opening.finish()
+        _ = opening.stop(opening.generation)
         XCTAssertNil(opening.retargeted(to: target, timing: time))
         var closing = ModalMorphRun(opening: false, landsLive: false)
         _ = closing.play(motion(opening: false), scale: 1)

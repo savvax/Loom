@@ -764,3 +764,66 @@ fn packed_colors_and_compound_fractions() {
         }
     }
 }
+
+#[cfg(test)]
+fn written(color: Color<'_>) -> String {
+    let mut out = String::new();
+    color.write(&mut out);
+    out
+}
+
+#[test]
+fn colors_keep_precision_and_literal_tokens() {
+    use Color::{Adjust, Mix, Pair, Rgba, Token};
+    assert!(matches!(Color::operand("clear"), Some(Token("clear"))));
+    assert!(matches!(Color::or_clear("clear"), Some(Rgba(0))));
+    assert!(Color::parse("clear").is_none());
+    for (text, token) in [("accent@1", "accent"), ("a+b~0", "a"), ("a+b~1", "b"), ("🌿@1", "🌿")] {
+        assert!(matches!(Color::parse(text), Some(Token(name)) if name == token), "{text}");
+    }
+    assert_eq!(written(Rgba(0x0011_220a)), "#0011220a");
+    let fraction = 0.123456789012345;
+    let base = Token("a+b");
+    let pair = Pair(Box::new((base.clone(), Token("none"))));
+    let Some(Pair(faded)) = pair.adjust(Adjustment::Fixed, fraction) else { panic!() };
+    for (side, token) in [(faded.0, "a+b"), (faded.1, "none")] {
+        assert!(matches!(side, Adjust(own, Adjustment::Fixed, by) if by == fraction && matches!(*own, Token(name) if name == token)));
+    }
+    let Some(Mix(sides, Blend::Hsb, by)) = base.blend(Rgba(0), Blend::Hsb, fraction) else { panic!() };
+    assert!(matches!(*sides, (Token("a+b"), Rgba(0))) && by == fraction);
+    assert_eq!(hsl(f64::NAN, f64::INFINITY, 50., 1.), 0x8080_80ff);
+    assert_eq!(hsl(-120., 100., 50., 0.5), 0x0000_ff80);
+    assert!(matches!(Token("a").adjust(Adjustment::Opacity, f64::NAN), Some(Token("a"))));
+    assert!(Token("a").adjust(Adjustment::Fixed, f64::INFINITY).is_none());
+}
+
+#[test]
+fn packed_colors_are_shaded_mixed_and_kept() {
+    use Color::Rgba;
+    for (color, factor, shade) in [(0xff80_0040, 0.5, 0x8040_0040), (0x4080_ffcc, 2., 0x4080_ffcc), (0x0000_0033, 4., 0x0000_0033)] {
+        assert!(matches!(Rgba(color).adjust(Adjustment::Shade, factor), Some(Rgba(found)) if found == shade));
+    }
+    for (from, to, t, mix) in [(0x0000_00ff, 0xffff_ff33, 0.25, 0x1010_10cc), (0xff00_0000, 0x0000_ff00, 0.5, 0)] {
+        assert!(matches!(Rgba(from).blend(Rgba(to), Blend::Premultiplied, t), Some(Rgba(found)) if found == mix));
+    }
+    for value in [0, 0x0102_0304, 0x7f80_81fe, 0xffff_ffff] {
+        assert_eq!(pack_components(components(value)), value);
+    }
+    assert_eq!(pack_components([-1., 0.5, 2., 1.]), 0x0080_ffff);
+}
+
+#[test]
+fn a_color_is_read_from_its_text() {
+    use Color::{Adjust, Pair, Rgba, Token};
+    let faded = |color: &Color<'_>, name: &str| matches!(color, Adjust(base, Adjustment::Opacity, by) if *by == 0.5 && matches!(**base, Token(token) if token == name));
+    assert!(matches!(Color::parse("accent"), Some(Token("accent"))));
+    assert!(matches!(Color::parse("#ff0000"), Some(Rgba(0xff00_00ff))));
+    assert!(matches!(Color::parse("#ff0000@0.5"), Some(Rgba(0xff00_0080))));
+    assert!(faded(&Color::parse("accent@0.5").unwrap(), "accent"));
+    assert!(matches!(Color::parse("#fff|#000"), Some(Pair(pair)) if matches!(*pair, (Rgba(0xffff_ffff), Rgba(0xff)))));
+    assert!(matches!(Color::parse("accent@0.5|text"), Some(Pair(pair)) if faded(&pair.0, "accent") && matches!(pair.1, Token("text"))));
+    for text in ["a|b|c", "a@x", "|a", "clear"] {
+        assert!(Color::parse(text).is_none(), "{text}");
+    }
+    assert!(matches!(Color::parse("é|ü@1"), Some(Pair(pair)) if matches!(*pair, (Token("é"), Token("ü")))));
+}

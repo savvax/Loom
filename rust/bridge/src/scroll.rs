@@ -4,7 +4,7 @@ use loom_motion::{
     ScrollEvent, TrackpadGesture,
 };
 use loom_runtime::controls::{
-    paging::{self, Fling, Paging},
+    paging::{self, Paging},
     Point,
     scroll::{Scroller, ScrollerPress},
     stretch::{self, Strip},
@@ -2632,40 +2632,6 @@ fn paging_release_checks_the_selection_and_the_remaining_pages() {
     assert_eq!(release(-1, 3, false), 1);
     assert_eq!(release(1, 2, false), 1);
     assert_eq!(release(1, 3, true), 1);
-}
-
-pub fn fling_open(id: u64) -> LoomBridgeAnswer {
-    motion_open::<Fling>(id)
-}
-
-#[repr(C)]
-#[derive(Default)]
-pub struct FlingStep {
-    x: f64,
-    y: f64,
-    valid: bool,
-}
-
-pub fn fling_track(id: u64, x: f64, y: f64, time: f64, handled: bool) {
-    motion_apply(id, |f: &mut Fling| f.track_sample(Point { x, y }, time, handled));
-}
-
-pub fn fling_lift(id: u64, time: f64, scale: f64) -> bool {
-    motion_apply(id, |f: &mut Fling| {
-        f.start(time, scale);
-        f.moving()
-    }).unwrap_or(false)
-}
-
-pub fn fling_step(id: u64, time: f64, advance: bool) -> FlingStep {
-    motion_apply(id, |f: &mut Fling| {
-        let point = if advance { f.step(time) } else { Some(f.velocity(time)) };
-        point.map(|Point { x, y }| FlingStep { x, y, valid: true })
-    }).flatten().unwrap_or_default()
-}
-
-pub fn fling_moving(id: u64) -> bool {
-    motion_apply(id, |f: &mut Fling| f.moving()).unwrap_or(false)
 }
 
 pub fn swipe_configure(id: u64, p: SwipeConfig) -> bool {

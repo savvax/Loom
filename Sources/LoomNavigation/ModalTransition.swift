@@ -171,10 +171,10 @@ public final class LoomModalTransition {
         let bounds = rects { $0.bounds }
         let move = track("position", positions)
         move.delegate = settings.makeDelegate({ [weak self] _ in
-            switch self?.state.stopped(generation) {
-            case .outdated: return
-            case .finishes: self?.finish()
-            case .waits, nil: break
+            if let self {
+                let stop = self.state.stop(generation)
+                guard stop.current else { return }
+                self.complete(stop.finish)
             }
             completion()
         })
@@ -229,10 +229,6 @@ public final class LoomModalTransition {
         animation.isRemovedOnCompletion = false
         animation.fillMode = .forwards
         return animation
-    }
-
-    private func finish() {
-        complete(state.finish())
     }
 
     private func complete(_ finish: ModalMorphRun.Finish?) {

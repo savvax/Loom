@@ -2085,11 +2085,19 @@ impl Painter<'_> {
                     .and_then(|_| ScrollBend::new(canvas.t, shape(shell), &batch.clips[..batch.depth], stage(|s| f64::from(s.scale))));
                 let mut descend = |batch: &mut Batch<'_>| {
                     let (outer, viewport) = (batch.scroll_snap, batch.viewport);
+                    let mut strip = None;
                     let mut canvas = Canvas { shifted: false, ..canvas };
                     if let Some(layout) = self.layout
                         && layout.layout.tree.nodes.get(command.element as usize)
                             .is_some_and(|node| matches!(node.kind, Kind::Scroll | Kind::HScroll))
                     {
+                        if let Some(covered) = self.scene.scroll_coverage(&body)
+                            && bend.is_none() && even(canvas.t) && canvas.alpha == 1. && !canvas.mixing
+                            && batch.depth == 0 && batch.blend.is_none() && layout.layout.tree.n(command.element).kind == Kind::Scroll
+                        {
+                            let covered = canvas.t.bounds(covered);
+                            strip = stage(|s| s.begin_strip(covered.y, covered.y + covered.height));
+                        }
                         let offset = layout.layout.tree.offset(command.element);
                         let scale = stage(|s| f64::from(s.scale));
                         let [x, y] = loom_render::clip::scroll_shift(canvas.t, [offset.x, offset.y], scale);
@@ -2104,6 +2112,7 @@ impl Painter<'_> {
                         Some(bend) => self.bent(batch, bend, draw),
                         None => draw(self, batch),
                     };
+                    if let Some(strip) = strip { stage(|s| s.end_strip(strip)); }
                     (batch.scroll_snap, batch.viewport) = (outer, viewport);
                     result
                 };

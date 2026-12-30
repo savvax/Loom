@@ -3153,8 +3153,11 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
             }
             let projected = live.projection.as_deref().filter(|p| prior == Some(p.revision));
             let projection = Projection::capture(session, projected, previous.as_deref(), &mut kept);
+            let hosting = mode == "hostElements";
+            let mut pointer_census = 0;
             w.count(changed.len())?;
             for (at, (item, changed)) in session.instances().iter().zip(changed).enumerate() {
+                if hosting { super::style::include_pointers(session, item, &mut pointer_census)?; }
                 w.u64(item.identity.0)?;
                 let origin = previous.as_ref().map(|ids| ids[at]).filter(|&id| id != item.identity);
                 let rows = (item.kind == 16).then(|| session.lazy_rows(item.identity)).flatten();
@@ -3171,7 +3174,8 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
                     for &index in order { w.u32(index)?; }
                 }
             }
-            let placement = (mode == "elements").then_some(snapshot.layout);
+            if hosting { w.byte(pointer_census)?; }
+            let placement = (!hosting).then_some(snapshot.layout);
             write_tree(session, placement, 0, &mut w, &kept, projection.as_deref(), host::append_inspected)?;
             live.projection = projection;
         }
@@ -3348,7 +3352,9 @@ fn write_tree(
         if index as u32 != at && item.parent.is_none_or(|parent| parent < at) {
             break;
         }
-        w.u32(item.parent.unwrap_or(at).saturating_sub(at))?;
+        if layout.is_some() || index as u32 != at {
+            w.u32(item.parent.unwrap_or(at).saturating_sub(at))?;
+        }
         if kept.get(index) == Some(&true) {
             w.u32(u32::MAX)?;
             continue;

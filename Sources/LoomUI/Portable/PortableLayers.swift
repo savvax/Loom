@@ -51,7 +51,8 @@ open class SimpleLayer: LoomHostLayer {
     public var didExitHierarchy: (() -> Void)?
     public private(set) var isInHierarchy = false
 
-    open var position = CGPoint.zero { didSet { if position != oldValue { changed() } } }
+    open var position = CGPoint.zero { didSet { if position != oldValue, !isInlinePlane { changed() } } }
+    var isInlinePlane = false
     open var anchorPoint = CGPoint(x: 0.5, y: 0.5) { didSet { if anchorPoint != oldValue { changed() } } }
     open var bounds = CGRect.zero {
         didSet {

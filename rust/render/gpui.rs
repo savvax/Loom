@@ -18,6 +18,10 @@ use std::sync::Arc;
 pub struct DesktopPictures;
 
 impl PictureSource for DesktopPictures {
+    fn filter_across_enlarged_crops(&self) -> bool {
+        true
+    }
+
     fn edge_width(&self) -> EdgeWidth {
         if cfg!(target_os = "macos") { EdgeWidth::Projected } else { EdgeWidth::Fixed }
     }

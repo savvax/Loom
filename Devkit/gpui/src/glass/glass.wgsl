@@ -201,6 +201,10 @@ fn aberrate(uv: vec2f, off: vec2f, r: H, texel4: H2) -> H4 {
 
 
 @fragment fn glass_frag(@builtin(position) pos: vec4f) -> @location(0) H4 {
+    return glass_color(pos, scene_sdf(canvas_point(pos), false));
+}
+
+fn glass_color(pos: vec4f, s: H4) -> H4 {
     let hasC = F(U_flag_c) > 0.5;
     let hasR = F(U_flag_r) > 0.5;
     let hasE = F(U_flag_e) > 0.5;
@@ -208,7 +212,6 @@ fn aberrate(uv: vec2f, off: vec2f, r: H, texel4: H2) -> H4 {
     let size = vec2f(textureDimensions(tex, 0));
     let uv = (pt - F2(U_capture_origin)) * F(U_points_to_texels) / size;
 
-    let s = scene_sdf(pt, false);
     let d = s.x;
     let fw = max(H(fwidth(f32(d))), H(EPS));
     if (textured() && !covered(pt)) { return H4(H(0.0)); }
@@ -313,11 +316,11 @@ fn aberrate(uv: vec2f, off: vec2f, r: H, texel4: H2) -> H4 {
             c = H4(mix(t, Fb, H3(HF(U_blur_fill_normal_opacity))), H(1.0));
         }
         let refrOp = HF(U_refraction_opacity);
-        if (hasR && refrOp > H(0.0)) {
+        let refraction = refrOp * H(ramp(f32(d), F(U_refraction_threshold0), F(U_refraction_threshold1)));
+        if (hasR && refraction > H(0.0)) {
             let off = bevel(HF(U_outer_refraction_amount), HF(U_outer_refraction_inv_height), negd);
             let R = sample(vec2f(off * N) + uv, lod(blur_radius(f32(off + d))));
-            let t = ramp(f32(d), F(U_refraction_threshold0), F(U_refraction_threshold1));
-            c = mix(c, H4(flush(R.rgb), R.a), H4(refrOp * H(t)));
+            c = mix(c, H4(flush(R.rgb), R.a), H4(refraction));
         }
         let faceOp = HF(U_face_opacity);
         if (faceOp > H(0.0)) { c = H4(mix(c.rgb, face_matrix(c.rgb), H3(faceOp)), c.a); }
@@ -381,15 +384,18 @@ fn aberrate(uv: vec2f, off: vec2f, r: H, texel4: H2) -> H4 {
 }
 
 
-fn matrix_row(i: i32, x: H3, a: H) -> H {
-    return x.r * H(v(i)) + x.g * H(v(i + 1)) + x.b * H(v(i + 2)) + a * H(v(i + 3)) + H(v(i + 4));
+fn value(values: array<vec4f, 13>, i: i32) -> f32 { return values[i >> 2][i & 3]; }
+
+fn matrix_row(values: array<vec4f, 13>, i: i32, x: H3, a: H) -> H {
+    return x.r * H(value(values, i)) + x.g * H(value(values, i + 1)) + x.b * H(value(values, i + 2)) + a * H(value(values, i + 3)) + H(value(values, i + 4));
 }
 
-fn vibrant(srcA: f32, dst: vec4f, clampv: f32, eightBit: bool) -> vec4f {
+fn vibrant(srcA: f32, dst: vec4f, values: array<vec4f, 13>, eightBit: bool) -> vec4f {
+    let clampv = value(values, 20);
     let x = H3(dst.rgb / max(dst.a, 1e-06));
     let da = H(dst.a);
-    var u = vec3f(H3(matrix_row(0, x, da), matrix_row(5, x, da), matrix_row(10, x, da)));
-    let a = saturate(f32(matrix_row(15, x, da)));
+    var u = vec3f(H3(matrix_row(values, 0, x, da), matrix_row(values, 5, x, da), matrix_row(values, 10, x, da)));
+    let a = saturate(f32(matrix_row(values, 15, x, da)));
     if (clampv > 0.0) { u = clamp(u, vec3f(-0.75), vec3f(clampv)); }
     var c = vec4f(u * a, a) * srcA;
     if (eightBit) { c = round(saturate(c) * 255.0) / 255.0; }
@@ -409,19 +415,23 @@ fn bezier_y(x: f32, b: vec4f) -> f32 {
     return 3.0 * u * u * t * b.y + 3.0 * u * t * t * b.w + t * t * t;
 }
 
+fn tint_amount(pt: vec2f, d: f32, values: array<vec4f, 13>) -> f32 {
+    let fw = max(fwidth(d), 0.0001);
+    if (textured() && !covered(pt)) { return 0.0; }
+    var g = value(values, 27);
+    if (d <= value(values, 22)) { g = value(values, 25); }
+    else if (d <= value(values, 23)) { g = mix(value(values, 25), value(values, 26), (d - value(values, 22)) / max(value(values, 23) - value(values, 22), 1e-6)); }
+    else if (d <= value(values, 24)) { g = mix(value(values, 26), value(values, 27), bezier_y((d - value(values, 23)) / max(value(values, 24) - value(values, 23), 1e-6), vec4f(value(values, 29), value(values, 30), value(values, 31), value(values, 32)))); }
+    let cov = g * saturate(0.5 - (d + value(values, 28)) / fw);
+    return cov;
+}
+
 @fragment fn tint_frag(@builtin(position) pos: vec4f) -> @location(0) vec4f {
     let pt = canvas_point(pos);
-    let d = f32(scene_sdf(pt, false).x);
-    let fw = max(fwidth(d), 0.0001);
+    let cov = tint_amount(pt, f32(scene_sdf(pt, false).x), V);
     let b = textureLoad(tex, vec2i(pos.xy), 0);
-    if (textured() && !covered(pt)) { return b; }
-    var g = v(27);
-    if (d <= v(22)) { g = v(25); }
-    else if (d <= v(23)) { g = mix(v(25), v(26), (d - v(22)) / max(v(23) - v(22), 1e-6)); }
-    else if (d <= v(24)) { g = mix(v(26), v(27), bezier_y((d - v(23)) / max(v(24) - v(23), 1e-6), vec4f(v(29), v(30), v(31), v(32)))); }
-    let cov = g * saturate(0.5 - (d + v(28)) / fw);
     if (cov <= 0.0) { return b; }
-    return vibrant(cov, b, v(20), v(33) > 0.0);
+    return vibrant(cov, b, V, v(33) > 0.0);
 }
 
 fn band(D: f32, fw: f32, height: f32, curvature: f32, spread: f32, dir: f32) -> f32 {
@@ -431,22 +441,26 @@ fn band(D: f32, fw: f32, height: f32, curvature: f32, spread: f32, dir: f32) -> 
 }
 fn gain(I: f32, k: f32) -> f32 { return I / max(fma(-k, I, k + 1.0), 1e-06); }
 
-@fragment fn rim_frag(@builtin(position) pos: vec4f) -> @location(0) vec4f {
-    let pt = canvas_point(pos);
-    let S = vec4f(scene_sdf(pt, false));
+fn rim_amount(pt: vec2f, S: vec4f) -> f32 {
     let il = 1.0 / sqrt(max(dot(S.yz, S.yz), 1e-12));
     let D0 = -(v(33) + S.x);
     let D = select(D0, il * D0, v(40) != 0.0);
     let fw = max(fwidth(D), 0.0001);
-    let b0 = textureLoad(tex, vec2i(pos.xy), 0);
-    let b = lin4p(b0);
-    if (textured() && !covered(pt)) { return b0; }
+    if (textured() && !covered(pt)) { return 0.0; }
     let dk = dot(vec2f(v(25), v(26)), il * S.yz);
     let I1 = band(D, fw, v(22), v(32), v(23), dk);
     let I2 = band(D, fw, v(27), v(32), v(28), -dk);
     let I3 = band(D, fw, v(34), 1.0, v(35), dk);
     let I4 = band(D, fw, v(37), 1.0, v(38), -dk);
-    if (((I2 + I1) + I3) + I4 < 1e-06 || D < -5.0) { return b0; }
+    if (((I2 + I1) + I3) + I4 < 1e-06 || D < -5.0) { return 0.0; }
     let a = (gain(I3, v(36)) + gain(I1, v(24))) * v(45) + (gain(I4, v(39)) + gain(I2, v(29))) * v(49);
-    return enc4p(vibrant(a * v(50), b, v(20), false));
+    return a * v(50);
+}
+
+@fragment fn rim_frag(@builtin(position) pos: vec4f) -> @location(0) vec4f {
+    let pt = canvas_point(pos);
+    let amount = rim_amount(pt, vec4f(scene_sdf(pt, false)));
+    let b0 = textureLoad(tex, vec2i(pos.xy), 0);
+    if (amount == 0.0) { return b0; }
+    return enc4p(vibrant(amount, lin4p(b0), V, false));
 }

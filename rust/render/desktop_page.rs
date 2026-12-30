@@ -2017,6 +2017,7 @@ impl DesktopPage {
             }
             stage.frame.packed += packed;
             stage.frame.specks += specks;
+            stage.frame.placed += scene.items().len() + packed;
             stage.frame.page_text.push(self.presenter.blocks.clone());
             stage.put_arcs(scene, by);
             stage.put_parts(scene, by, outer, opacity);
@@ -2545,6 +2546,29 @@ mod tests {
         let error = pages.draw(handle, Surface { scale: 0., ..surface }).unwrap_err();
         pages.failed(handle, error);
         assert_eq!(pages.finish_frame(Scene::default(), |_| unreachable!()).0.len(), 0);
+    }
+
+    #[cfg(feature = "capture")]
+    #[test]
+    fn the_log_counts_the_layout_of_a_page_and_its_copy() {
+        use crate::desktop::{frame_log, stage, window::tests::open_page};
+        let _guard = exclusive();
+        frame_log::system::open(true);
+        let handle = open_page("4c4f4f4d0400020007233030666630300000000000011100030a0003a0010b00033011000501000000000700", 1., false, false);
+        let surface = Surface { width: 200., height: 100., scale: 1., effects: false };
+        let placing = Placing { x: 0., y: 0., zoom: 1., opacity: 1., is_flat: false, background: 0 };
+        let mut pages = DesktopPages::default();
+        let logged = [(); 2].map(|_| {
+            pages.frame();
+            stage::begin(stage::rect(0., 0., 200., 100.), 1.);
+            assert!(pages.place(handle, surface, placing).unwrap());
+            assert_eq!(pages.finish_frame(stage::end(), |_| None).0.len(), 1);
+            frame_log::shown(0., None);
+            frame_log::system::lines().concat()
+        });
+        frame_log::system::open(false);
+        assert!(loom_bridge::loom_bridge_free(handle));
+        assert_eq!(logged, ["[] measured=1 arranged=1 recorded=1 replayed=0 placed=1 unchanged", "[] measured=0 arranged=0 recorded=0 replayed=0 placed=1 unchanged"]);
     }
 
     #[test]

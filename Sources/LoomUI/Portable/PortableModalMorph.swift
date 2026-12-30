@@ -19,6 +19,8 @@ final class LoomModalBubble: LoomDocumentModalMorphing, LoomHostMotionPlayer {
     private let border: LoomView?
     private let ink: Value
     private let landingPlace: CGPoint?
+    private var opens: Bool
+    private var shown = CGRect.zero
 
     init?(_ request: LoomDocumentModal.MorphRequest, realView: LoomHostView? = nil, reducesMotion: Bool = LoomDocumentModal.host.reduceMotion()) {
         let host = request.host, live = request.liveControl
@@ -30,6 +32,7 @@ final class LoomModalBubble: LoomDocumentModalMorphing, LoomHostMotionPlayer {
             request.startingFrame != nil, .init(width: size.width, height: size.height), .init(viewport ?? .zero), live != nil, reducesMotion)
         guard let player = try? LoomBridgeObject(answer) else { return nil }
         (self.request, self.player, content, self.realView, landingPlace) = (request, player, request.liveContent, realView, live?.layer.position)
+        opens = request.opening
         hostDim = live != nil && host.backgroundColor.alpha > 0 ? host.backgroundColor : nil
         shadow = Self.box(over: host)
         border = request.borderWidth > 0 ? Self.box(over: host) : nil
@@ -45,23 +48,21 @@ final class LoomModalBubble: LoomDocumentModalMorphing, LoomHostMotionPlayer {
         content.frame = CGRect(origin: .zero, size: content.frame.size)
         live?.layer.isHidden = false
         realView?.isHidden = true
-        show(player.use(loom_modal_first))
+        show(player.use { loom_modal_advance($0, 0, false, NavigationLayout.shadowOpacity) }.frame)
         LoomHostMotion.play(self)
     }
 
     private var views: [LoomHostView] { [shadow, bubble] + (border.map { [$0] } ?? []) }
     var movesIn: LoomHostWindow? { request.host.window }
     var isOpening: Bool { presentedOpeningFrame != nil }
-    var presentedOpeningFrame: CGRect? {
-        let frame = player.use(loom_modal_presented)
-        return frame.width > 0 ? frame.tokenRect : nil
-    }
+    var presentedOpeningFrame: CGRect? { opens && shown.width > 0 ? shown : nil }
 
     func advance(to time: TimeInterval) -> Bool {
-        let tick = player.use { loom_modal_advance($0, time, NavigationLayout.shadowOpacity) }
+        let tick = player.use { loom_modal_advance($0, time, true, NavigationLayout.shadowOpacity) }
         guard tick.frame.valid else { return false }
         show(tick.frame)
         guard tick.completed else { return true }
+        opens = false
         finish(tick.finish)
         request.completion()
         return false
@@ -69,6 +70,7 @@ final class LoomModalBubble: LoomDocumentModalMorphing, LoomHostMotionPlayer {
 
     func cancel() {
         LoomHostMotion.stop(self)
+        opens = false
         finish(player.use(loom_modal_cancel))
     }
 
@@ -88,6 +90,7 @@ final class LoomModalBubble: LoomDocumentModalMorphing, LoomHostMotionPlayer {
     }
 
     private func show(_ frame: ModalMorphFrame) {
+        shown = frame.rect
         bubble.frame = frame.rect
         bubble.cornerRadius = frame.radius
         let corners = [frame.radii.bottomLeft, frame.radii.bottomRight, frame.radii.topLeft, frame.radii.topRight]

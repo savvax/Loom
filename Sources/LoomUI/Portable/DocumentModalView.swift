@@ -31,10 +31,10 @@ public final class LoomDocumentModalView: LoomDocumentModalBase {
     public let contentView: LoomPlatformView
     let contentControl: LoomViewSlot
     public var isOverlay = false
-    private var input = loom_modal_presentation(false, false, false, false, false)
+    private var input = loom_modal_presentation(false, false, false, false, false, false)
     public var redirectsMouse: Bool {
         get { input.redirectsMouse }
-        set { input = loom_modal_presentation(false, false, newValue, false, false) }
+        set { input = loom_modal_presentation(false, false, newValue, false, false, false) }
     }
     var isPassivePreview = false
     public var isMorphing = false
@@ -180,7 +180,7 @@ public final class LoomDocumentModalView: LoomDocumentModalBase {
         Self.joinRunLoopCommit()
         _ = loomView.handle(event, arguments)
         for (carrier, ids) in elements {
-            for layer in ids.compactMap({ loomView.element(id: $0)?.appKitLayer }) {
+            for layer in ids.flatMap({ id in loomView.element(id: id)?.appKitLayer.map { [$0] } ?? loomView.attachmentLayers(id: id) }) {
                 _ = loomView.mirrorKeyframes(of: LoomDocumentModalViewPlan.motionKey(for: carrier), onto: layer)
             }
         }

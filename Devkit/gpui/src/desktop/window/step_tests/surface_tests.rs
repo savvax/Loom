@@ -186,8 +186,11 @@ fn a_drag_can_outlive_the_entrance_and_settle_without_host_frames() {
     let drag = |stand: &mut Stand, phase, y, at| {
         let event = gpui::TouchDragEvent { phase, start_position, position: gpui::point(px(50.), px(y)) };
         TEST_TIME.set(Some(at));
+        frame_log::system::open(true);
         stand.cx.update_window(stand.window, |_, window, cx| assert!(contact::drag_sheet(&event, window, cx))).unwrap();
         stand.tick(RequestFrameOptions { bypass_inactive_throttling: true, ..Default::default() });
+        assert_eq!(frame_log::system::lines(), ["[Scroll] measured=0 arranged=0 recorded=0 replayed=0 placed=0 painted=0"]);
+        frame_log::system::open(false);
         assert_eq!(retained().1, 0);
         assert_eq!(stand.painted().0, before.0);
         assert_eq!(painted_items(), paints);

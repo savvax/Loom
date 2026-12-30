@@ -76,8 +76,6 @@ control_calls! {
             let Some([pacer]) = states else { return false };
             pacer.frame(timestamp, period, end, work, native_period)
         });
-    fn loom_pacer_fitting(state:FramePacer, demand:f64, native_period:f64) -> i64 = state.divisor,
-        state.fitting(demand, native_period);
     fn loom_clock_rate(fast:bool, paced:bool, rate:f32, limit:f32, screen:f32, low_power:bool) -> RateChoice = RateChoice::default(), {
         RatePreference::resolve(fast, paced.then_some(rate), limit, screen, low_power).into()
     };
@@ -158,7 +156,6 @@ control_calls! {
     fn loom_clock_settling_duration(mass:f64, stiffness:f64, damping:f64) -> f64 = 0.,
         Timing::settling_duration(mass, stiffness, damping);
     fn loom_clock_bezier(a:f64, b:f64, c:f64, d:f64, progress:f64) -> f64 = 0., clock::bezier(a, b, c, d, progress);
-    fn loom_clock_snap(a:f64, b:f64, c:f64, d:f64, progress:f64) -> f64 = 0., clock::snapping_bezier(a, b, c, d, progress);
     fn loom_clock_residual(mass:f64, stiffness:f64, damping:f64, velocity:f64, time:f64) -> f64 = 0.,
         clock::residual_spring(mass, stiffness, damping, velocity, time);
     fn loom_clock_spring_progress(mass:f64, stiffness:f64, damping:f64, span:f64, duration:f64, time:f64) -> f64 = 0.,
@@ -178,8 +175,6 @@ control_calls! {
 control_calls! {
     fn loom_modal_motion(control:Rect, modal:Rect, opening:bool, start:Rect) -> ModalMotion = ModalMotion::default(),
         ModalMotion::transition(control, modal, opening, Some(start));
-    fn loom_modal_retarget(motion:ModalMotion, modal:Rect, now:f64, begin:f64, scale:f64) -> ModalMotion = motion,
-        motion.retargeted(modal, modal::elapsed(now, begin, scale), modal::springs(true));
     fn loom_modal_sample(motion:ModalMotion, fraction:f64) -> Sample = Sample::default(), {
         let (rect, fraction) = motion.sample(fraction);
         Sample { rect, fraction }
@@ -267,21 +262,20 @@ struct Ending {
     restore: bool,
     show: bool,
     remove: bool,
+    outdated: bool,
 }
 
 impl From<Option<modal::Finish>> for Ending {
     fn from(finish: Option<modal::Finish>) -> Self {
-        finish.map_or_else(Self::default, |f| Self { restore: true, show: f.shows_modal, remove: f.removes_bubble })
+        finish.map_or_else(Self::default, |f| Self { restore: true, show: f.shows_modal, remove: f.removes_bubble, outdated: false })
     }
 }
 
 use modal::presentation;
 
 control_calls! {
-    fn loom_modal_presentation(effect:bool,below:bool,redirects:bool,passive:bool,full:bool) -> presentation::Presentation = Default::default(),
-        presentation::presentation(effect, below, redirects, passive, full);
-    fn loom_modal_placement(full:bool,below:bool,sheet:bool) -> presentation::Placement = Default::default(),
-        presentation::placement(full, below, sheet);
+    fn loom_modal_presentation(effect:bool,below:bool,redirects:bool,passive:bool,full:bool,sheet:bool) -> presentation::Presentation = Default::default(),
+        presentation::presentation(effect, below, redirects, passive, full, sheet);
     fn loom_modal_events(bound:bool,overlay:bool,window:bool,passive:bool,redirects:bool) -> presentation::Events = Default::default(),
         presentation::events(bound, overlay, window, passive, redirects);
     fn loom_modal_visibility(attached:bool,closing:bool,passive:bool,common:bool) -> presentation::Visibility = Default::default(),
@@ -297,22 +291,32 @@ impl Number for ModalMorphRun {}
 
 control_calls! {
     fn loom_modal_run(opening:bool,lands:bool) -> ModalMorphRun = ModalMorphRun::default(), ModalMorphRun::new(opening, lands);
-    fn loom_modal_run_target(run:ModalMorphRun,rect:Rect) -> bool = false, run.can_retarget(rect);
+    fn loom_modal_retarget(run:ModalMorphRun, modal:Rect, now:f64, begin:f64, scale:f64) -> ModalMotion = refused_motion(),
+        run.retargeted(modal, modal::springs(true), || modal::elapsed(now, begin, scale)).unwrap_or_else(refused_motion);
     fn loom_modal_run_play(run:*mut ModalMorphRun,motion:ModalMotion,scale:f64) -> Playback = Playback::default(),
         lend_written(run, 1, |runs| runs.and_then(|r| r.first_mut()).map_or_else(Playback::default, |r| {
             let (duration, count) = r.play_segment(motion, scale);
             Playback { duration, count }
         }));
-    fn loom_modal_run_stopped(run:ModalMorphRun,generation:u64) -> u8 = 0, match run.stopped(generation) {
-        modal::Stop::Outdated => 0,
-        modal::Stop::Waits => 1,
-        modal::Stop::Finishes => 2,
-    };
-    fn loom_modal_run_finish(run:*mut ModalMorphRun,cancel:bool) -> Ending = Ending::default(), {
+    fn loom_modal_run_finish(run:*mut ModalMorphRun,generation:u64,cancel:bool) -> Ending = Ending::default(), {
         lend_written(run, 1, |runs| {
-            runs.and_then(|r| r.first_mut()).and_then(|r| if cancel { r.cancel() } else { r.finish() }).into()
+            let Some(run) = runs.and_then(|r| r.first_mut()) else { return Ending::default() };
+            if cancel {
+                return run.cancel().into();
+            }
+            match run.stopped(generation) {
+                modal::Stop::Outdated => Ending { outdated: true, ..Ending::default() },
+                modal::Stop::Waits => Ending::default(),
+                modal::Stop::Finishes => run.finish().into(),
+            }
         })
     };
+}
+
+fn refused_motion() -> ModalMotion {
+    let mut motion = ModalMotion::default();
+    motion.duration = -1.;
+    motion
 }
 
 #[repr(C)]
@@ -342,14 +346,15 @@ control_calls! {
         let config = PlayerConfig { opening, control, modal, starting: starting.then_some(start), size, style: style.into(), viewport: live.then_some(viewport), reduced };
         crate::keep(|_| 0, || ModalMorphPlayer::new(config).map(Mutex::new))
     };
-    fn loom_modal_presented(id:u64) -> Rect = Rect::ZERO, player(id, |p| p.presented_opening_frame().unwrap_or_default());
-    fn loom_modal_first(id:u64) -> Frame = Frame::default(), player(id, |p| p.first().map(Frame::from).unwrap_or_default());
     fn loom_modal_redirect(id:u64, modal:Rect, size:Size, now:f64, shadow:f64) -> Frame = Frame::default(), player(id, |p| {
         p.set_shadow_opacity(shadow);
         p.retarget(modal, size, now).map(Frame::from).unwrap_or_default()
     });
-    fn loom_modal_advance(id:u64, now:f64, shadow:f64) -> Tick = Tick::default(), player(id, |p| {
+    fn loom_modal_advance(id:u64, now:f64, running:bool, shadow:f64) -> Tick = Tick::default(), player(id, |p| {
         p.set_shadow_opacity(shadow);
+        if !running {
+            return Tick { frame: p.first().map(Frame::from).unwrap_or_default(), ..Tick::default() };
+        }
         let Some(tick) = p.advance(now) else { return Tick::default() };
         Tick { frame: tick.frame.into(), finish: tick.finish.into(), completed: tick.completed }
     });

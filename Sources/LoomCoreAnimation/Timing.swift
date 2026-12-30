@@ -77,10 +77,6 @@ public struct LoomAnimationTiming: Hashable {
         loom_clock_bezier(x1, y1, x2, y2, x)
     }
 
-    package static func snappingBezier(_ x1: Double, _ y1: Double, _ x2: Double, _ y2: Double, _ x: Double) -> Double {
-        loom_clock_snap(x1, y1, x2, y2, x)
-    }
-
     public var isLinear: Bool {
         if case .timing("linear") = kind { return true }
         return false

@@ -360,3 +360,17 @@ fn a_late_frame_finishes_the_real_glide() {
     assert!((fling.step(lifted + 5.).unwrap().y - 1000.).abs() <= 1.5);
     assert!(!fling.moving());
 }
+
+#[test]
+fn a_copy_does_not_advance_the_original_fling() {
+    let mut first = Fling::default();
+    for i in 0..12 {
+        first.track(Point { x: 0., y: 16. }, f64::from(i) / 125.);
+    }
+    let lift = 12. / 125.;
+    first.start(lift, 1.);
+    let mut second = first.clone();
+    let distance = first.step(lift + 0.02).unwrap().y;
+    assert!(distance > 0.);
+    assert_eq!(second.step(lift + 0.02).unwrap().y, distance);
+}

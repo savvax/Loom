@@ -191,6 +191,15 @@ final class FloatingLayoutTests: XCTestCase {
         XCTAssertNil(mounted)
     }
 
+    func testATitleMovesWithTheTrackOfItsCarrier() throws {
+        let document = try LoomCompiler.compile(#"state run = 0 on retitle() { run = run + 1 } VStack { Text("Title").id("title"); Text("Other").id("other"); Rect().keyframes(opacity: run > 0 ? [0, 1] : [], duration: 0.2, restart: run).id("modal.motion.title") }"#)
+        let modal = LoomDocumentModalView(frame: CGRect(x: 0, y: 0, width: 320, height: 240), chrome: .init(document: document, state: [:], context: .init(theme: .light, localize: { $0 })))
+        let window = makeWindow(modal.view)
+        defer { window.close() }
+        modal.play("retitle", [], onto: ["title": ["title"]])
+        XCTAssertEqual(["title", "other"].map { modal.loomView.attachmentLayers(id: $0).map { $0.animationKeys() ?? [] } }, [[["loom.mirror.opacity"]], [[]]])
+    }
+
     func testMorphKeepsTheOriginalContainerUntilTheNextUpdate() throws {
         let document = try LoomCompiler.compile("""
         state shown = true

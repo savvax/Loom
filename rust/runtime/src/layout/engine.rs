@@ -2,6 +2,7 @@ use super::box_model::{Insets, Size};
 use super::style::{Align, Justify, LayoutStyle, flag, max, min, or};
 use super::tree::{Kind, NIL, Point, SavedMeasures, Span, Tree, WidthRange, bit};
 use crate::model::Frame;
+use std::cell::Cell;
 use std::ops::{Deref, DerefMut};
 
 pub const INF: f64 = f64::INFINITY;
@@ -176,9 +177,32 @@ impl DerefMut for Layout {
     }
 }
 
+thread_local! {
+    static WORK: Cell<(usize, usize)> = const { Cell::new((0, 0)) };
+}
+
+pub fn take_work() -> (usize, usize) {
+    WORK.take()
+}
+
 pub(super) struct Pass<'a, M: Measurer> {
-    pub l: &'a mut Layout,
+    l: &'a mut Layout,
     pub host: &'a mut M,
+    before: (usize, usize),
+}
+
+impl<'a, M: Measurer> Pass<'a, M> {
+    pub fn new(l: &'a mut Layout, host: &'a mut M) -> Self {
+        let before = (l.measure_count, l.arrange_count);
+        Self { l, host, before }
+    }
+}
+
+impl<M: Measurer> Drop for Pass<'_, M> {
+    fn drop(&mut self) {
+        let (measured, arranged) = WORK.get();
+        WORK.set((measured + self.l.measure_count - self.before.0, arranged + self.l.arrange_count - self.before.1));
+    }
 }
 
 impl<M: Measurer> Deref for Pass<'_, M> {
@@ -236,7 +260,7 @@ pub(super) fn is_zero(frame: Frame) -> bool {
 
 impl Layout {
     pub fn layout<M: Measurer>(&mut self, host: &mut M, root: u32, viewport: Size) {
-        let mut pass = Pass { l: self, host };
+        let mut pass = Pass::new(self, host);
         pass.start_pass();
         if pass.visible_resize_only && !pass.deferred.is_empty() {
             pass.revisit_deferred_stacks();
@@ -261,11 +285,11 @@ impl Layout {
         if !pass.anchors.is_empty() {
             pass.restore_resize_anchors();
         }
-        self.tree.recycle();
+        pass.tree.recycle();
     }
 
     pub fn probe_size<M: Measurer>(&mut self, host: &mut M, root: u32, viewport: Size) {
-        let mut pass = Pass { l: self, host };
+        let mut pass = Pass::new(self, host);
         pass.start_pass();
         pass.hold_hidden_pages(root);
         let previous = pass.enter_top_down(root);
@@ -274,7 +298,7 @@ impl Layout {
     }
 
     pub fn root_size<M: Measurer>(&mut self, host: &mut M, root: u32, proposal: Size) -> Size {
-        let mut pass = Pass { l: self, host };
+        let mut pass = Pass::new(self, host);
         if !pass.boundaries.is_empty() {
             pass.relayout_boundaries(root);
         }

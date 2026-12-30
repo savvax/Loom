@@ -38,7 +38,15 @@ fn install(lab: &Path, out: &Path, desktop: &Path) -> io::Result<()> {
         let timed = format!(
             "    use super::stage::runtime_render::lab::android;\n    let _timing = android::measure(android::PREPARE);\n{entry}"
         );
-        fs::write(window, source.replace(entry, &timed))?;
+        let mut source = source.replace(entry, &timed);
+        if env::var_os("CARGO_FEATURE_PORTABLE").is_some() {
+            let run = "    HOOKS.set(Some(Hooks { frame, input: Some(Input { mouse, scroll, key }) }));";
+            let place = "    show_rust_page(handle, |page| page.place(handle, surface,";
+            assert!(source.contains(run) && source.contains(place));
+            source = source.replacen(run, &format!("    if super::runtime_render::lab::android::portable::register(frame, STEP.get()) {{ return true; }}\n{run}"),1)
+              .replace(place, &format!("    use super::runtime_render::lab::android;\n    let _record = android::measure(android::RECORD);\n    let x = x + android::portable::offset();\n{place}"));
+        }
+        fs::write(window, source)?;
     }
     let flight = desktop.join("window/contact/flight.rs");
     let source = fs::read_to_string(&flight)?;

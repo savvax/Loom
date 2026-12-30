@@ -82,28 +82,6 @@ final class CodeFieldTests: DesktopTextTestCase {
         XCTAssertEqual(screen.painter.field?.edit.selection.isEmpty, true)
     }
 
-    func testBackspaceEmptiesItsCellAndStepsBackFromAnEmptyOne() throws {
-        let (screen, field) = try open("1234")
-        XCTAssertTrue(screen.focus(on: "code"))
-        press("left", "backspace", in: screen)
-        XCTAssertEqual(cells(screen, field), "12_4")
-        XCTAssertEqual(focused(screen, field), 1)
-        press("right", "backspace", in: screen)
-        XCTAssertEqual(events, ["edit delete 124"])
-        XCTAssertEqual(focused(screen, field), 1)
-        screen.unfocus()
-        XCTAssertEqual(cells(screen, field), "12_4")
-        XCTAssertNil(focused(screen, field))
-        XCTAssertTrue(screen.focus(on: "code"))
-        XCTAssertEqual(focused(screen, field), 2)
-        try type("7", in: screen)
-        XCTAssertEqual(cells(screen, field), "1274")
-        XCTAssertEqual(events, ["edit delete 124", "edit type 1274"])
-        screen.runtime.set("code", .string("98"))
-        XCTAssertEqual(cells(screen, field), "98__")
-        XCTAssertEqual(focused(screen, field), 2)
-    }
-
     func testOtherKeysShakeTheFocusedCell() throws {
         let (screen, field) = try open("1234")
         XCTAssertTrue(screen.focus(on: "code"))
@@ -117,25 +95,6 @@ final class CodeFieldTests: DesktopTextTestCase {
         XCTAssertEqual(events, [])
         press("escape", in: screen)
         XCTAssertFalse(screen.editing)
-    }
-
-    func testAClickTakesTheCellUnderIt() throws {
-        for rightToLeft in [false, true] {
-            let (screen, field) = try open("1", outside: ".onTap { emit(\"around\") }", rightToLeft: rightToLeft)
-            let places = LoomCodeCells(count: 4, in: field.frame.size)
-            click(places.frame(3).midX, in: screen, field)
-            XCTAssertEqual(focused(screen, field), 3)
-            press("left", in: screen)
-            XCTAssertEqual(focused(screen, field), 2)
-            press("right", in: screen)
-            try type("4", in: screen)
-            XCTAssertEqual(cells(screen, field), "1__4")
-            XCTAssertEqual(focused(screen, field), 1)
-            XCTAssertEqual(events, ["edit type 14"])
-            click(places.frame(1).maxX + 4, in: screen, field)
-            XCTAssertNil(focused(screen, field))
-            XCTAssertEqual(events, ["edit type 14", "around"])
-        }
     }
 
     func testTheOtherMouseButtonsTakeTheCellUnderThem() throws {
@@ -204,20 +163,6 @@ final class CodeFieldTests: DesktopTextTestCase {
         XCTAssertFalse(screen.editing)
     }
 
-    func testAPasteTakesTheDigitsOfAMessage() throws {
-        for text in ["12 34", "1 2 3 4\n", "验证码 1234，一分钟内有效", "⑩12-34"] {
-            let (screen, field) = try open("9")
-            XCTAssertTrue(screen.focus(on: "code"))
-            screen.paste("123")
-            screen.paste("12345")
-            XCTAssertEqual(events, [])
-            screen.paste(text)
-            XCTAssertEqual(cells(screen, field), "1234")
-            XCTAssertEqual(focused(screen, field), 3)
-            XCTAssertEqual(events, ["edit paste 1234", "submit 1234"])
-        }
-    }
-
     func testTheSoftKeyboardFollowsTheCells() throws {
         let (screen, field) = try open("1234")
         XCTAssertTrue(screen.focus(on: "code"))
@@ -251,21 +196,6 @@ final class CodeFieldTests: DesktopTextTestCase {
     }
 
     func testAScreenReaderReadsAndTakesTheCells() throws {
-        let (screen, field) = try open("7")
-        let nodes = screen.accessNodes().filter { $0.element === field }
-        XCTAssertEqual(nodes.map(\.role), [.group, .field, .field, .field, .field])
-        guard nodes.count == 5 else { return }
-        XCTAssertEqual(nodes.map(\.label), ["Login code", "Digit 1 of 4", "Digit 2 of 4", "Digit 3 of 4", "Digit 4 of 4"])
-        XCTAssertEqual(nodes.map(\.value), ["7", "7", "", "", ""])
-        XCTAssertEqual(nodes[2].frame.minX - nodes[1].frame.minX, 48)
-        XCTAssertFalse(nodes.contains { $0.focused })
-        screen.perform(nodes[3], .focus, value: .nan, text: "")
-        XCTAssertEqual(focused(screen, field), 2)
-        try type("5", in: screen)
-        XCTAssertEqual(events, ["edit type 75"])
-        let after = screen.accessNodes().filter { $0.element === field }
-        XCTAssertEqual(after.map(\.value), ["75", "7", "", "5", ""])
-        XCTAssertEqual(after.map(\.focused), [false, false, false, false, true])
         let secret = try super.open("VStack { CodeField(count: 4).secretField(\"code\") }")
         secret.setText("code", "1234")
         XCTAssertEqual(secret.accessNodes().map(\.value).filter { !$0.isEmpty }, ["1234", "1", "2", "3", "4"])

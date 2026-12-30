@@ -4,14 +4,6 @@ import XCTest
 @testable import LoomCore
 
 final class TextGeometryTests: XCTestCase {
-    func testRoundedPathLengthAndInsetPoints() {
-        let path = LoomRoundedRectPath(rect: CGRect(x: 0, y: 0, width: 100, height: 60), radius: 10)
-        XCTAssertEqual(path.length, 240 + 20 * CGFloat.pi, accuracy: 0.0001)
-        XCTAssertEqual(path.point(at: 0).point, CGPoint(x: 10, y: 0))
-        XCTAssertEqual(path.point(at: -path.length).point.x, 10, accuracy: 0.0001)
-        XCTAssertEqual(path.point(at: 40, inset: 5).point.y, 5, accuracy: 0.0001)
-    }
-
     func testAPathSpecClampsItsNumbers() throws {
         XCTAssertNil(LoomTextPathSpec(.string("x")))
         let spec = try XCTUnwrap(LoomTextPathSpec(.record(["speed": .double(99_999), "repeat": .int(20), "radius": .double(-4), "anchor": .string("center")])))

@@ -77,6 +77,15 @@ fn a_path_goes_around_the_box_once() {
 }
 
 #[test]
+fn a_rounded_path_starts_after_its_corner_and_moves_inside() {
+    let path = RoundedPath::new(&BOX, 10.0);
+    assert!((path.length() - (240.0 + 20.0 * PI)).abs() < 1e-4);
+    assert_eq!(path.place(0.0, 0.0).point, [10.0, 0.0]);
+    assert!((path.place(-path.length(), 0.0).point[0] - 10.0).abs() < 1e-4);
+    assert!((path.place(40.0, 5.0).point[1] - 5.0).abs() < 1e-4);
+}
+
+#[test]
 fn a_moving_text_turns_without_jumps() {
     let path = TextPath { rect: BOX, radius: 10.0, offset: -5.0, speed: 20.0, inset: 2.0, copies: 2 };
     let clusters = [Cluster { distance: 0.0, copy: 0 }, Cluster { distance: 30.0, copy: 1 }];

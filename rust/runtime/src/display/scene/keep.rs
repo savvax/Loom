@@ -124,6 +124,7 @@ pub(super) struct WrittenScene {
     pub seen: Vec<SceneSeen>,
     windows: crate::hashing::Map<u32, ClippedRows>,
     pub rolling: Option<(u32, f64)>,
+    coverage: Option<(std::ops::Range<usize>, crate::model::Frame)>,
 }
 
 #[derive(Clone, Copy)]
@@ -417,6 +418,7 @@ impl Scene {
             std::mem::swap(&mut self.seen, &mut self.last.seen);
             std::mem::swap(&mut self.windows, &mut self.last.windows);
             self.last.rolling = self.rolling;
+            self.last.coverage = self.coverage.take();
         } else {
             self.last.seen.clear();
         }
@@ -461,6 +463,12 @@ impl Scene {
     }
 
     pub fn is_rolling(&self) -> bool { self.rolling.is_some() }
+
+    pub fn scroll_coverage(&self, body: &std::ops::Range<usize>) -> Option<crate::model::Frame> {
+        let (rows, coverage) = self.coverage.as_ref()?;
+        (!rows.is_empty() && body.start <= rows.start && rows.end <= body.end
+            && self.exits.samples.is_empty() && self.exits.slides.is_empty()).then_some(*coverage)
+    }
 
     fn single_rows(&self) -> impl Iterator<Item = &SceneSeen> {
         self.seen.iter().filter(|row| row.rows == 1 && row.cmd_first < row.cmd_end)
@@ -683,6 +691,15 @@ pub(super) fn keep_scene_subtree(
     }
     let (loop_base, turn_base, swap_base) = (into.loops.len(), into.turn_origins.len(), into.swaps.table.len());
     let at = |command: usize| command - seen.cmd_first as usize + cmd_base as usize;
+    if let Some((range, area)) = &into.last.coverage
+        && !range.is_empty() && seen.cmd_first as usize <= range.start && range.end <= seen.cmd_end as usize
+        && into.coverage.is_none() && page.scrollers.shows()
+    {
+        let mut clip = *area;
+        shift_frame(&mut clip, dx, dy);
+        into.coverage = Some((at(range.start)..at(range.end), clip));
+        into.rolling = into.last.rolling.map(|(list, offset)| (list, offset - dy));
+    }
     for (command, known, pivot) in &into.last.loops[loops] {
         let pivot = match into.last.commands[*command].step {
             Step::Group { effect: Effect::Transform(_), .. } => [pivot[0] + dx, pivot[1] + dy],

@@ -312,4 +312,36 @@ mod tests {
         assert!(!text.contains("## Font styles"));
         assert!(!text.contains("## Images"));
     }
+
+    #[test]
+    fn names_of_swiftui_that_loom_lacks_print_what_to_do_instead() {
+        let rows = |text: &str| text.split('\n').filter(|line| line.starts_with("| ")).count();
+        for (heading, names) in [
+            (
+                "start topic, What a document cannot see or do",
+                &[("task", "Appear and disappear"), ("sheet", "Sheets"), ("NSPasteboard", "Clipboard")][..],
+            ),
+            (
+                "start topic, SwiftUI names with a Loom form",
+                &[
+                    ("onScrollGeometryChange", "ScrollView(offset: $y)"),
+                    ("GeometryReader", ".geometry($size)"),
+                    ("ScrollViewReader", "scroll.to("),
+                    ("scrollTo", "scroll.to("),
+                    ("TextEditor", ".lineLimit(5)"),
+                    ("contextMenu", "rootX"),
+                    ("onKeyPress", "on key(name, modifiers)"),
+                ],
+            ),
+        ] {
+            for &(name, row) in names {
+                let text = lookup(name, false).unwrap();
+                assert!(text.starts_with(heading), "{name}: {text}");
+                assert!(text.contains(row), "{name}: {text}");
+                assert_eq!(rows(&text), 2, "{name}: {text}");
+            }
+        }
+        assert!(lookup("onMenu", false).unwrap().contains("### onMenu"));
+        assert!(lookup("onScroll", false).unwrap().contains("### onScroll"));
+    }
 }

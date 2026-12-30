@@ -1,5 +1,5 @@
 use super::*;
-use crate::controls::characters::WordMap;
+use crate::controls::{characters::WordMap, typing::Segmented};
 
 const FAMILY: &str = "👨‍👩‍👧";
 
@@ -1051,5 +1051,136 @@ fn words_are_the_same_from_every_offset() {
             }
             assert_eq!(m.word_at(at), offset(start)..offset(end));
         }
+    }
+}
+
+const UNICODE: Segmented = Segmented {
+    clusters: |text| {
+        loom_strings::characters(text)
+            .scan(0, |end, cluster| {
+                *end += cluster.len();
+                Some(*end)
+            })
+            .collect()
+    },
+    words: |_| Vec::new(),
+};
+
+fn limited(text: &str, limit: usize) -> TextEdit {
+    TextEdit::new(text, limit, false)
+}
+
+fn write(edit: &mut TextEdit, text: &str) -> bool {
+    edit.replace_range(&UNICODE, None, text, EditKind::Other).unwrap()
+}
+
+#[test]
+fn a_paste_keeps_only_the_accent_that_fits() {
+    let mut edit = limited("e", 1);
+    write(&mut edit, "\u{301}x");
+    assert_eq!(edit.text().encode_utf16().collect::<Vec<_>>(), [0x65, 0x301]);
+    assert_eq!(count(&UNICODE, edit.text()).unwrap(), 1);
+    assert_eq!(edit.selection(), 2..2);
+    assert_eq!(edit.undo_depth(), 1);
+    edit.undo();
+    assert_eq!(edit.text(), "e");
+    assert_eq!(edit.selection(), 1..1);
+}
+
+#[test]
+fn an_ended_draft_keeps_the_skin_tone_before_the_rest() {
+    let mut edit = limited("👍!", 2);
+    edit.select(2, 2);
+    edit.mark("🏽x", None);
+    edit.unmark(&UNICODE).unwrap();
+    assert_eq!(edit.text(), "👍🏽!");
+    assert_eq!(edit.selection(), 4..4);
+    assert_eq!(edit.marked(), None);
+    edit.undo();
+    assert_eq!(edit.text(), "👍!");
+}
+
+#[test]
+fn an_ended_draft_keeps_the_selection_after_its_cut_end() {
+    let mut edit = limited("ab", 3);
+    edit.select(1, 1);
+    edit.mark("🌍xy", None);
+    edit.select(6, 5);
+    edit.unmark(&UNICODE).unwrap();
+    assert_eq!(edit.text(), "a🌍b");
+    assert_eq!(edit.selected(), "b");
+    assert_eq!((edit.anchor(), edit.caret()), (4, 3));
+    assert_eq!(edit.marked(), None);
+    assert_eq!(edit.undo_depth(), 1);
+    edit.undo();
+    assert_eq!(edit.text(), "ab");
+    assert_eq!(edit.selection(), 1..1);
+}
+
+#[test]
+fn an_ended_draft_cuts_only_the_removed_end_of_the_selection() {
+    let mut edit = limited("ab", 3);
+    edit.select(1, 1);
+    edit.mark("🌍xy", Some(0..3));
+    edit.unmark(&UNICODE).unwrap();
+    assert_eq!(edit.selected(), "🌍");
+    assert_eq!(edit.selection(), 1..3);
+}
+
+#[test]
+fn a_draft_in_a_full_field_keeps_the_selection_and_the_redo() {
+    let mut edit = limited("ab", 2);
+    edit.select(0, 1);
+    write(&mut edit, "x");
+    edit.undo();
+    edit.select(1, 1);
+    edit.mark("🌍", None);
+    edit.select(3, 4);
+    edit.unmark(&UNICODE).unwrap();
+    assert_eq!(edit.text(), "ab");
+    assert_eq!(edit.selected(), "b");
+    assert_eq!(edit.marked(), None);
+    assert_eq!(edit.undo_depth(), 0);
+    edit.redo();
+    assert_eq!(edit.text(), "xb");
+}
+
+#[test]
+fn a_paste_joins_both_neighbours_in_a_full_field() {
+    let mut edit = limited("👨💻", 2);
+    edit.select(2, 2);
+    write(&mut edit, "\u{200d}👧👩\u{200d}");
+    assert_eq!(edit.text(), "👨\u{200d}👧👩\u{200d}💻");
+    assert_eq!(count(&UNICODE, edit.text()).unwrap(), 2);
+    assert_eq!(edit.selection(), 8..8);
+    edit.undo();
+    assert_eq!(edit.text(), "👨💻");
+    assert_eq!(edit.selection(), 2..2);
+}
+
+#[test]
+fn an_ended_draft_joins_both_neighbours_and_loses_the_rest() {
+    let mut edit = limited("👍💻", 2);
+    edit.select(2, 2);
+    edit.mark("🏽👩\u{200d}x", None);
+    edit.unmark(&UNICODE).unwrap();
+    assert_eq!(edit.text(), "👍🏽👩\u{200d}💻");
+    assert_eq!(edit.selection(), 7..7);
+    assert_eq!(edit.marked(), None);
+}
+
+#[test]
+fn a_plain_paste_into_a_full_field_does_nothing() {
+    let mut edit = limited("a", 1);
+    write(&mut edit, "bc");
+    assert_eq!(edit.text(), "a");
+    assert_eq!(edit.undo_depth(), 0);
+}
+
+#[test]
+fn pasted_lines_are_joined_with_one_space() {
+    let edit = limited("", 0);
+    for (pasted, joined) in [("one line", "one line"), ("a\nb\r\n\nc\u{2028}", "a b c"), ("\n", "\n")] {
+        assert_eq!(edit.paste_text(&UNICODE, pasted).unwrap(), joined);
     }
 }

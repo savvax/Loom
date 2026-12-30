@@ -82,6 +82,7 @@ impl Level<'_> {
 
 struct Reader<'s, 'a> {
     left: usize,
+    text_bytes: usize,
     recording: bool,
     packs: bool,
     v2: bool,
@@ -101,7 +102,7 @@ fn count(data: &mut &[u8]) -> Option<usize> {
 impl<'a> Reader<'_, 'a> {
     fn text(&self, data: &mut &'a [u8]) -> Option<&'a str> {
         let n = count(data)?;
-        (n <= crate::values::STRING_BYTES || self.recording).then_some(())?;
+        (n <= self.text_bytes).then_some(())?;
         let (text, rest) = data.split_at_checked(n)?;
         *data = rest;
         std::str::from_utf8(text).ok()
@@ -450,6 +451,7 @@ pub(super) fn one_with_shapes<'a, T>(
 ) -> Option<T> {
     let mut reader = Reader {
         left: MAX_VALUES,
+        text_bytes: crate::values::STRING_BYTES,
         recording: false,
         packs: false,
         v2,
@@ -463,6 +465,7 @@ pub fn unpacked<T>(bytes: &[u8], max_values: usize, work: impl FnOnce(Input<'_>)
     let mut shapes = WireShapes::default();
     Reader {
         left: MAX_VALUES.min(max_values.checked_sub(1)?),
+        text_bytes: crate::values::STRING_BYTES,
         recording: false,
         packs: false,
         v2: false,
@@ -484,6 +487,14 @@ pub fn value<T>(
 }
 
 pub fn page<T>(bytes: &[u8], work: impl FnOnce(Input<'_>) -> T) -> Option<T> {
+    framed(bytes, crate::values::STRING_BYTES, work)
+}
+
+pub fn host_text<T>(bytes: &[u8], work: impl FnOnce(Input<'_>) -> T) -> Option<T> {
+    framed(bytes, 16 << 20, work)
+}
+
+fn framed<T>(bytes: &[u8], text_bytes: usize, work: impl FnOnce(Input<'_>) -> T) -> Option<T> {
     if bytes.len() > 16 << 20 {
         return None;
     }
@@ -497,6 +508,7 @@ pub fn page<T>(bytes: &[u8], work: impl FnOnce(Input<'_>) -> T) -> Option<T> {
     let mut shapes = WireShapes::default();
     Reader {
         left: MAX_VALUES,
+        text_bytes,
         recording: false,
         packs: true,
         v2,
@@ -509,6 +521,7 @@ pub fn recorded<T>(bytes: &[u8], work: impl FnOnce(Input<'_>) -> T) -> Option<T>
     let mut shapes = WireShapes::default();
     Reader {
         left: MAX_VALUES,
+        text_bytes: usize::MAX,
         recording: true,
         packs: false,
         v2: false,
@@ -817,6 +830,22 @@ mod tests {
         let sizes = blocks.blocks.iter().map(Vec::capacity).sum::<usize>();
         let used = blocks.blocks.iter().map(Vec::len).sum::<usize>();
         assert!(sizes < used + largest + used / 16);
+    }
+
+    #[test]
+    fn a_page_refuses_a_long_text_that_the_host_path_reads() {
+        let n = crate::values::STRING_BYTES + 1;
+        let mut data = b"LPI1".to_vec();
+        data.push(5);
+        data.extend((n as u32).to_le_bytes());
+        data.resize(data.len() + n, b'x');
+        assert!(page(&data, |_| ()).is_none());
+        assert!(host_text(&data, |_| ()).is_some());
+        for (size, accepted) in [(16 << 20, true), ((16 << 20) + 1, false)] {
+            data.resize(size, b'x');
+            data[5..9].copy_from_slice(&((size - 9) as u32).to_le_bytes());
+            assert_eq!(host_text(&data, |_| ()).is_some(), accepted);
+        }
     }
 
     #[test]

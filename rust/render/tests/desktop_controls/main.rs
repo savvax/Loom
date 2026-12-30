@@ -2,6 +2,7 @@
 
 mod chart_hover;
 mod clicks;
+mod codes;
 mod colors;
 mod cursors;
 #[path = "../desktop_input/mod.rs"]
@@ -28,5 +29,6 @@ mod tabs;
 mod tilts;
 mod time;
 mod typing;
+mod vanished;
 mod vertical;
 mod views_that_lean;

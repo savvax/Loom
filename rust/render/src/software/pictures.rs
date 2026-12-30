@@ -10,6 +10,10 @@ use std::ops::Range;
 pub use loom_pixels::Image as Bitmap;
 
 pub trait PictureSource {
+    fn filter_across_enlarged_crops(&self) -> bool {
+        false
+    }
+
     fn edge_width(&self) -> loom_pixels::EdgeWidth {
         loom_pixels::EdgeWidth::Fixed
     }
@@ -126,10 +130,17 @@ impl Painter<'_> {
             } else if partial || bounds.intersect(rect) == rect {
                 (pixels, place)
             } else {
-                let part = whole_texels(shape.frame, picture_image, pixels.size())
-                    .and_then(|[columns, rows]| pixels.part(columns, rows));
+                let shown = bounds.intersect(rect);
+                let enlarged = (shown.right - shown.left < rect.right - rect.left && right - left > width)
+                    || (shown.bottom - shown.top < rect.bottom - rect.top && bottom - top > height);
+                let part = if enlarged && self.pictures.is_some_and(PictureSource::filter_across_enlarged_crops) {
+                    None
+                } else {
+                    whole_texels(shape.frame, picture_image, pixels.size())
+                        .and_then(|[columns, rows]| pixels.part(columns, rows))
+                };
                 let (pixels, Edges { left, top, right, bottom }) = match part {
-                    Some(part) => (part, bounds.intersect(rect)),
+                    Some(part) => (part, shown),
                     None => (pixels, Edges::frame(picture_image).device(self.scale, false)),
                 };
                 (pixels, [left, top, right, bottom].map(|edge| edge as f32))

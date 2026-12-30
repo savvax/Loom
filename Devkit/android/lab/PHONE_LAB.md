@@ -1,23 +1,35 @@
 # Loom phone lab
 
-Run inside your farm slot after `~/farm/night/sdk.ready` exists. From Telegram, enter Loom with `cd packages/Loom`. Use a checkout of `rust` containing the lab. The first build fills a private Cargo cache under `$LANE_DIR/phone-lab`. Keep the same slot and output for both builds.
+In the same farm slot, use Loom's `rust` checkout after `~/farm/night/sdk.ready` appears. From Telegram run
 
 ```sh
-cd Devkit/android/lab
+cd packages/Loom/Devkit/android/lab
 time bash build.sh
 name="$FW_LANE-$(date -u +%H%M%S)-a1-old"
 bash send.sh "$name" list chat push back modal menu tabs glass idle
 ```
 
-Choose only the scenes you need. The relay reads `$FW_HANDOVER/phone`. The script copies the signed arm64 APK first and renames the request last. For paired trials use the same prefix with `a1-old`, `a2-new`, `a3-old`, `a4-new`. Rebuild after editing. No adb. Allow a few minutes.
+Select any subset. Extra scenes include `swipe` and `folders`. The first build fills `$LANE_DIR/phone-lab`. Rebuild after editing. Use `LAB_VARIANT=label bash build.sh` to label a build. For pairs, keep one prefix with `a1-old`, `a2-new`, `a3-old`, `a4-new`. The script copies the APK to `$FW_HANDOVER/phone` and renames the request last. Use only the relay. The queue can take longer than the run.
+
+For an optional Swift comparison after `~/farm/night/swift.ready` appears, continue in the same shell. The first Swift build fills another cache.
+
+```sh
+time LAB_SWIFT=1 bash build.sh
+bash send.sh "${name%-a1-old}-a2-new" list chat push back modal menu tabs glass idle
+```
+
+Read all results for that prefix together once the relay finishes.
 
 ```sh
 dir="$HOME/farm/night/results"
-test -e "$FW_HANDOVER/phone/$name.json" && dir="$FW_HANDOVER/phone"
-python3 -B read.py "$dir/$name.json"
-cat "$dir/$name.txt"
+python3 -B read.py "$dir/${name%-a1-old}"*.json
+cat "$dir/${name%-a1-old}"*.txt
 ```
 
-Each entry in `scenes` has three runs. Check `done` and `error` first. Timings are milliseconds, p50/p90/p99 for main and medians for stages in the table. JSON includes all stage percentiles, thermal headroom and its age, CPU frequencies in kHz, and GPU sample count. A dash means unavailable. Counts are per run. Placements count page callbacks. Points include the 24 pt launch drag. Ignore a trial with an error. Presented means handed to Android. Misses estimate unused display intervals during motion. Idle observes five seconds without driving a frame. Compare `list` with `glass` at the same Hz. Swift is zero in the Rust build. Pages and synthetic pictures are warm before motion. GPU times span the first to last timed pass. Main includes surface waits. The two clocks overlap.
+Verify `variant`, `done` and the three runs per scene. Discard runs with errors. Main times are p50/p90/p99 in ms. Other columns show medians. A dash means unavailable. JSON has all percentiles, thermal headroom and age, CPU kHz and GPU sample count. Presented means handed to Android. Misses estimate unused display intervals during motion. Idle observes five seconds. Main includes surface waits and can overlap GPU time, which spans the timed passes. Pages and synthetic pictures are warm.
 
-To add a scene, add a file under `pages/`, add its name to `SCENES` in `lab.rs`, select `document!("name")` in `draw` and set its motion and duration in `draw` and `begin`. Run `bash headless.sh` for day and night checks, then build and send as above.
+Compare wall time (`ms`) with frame-thread `cpu_ms` for blocking. `vsync_age` estimates elapsed time since refresh using recent Choreographer callbacks. The reader shows mid-run MHz. `cpu_khz` samples at the end. Exclusive stages cover surface acquisition, uploads, encoding, finishing the command buffer, queue submission, presentation and polling. Per frame, `submit` sums acquire, finish, queue and present. `prepare` includes staging, encode and poll. `render` covers the renderer. `main_less_acquire` removes the acquire interval.
+
+Counts are per run. Placements count page callbacks, swiftCalls counts Swift frame and scroll callbacks, allocations count the Rust allocator. Points include the 24 pt drag. Compare list and glass at the same Hz and `scroll_mode`. When retention is unavailable, `swift-per-frame` applies the Android fling curve through Swift on every frame. Swift drives the base list or chat only in the optional build. Its time includes bridge work and excludes timed page steps and placement. Rust drives overlays and motion in both.
+
+To add a scene, put a file in `pages/`, add its name to `SCENES` in `lab.rs`, select `document!("name")` in `draw` and set motion and duration in `draw` and `begin`. Run `bash headless.sh` for day and night checks, then build and send.

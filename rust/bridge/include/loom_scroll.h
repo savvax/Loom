@@ -21,7 +21,6 @@ typedef struct { double width, button_width, spacing, edge, side; size_t count; 
 typedef struct { uint8_t state; bool armed, rest, open, expanded; size_t count; } LoomSwipeInfo;
 typedef struct { double value, velocity, target, response, damping; } LoomSwipeSpringReading;
 typedef struct { double delta; uint8_t kind; bool consumed; } LoomPagingStep;
-typedef struct { double x, y; bool valid; } LoomFlingStep;
 LoomBridgeAnswer loom_paging_open(uint64_t id);
 LoomPagingStep loom_paging_handle(uint64_t id, uint64_t phase, uint64_t momentum, double dx, double dy, double time, bool inverted, uint8_t answer);
 bool loom_paging_active(uint64_t id);
@@ -31,11 +30,6 @@ int64_t loom_paging_release(int64_t start, int64_t selected, int64_t count, bool
 double loom_paging_offset(double current, double delta, int64_t selected, int64_t count, double width);
 int64_t loom_paging_neighbor(int64_t selected, double offset);
 int64_t loom_paging_target(int64_t selected, double offset, double width, double speed);
-LoomBridgeAnswer loom_fling_open(uint64_t id);
-void loom_fling_track(uint64_t id, double x, double y, double time, bool handled);
-bool loom_fling_lift(uint64_t id, double time, double scale);
-LoomFlingStep loom_fling_step(uint64_t id, double time, bool advance);
-bool loom_fling_moving(uint64_t id);
 
 LoomBridgeAnswer loom_swipe_open(uint64_t id);
 bool loom_swipe_configure(uint64_t id, LoomSwipeConfig parameters);

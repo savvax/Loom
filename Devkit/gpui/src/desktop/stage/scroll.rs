@@ -1,7 +1,54 @@
-use super::{Fill, Scene, Shape, part::TimedQuad, text};
+use super::{PAINTED, Scene, Shape, part::TimedQuad, text};
 use gpui::{App, Bounds, ContentMask, CornerCurve, Pixels, Point, Window, point, px};
 use loom_render::presentation::{Motion, Sample};
 use std::{ops::{Range, RangeInclusive}, sync::Arc};
+
+#[derive(Clone)]
+pub(super) struct Strip {
+    pub items: Range<usize>,
+    pub viewport: Bounds<Pixels>,
+    pub above: f64,
+    pub below: f64,
+    clips: Vec<(usize, Bounds<Pixels>)>,
+}
+
+impl super::Stage {
+    pub(super) fn begin_strip(&mut self, top: f64, bottom: f64) -> Option<Strip> {
+        let viewport = *self.clips.last()?;
+        let above = f64::from(f32::from(viewport.top())) - top;
+        let below = bottom - f64::from(f32::from(viewport.bottom()));
+        if self.preparing.is_some() || self.is_layered() || above < 0. || below < 0. { return None; }
+        let mut full = viewport;
+        full.origin.y = px(top as f32);
+        full.size.height = px((bottom - top) as f32);
+        self.preparing = Some((viewport, full));
+        Some(Strip { items: self.frame.items.len()..0, viewport, above, below, clips: Vec::new() })
+    }
+
+    pub(super) fn end_strip(&mut self, mut strip: Strip) {
+        self.preparing = None;
+        strip.items.end = self.frame.items.len();
+        if strip.items.is_empty() { return; }
+        for (index, item) in self.frame.items[strip.items.clone()].iter_mut().enumerate() {
+            if !item.clip.is_contained_within(&strip.viewport) {
+                strip.clips.push((index, item.clip));
+                item.clip = item.clip.intersect(&strip.viewport);
+                if let Shape::Group(_, bounds) = &mut item.shape { *bounds = item.clip; }
+            }
+        }
+        self.frame.strip = Some(strip);
+    }
+}
+
+impl Strip {
+    pub(super) fn placed(&self, first: usize, by: Point<Pixels>) -> Self {
+        let mut placed = self.clone();
+        placed.viewport = self.viewport + by;
+        placed.items = first + self.items.start..first + self.items.end;
+        for (_, clip) in &mut placed.clips { *clip = *clip + by; }
+        placed
+    }
+}
 
 pub struct ScrollBand {
     pub generation: u64,
@@ -38,7 +85,19 @@ impl Scroll {
     }
 }
 
+pub(super) fn moves(item: &super::Item) -> bool {
+    matches!(item.shape, Shape::Quad(..) | Shape::Image(_) | Shape::Row(..)
+        | Shape::Group(..) | Shape::Path(..) | Shape::Blend(..) | Shape::Turned(..) | Shape::Specks(..)
+        | Shape::Shadow(..) | Shape::Text(_, _, _, _, 1., false, ..))
+}
+
 impl Scene {
+    fn indicator(&self) -> Option<&super::part::Part> {
+        let mut parts = self.visible_parts().filter(|p| p.scroll_offset().is_some());
+        let part = parts.next()?;
+        parts.next().is_none().then_some(part)
+    }
+
     #[cfg(all(test, feature = "capture"))]
     pub(in crate::desktop) fn shares_strip(&self, other: &Self) -> bool {
         self.scroll.as_ref().zip(other.scroll.as_ref()).is_some_and(|(a, b)| Arc::ptr_eq(&a.band, &b.band))
@@ -62,12 +121,6 @@ impl Scene {
         Some(())
     }
 
-    fn indicator(&self) -> Option<&super::part::Part> {
-        let mut parts = self.parts.iter().filter(|part| !part.is_loop());
-        let thumb = parts.next()?;
-        parts.next().is_none().then_some(thumb)
-    }
-
     pub(in crate::desktop) fn indicator_offset(&self) -> Option<f64> {
         if let Some(scroll) = &self.scroll { return Some(scroll.sample.position); }
         self.indicator()?.scroll_offset()
@@ -83,7 +136,6 @@ impl Scene {
             });
         }
         let part = self.indicator()?;
-        if self.is_behind(&part.items) { return None; }
         self.rows(at, generation, part.items.start, part.scroll_offset()?, launch)
     }
 
@@ -100,6 +152,12 @@ impl Scene {
     }
 
     fn rows(&self, at: Point<Pixels>, generation: u64, end: usize, origin: f64, launch: impl FnOnce(f64) -> Option<Motion>) -> Option<ScrollBand> {
+        if let Some(strip) = self.frame.as_ref()?.strip.as_ref().filter(|s| s.items.end == end && s.viewport.contains(&at)) {
+            let prepared = (origin - strip.above).max(0.)..=origin + strip.below;
+            return Some(ScrollBand {
+                generation, items: strip.items.clone(), viewport: strip.viewport, prepared, origin, motion: launch(origin)?,
+            });
+        }
         let items = self.items().get(..end)?;
         let viewport = items.last()?.clip;
         if !viewport.contains(&at) { return None; }
@@ -168,26 +226,23 @@ impl Scene {
         if items.is_empty() || band.viewport.is_empty() || band.items.start < self.hidden()
             || !self.arcs().is_empty() || !self.cycles_in(&band.items).is_empty()
             || !band.prepared.contains(&band.origin)
-            || !band.origin.is_finite() || !items.iter().all(|item| matches!(item.shape,
-                Shape::Quad(_, _, Fill::Solid(_), ..) | Shape::Image(_) | Shape::Row(..) | Shape::Shadow(..) | Shape::Text(_, _, _, _, 1., false, ..)
-            ))
+            || !band.origin.is_finite() || !items.iter().all(moves)
+            || !self.parts.iter().all(|part| part.can_move_in(&band.items))
         {
             return None;
         }
         let sample = band.motion.sample(time);
         if !band.prepared.contains(&sample.position) { return None; }
-        if self.parts.iter().any(|part| part.is_loop() && part.items.start < band.items.end && part.items.end > band.items.start) {
-            return None;
-        }
         let thumb = if let Some(old) = &self.scroll {
             if old.band.items != band.items || old.band.origin != band.origin { return None; }
             old.thumb.clone()
-        } else if self.parts.iter().all(|part| part.is_loop()) {
-            None
+        } else if let Some(i) = self.parts.iter().position(|p| p.items.start == band.items.end && p.scroll_offset().is_some()) {
+            let thumb = self.parts[i].thumb(band.items.end, band.origin)?;
+            self.parts.remove(i);
+            Some(Arc::new(thumb))
         } else {
-            Some(Arc::new(self.indicator()?.thumb(band.items.end, band.origin)?))
+            None
         };
-        self.parts.retain(|part| part.is_loop());
         self.scroll = Some(Scroll { band: Arc::new(band), sample, thumb, held: None });
         Some(())
     }
@@ -218,12 +273,32 @@ impl Scene {
         let scale = f64::from(window.scale_factor());
         let offset = |y: f64| if scroll.thumb.is_some() { (y * scale).round() / scale } else { y };
         let by = point(px(0.), px((offset(scroll.band.origin) - offset(scroll.sample.position)) as f32));
+        letters.lead = scroll.held.map_or_else(|| scroll.sample.velocity / 30., |(_, stride)| stride * 2.).clamp(-160., 160.) as f32;
+        let mut start = range.start;
+        for (items, shown) in self.parts_in(&range) {
+            self.paint_shifted(scroll, start..items.start, by, letters, window, cx);
+            shown.paint_shifted(scroll, 0..shown.items().len(), by, letters, window, cx);
+            start = items.end;
+        }
+        self.paint_shifted(scroll, start..range.end, by, letters, window, cx);
+    }
+
+    fn paint_shifted(&self, scroll: &Scroll, range: Range<usize>, by: Point<Pixels>, letters: &mut text::Letters, window: &mut Window, cx: &mut App) {
+        if range.is_empty() { return; }
+        let thumb = self.scroll.is_some().then_some(scroll.band.items.end);
+        let mut clips = self.frame.as_ref().and_then(|frame| frame.strip.as_ref())
+            .filter(|strip| strip.items == scroll.band.items)
+            .map(|strip| {
+                let start = range.start.saturating_sub(strip.items.start);
+                let first = if start == 0 { 0 } else { strip.clips.partition_point(|(i, _)| *i < start) };
+                &strip.clips[first..]
+            }).unwrap_or_default().iter().peekable();
         let mut last = None;
         let viewport = scroll.band.viewport;
-        letters.lead = scroll.held.map_or_else(|| scroll.sample.velocity / 30., |(_, stride)| stride * 2.).clamp(-160., 160.) as f32;
+        let mut painted = 0;
         for index in range {
             let knob;
-            let item = if index == scroll.band.items.end {
+            let item = if Some(index) == thumb {
                 let thumb = scroll.thumb.as_ref().unwrap();
                 let Some(item) = thumb.following(scroll.sample.position, scroll.elapsed(self.time)).0 else { continue };
                 knob = item;
@@ -231,16 +306,20 @@ impl Scene {
             } else {
                 &self.items()[index]
             };
-            let by = if index == scroll.band.items.end { Default::default() } else { by };
-            let bounds = if item.clip == viewport { viewport } else { (item.clip + by).intersect(&viewport) };
+            let by = if Some(index) == thumb { Default::default() } else { by };
+            let clip = clips.next_if(|(i, _)| scroll.band.items.start + i == index).map_or(item.clip, |(_, clip)| *clip);
+            let bounds = if clip == viewport { viewport } else { (clip + by).intersect(&viewport) };
             if bounds.is_empty() { continue; }
+            painted += item.drawings();
             window.with_content_mask(Some(ContentMask { bounds }), |window| {
-                let mut paint = |window: &mut Window| item.shape.paint_at(by, &[], window, cx, &mut last, letters);
+                if let Shape::Group(group, _) = item.shape { return group.paint(bounds, window); }
+                let mut paint = |window: &mut Window| item.shape.paint_at(by, self.stops(), window, cx, &mut last, letters);
                 match item.curve {
                     CornerCurve::Circular => paint(window),
                     curve => window.with_corner_curve(curve, paint),
                 }
             });
         }
+        PAINTED.set(PAINTED.get() + painted);
     }
 }

@@ -429,6 +429,18 @@ In LoomUI on the Mac the same switch puts one layer over each window and looks a
 
 While the switch is off there are no layers, no observer and nothing is checked.
 
+`LOOM_GPUI_FRAME_LOG=1` writes one line to the standard error for each frame in which this host stages or paints the page of a window. A frame that only changes the window's own buttons has no line. On Android the lines stand in the system's trace instead, see [its README](../android/README.md).
+
+```
+Loom window=0 time=16.606 why=[Redraw] measured=0 arranged=0 recorded=91 replayed=5 placed=95 painted=74
+```
+
+- `window` is the number of the window, 0 is the first. `time` is the clock of the host at the end of the frame, in seconds.
+- `why`: `Redraw` and `Wake` were asked for by the page or by the host itself, `Wake` with a delay. `Pace` and `Link` follow the screen's refresh. `Turn` moves a part, gliding rows or a page that slides in, without staging the page; with a `placed` above 0 that wasn't possible and the whole page was staged. `Scroll` moves the rows that are ready, or a page under the finger, also without the page unless `placed` is above 0, and `Cursor` changes only the cursor. `Picture` is finished work on a picture, also the next one of a video, `Text` a text that wasn't ready in the frame before. `Window` is the window itself, for example its first frame, a new size or a new focus. New rows for a scroll are staged ahead, between two frames, and that work stands in the next line. After a scroll the page takes over the moved rows with a `Redraw`. The list is empty if the log began after the request. A request from another thread reaches every window.
+- `measured` counts the measurements of the layout and `arranged` the elements that were laid out anew, both since the frame before, also outside a frame.
+- `recorded` counts the drawings that were made anew and `replayed` the ones that were taken over from the frame before. `placed` counts the finished drawings that were copied from a page into its window. If a layer turns such copies into one picture, `recorded` can be too low.
+- `painted` counts the drawings that were painted, 0 if finished pictures were only moved. `unchanged` stands there if the frame looked like the one before: its work was for nothing, unless `Cursor` is in the list.
+
 On macOS LoomDesktop draws with the LoomUI of Linux and Windows. `package.sh` chooses it. Set `LOOM_PORTABLE=1` for `swift build`, `swift run` and `swift test` in this folder and use a scratch folder of its own for them, because the package at the root builds LoomUI for Core Animation without it.
 
 The Rust crates are optimized together (thin LTO). After a change in Rust that takes about a minute more, and `CARGO_PROFILE_RELEASE_LTO=false ./package.sh` leaves it out. On Linux with glibc 2.36 or newer the program has packed relocations and needs at least that glibc to run.

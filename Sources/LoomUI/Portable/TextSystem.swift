@@ -1095,8 +1095,8 @@ public final class TextSystem: TextMeasurer {
         if let f = known { return f }
         let font = theme.font(spec)
         let attrs = LoomCoreTextBackend.Style(font: font)
-        let lh = floor(font.lineAscent + font.lineDescent)
-        let base = (font, attrs, lh, floor(lh * 0.12))
+        let lh = CGFloat(floor(font.lineAscent + font.lineDescent))
+        let base = (font, attrs, lh, CGFloat(floor(lh * 0.12)))
         lock.withLock { if g == nil || g == generation { fonts[spec] = base } }
         return base
     }

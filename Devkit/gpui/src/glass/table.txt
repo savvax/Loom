@@ -3,7 +3,7 @@
 # full prefix: alias H = f32; alias H2 = vec2<f32>; alias H3 = vec3<f32>; alias H4 = vec4<f32>;
 # half prefix: enable f16; alias H = f16; alias H2 = vec2<f16>; alias H3 = vec3<f16>; alias H4 = vec4<f16>;
 # prefix none means the files are used as they are; dst_format replaces the text DST_FORMAT
-1 1 draw canvas_vert glass_frag layout.wgsl+glass.wgsl half+full -
+1 1 draw canvas_vert glass_frag layout.wgsl+glass.wgsl+joined.wgsl half+full -
 2 2 draw canvas_vert tint_frag layout.wgsl+glass.wgsl full -
 2 3 draw canvas_vert rim_frag layout.wgsl+glass.wgsl full -
 3 4 draw canvas_vert vibrant_frag layout.wgsl+glass.wgsl+controls.wgsl half+full -

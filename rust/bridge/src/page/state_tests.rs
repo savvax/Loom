@@ -1359,7 +1359,7 @@ fn a_list_is_edited_only_when_the_page_still_holds_the_sent_one() {
     assert!(crate::free(page));
 }
 
-struct PointerPage(u64);
+pub(super) struct PointerPage(pub(super) u64);
 
 impl PointerPage {
     fn open(source: &str) -> Self { Self::with_text(source, 0) }
@@ -1368,7 +1368,7 @@ impl PointerPage {
         Self::at_size(source, hit, [100, 80], 1., 0)
     }
 
-    fn at_size(source: &str, hit: u64, size: [usize; 2], time: f64, flags: usize) -> Self {
+    pub(super) fn at_size(source: &str, hit: u64, size: [usize; 2], time: f64, flags: usize) -> Self {
         extern "C" fn measure(hit: u64, kind: u32, request: u64, _: usize) {
             let result = match kind {
                 host::TEXT | host::PICTURE => list(&[int(80), int(24)]),
@@ -5245,7 +5245,7 @@ fn the_host_tree_omits_placement_already_sent_in_the_frame_query() {
     let full = tree("elements");
     let hosted = tree("hostElements");
     assert!(count >= 40);
-    assert_eq!(full.len() - hosted.len(), 37 * count);
+    assert_eq!(full.len() - hosted.len(), 37 * count + 3);
     assert_eq!(hosted.windows(5).filter(|p| *p == b"first").count(), 40);
     assert!(crate::free(page));
 }

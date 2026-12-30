@@ -39,10 +39,6 @@ public struct LoomFramePacer {
     @inlinable public mutating func frame(timestamp: Double, period: Double, end: Double, work: Double, nativePeriod: Double) -> Bool {
         loom_pacer_step(&state, timestamp, period, end, work, nativePeriod)
     }
-
-    public func fitting(_ demand: Double, nativePeriod: Double) -> Int {
-        Int(loom_pacer_fitting(state, demand, nativePeriod))
-    }
 }
 
 public enum LoomFrameRateMode: Equatable {

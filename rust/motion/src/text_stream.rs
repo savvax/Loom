@@ -166,4 +166,80 @@ mod tests {
         assert_eq!(plan.strips(0.).count(), STEPS + 1);
         assert_eq!(TextStreamPlan::new(300., 2., 40., Some(90.)).start, 40.);
     }
+
+    const OUTSET: f64 = 2.;
+
+    fn plan(width: f64, start: f64) -> TextStreamPlan {
+        TextStreamPlan::new(width, OUTSET, start, None)
+    }
+
+    #[test]
+    fn the_cover_hides_the_text_until_the_soft_edge_has_passed_it() {
+        let plan = plan(100., 40.);
+        assert_eq!([plan.start + OUTSET, plan.end + OUTSET], [42., 130.]);
+        assert_eq!(plan.right() + OUTSET, 156.);
+        assert_eq!(plan.right() - plan.end, 26.);
+    }
+
+    #[test]
+    fn a_short_text_is_not_too_fast_and_a_long_one_not_too_slow() {
+        assert_eq!(plan(10., 0.).duration, 0.22);
+        assert!((plan(98., 0.).duration - 0.3).abs() < 1e-9);
+        assert_eq!(plan(900., 0.).duration, 0.5);
+    }
+
+    #[test]
+    fn an_interrupted_stream_goes_on_at_once_from_where_it_was() {
+        let stopped = TextStreamPlan::new(100., OUTSET, 100., Some(62. - OUTSET));
+        assert_eq!((stopped.wait, stopped.start + OUTSET), (0., 62.));
+        assert!(plan(100., 0.).wait > 0.);
+    }
+
+    #[test]
+    fn the_prefix_stays_inside_the_text() {
+        assert_eq!(advance(4., 30., 100.), 34.);
+        assert_eq!(advance(-40., 30., 100.), 0.);
+        assert_eq!(advance(4., 300., 100.), 100.);
+    }
+
+    #[test]
+    fn the_text_shows_behind_a_soft_edge_after_the_old_one_has_gone() {
+        let plan = plan(100., 40.);
+        assert_eq!((leaving(0.), leaving(0.12)), (1., 0.));
+        for elapsed in [0., 0.12] {
+            assert_eq!((plan.opacity(40., elapsed), plan.opacity(41., elapsed)), (1., 0.));
+        }
+        let middle = plan.wait + plan.duration / 2.;
+        let shown = plan.visible_prefix(middle);
+        assert!(shown > 40. && shown < 128.);
+        assert!((plan.opacity(shown + 13., middle) - 0.5).abs() < 1e-9);
+        assert_eq!(plan.opacity(shown + 27., middle), 0.);
+        assert!(middle < plan.lasts());
+        assert_eq!(plan.lasts(), plan.wait + plan.duration);
+        assert_eq!(plan.visible_prefix(plan.wait + plan.duration), 128.);
+    }
+
+    #[test]
+    fn an_interrupted_stream_keeps_its_edge() {
+        let stopped = TextStreamPlan::new(100., OUTSET, 50., Some(50.));
+        assert!((stopped.opacity(63., 0.) - 0.5).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_new_text_starts_at_the_shared_words_or_where_the_last_one_was() {
+        let prefix = shared_prefix("hello world", "hello friend");
+        let kept = advance(4., prefix as f64 * 6., 100.);
+        assert_eq!(plan(100., kept).start, 40.);
+        assert_eq!(TextStreamPlan::new(100., OUTSET, kept, Some(25.)).start, 25.);
+        assert_eq!(plan(100., -OUTSET).start, -2.);
+    }
+
+    #[test]
+    fn streamed_text_keeps_whole_words() {
+        assert_eq!(shared_prefix("one two", "one two three"), 7);
+        assert_eq!(shared_prefix("one two", "one ten"), 4);
+        assert_eq!(shared_prefix("", "one"), 0);
+        assert!(is_numeric_update("12:34 left", "9:05 left"));
+        assert!(!is_numeric_update("12 left", "12 right"));
+    }
 }

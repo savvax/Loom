@@ -58,6 +58,21 @@ final class ElasticEdgeTests: ScreenTestCase {
         XCTAssertEqual(find(screen, "count")?.style.text, "1")
     }
 
+    func testAFastLiftAndAStillLiftReturnFromTheEdgeDifferently() throws {
+        func release(_ velocity: CGFloat) throws -> CGFloat {
+            let screen = try open(page(1000)), window = HostWindow(id: 42)
+            window.screen = screen
+            for _ in 0..<6 { pull(screen, 50) }
+            XCTAssertTrue(window.lift(velocity: CGPoint(x: 0, y: velocity)))
+            frame(screen, after: 0.04)
+            let position = try offset(screen)
+            for _ in 0..<15 { frame(screen, after: 0.1) }
+            XCTAssertEqual(try offset(screen), 0)
+            return position
+        }
+        XCTAssertLessThan(try release(-2500), try release(0))
+    }
+
     func testAnEmbeddedScreenStretchesItsOwnList() throws {
         let window = try open("Media(\"screen:child\").fillWidth().fillHeight()"), child = try open(page(1000))
         window.embedded = { _ in child }
