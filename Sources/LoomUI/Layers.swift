@@ -846,24 +846,6 @@ final class StreamedText {
     }
 }
 
-final class LoomAfterFrameWork {
-    private let queue: DispatchQueue
-    private var held: [() -> Void] = []
-
-    init(queue: DispatchQueue) { self.queue = queue }
-
-    func add(_ work: @escaping () -> Void) {
-        held.append(work)
-        if held.count == 1 { DispatchQueue.main.async { self.start() } }
-    }
-
-    func start() {
-        var taken: [() -> Void] = []
-        swap(&taken, &held)
-        for work in taken { queue.async(execute: work) }
-    }
-}
-
 final class TextRasterizer {
     static let shared = TextRasterizer()
     let queue = DispatchQueue(label: "loom.text", qos: .userInitiated, attributes: .concurrent)
@@ -2922,7 +2904,6 @@ extension CALayer {
 
 final class ScrollLayer: LoomLayer {
     let content = CALayer()
-    var lastOffset = CGPoint(x: -1, y: -1)
     let indicator = CALayer()
     var horizontal = false
     var showsIndicator = true {
@@ -2956,21 +2937,9 @@ final class ScrollLayer: LoomLayer {
         return scroll?.content === content ? scroll : nil
     }
 
-    var revealFrom: CGPoint?
-    var glideTrack: LoomGlideTrack?
-    var glideChanged: (() -> Void)?
-    var trackingBlend: LoomTrackingBlend?
-    var glidePins: [CALayer] = []
-    var glideLead: CGFloat = 0
-    var glideBehind: CGFloat = 0
-    var glideReach: CGFloat = 0
     private var appliedOffset = CGPoint.zero
     private(set) var appliedContentSize = CGSize.zero
     private var appliedViewport = CGSize.zero
-    var indicatorGlide: [CGFloat]?
-    var contentStamp = LoomFollowStamp.none
-    var minimalRevealActive = false
-    weak var pendingRevealFlash: LoomHostLayer?
 
     override func commonInit() {
         super.commonInit()
@@ -2991,17 +2960,6 @@ final class ScrollLayer: LoomLayer {
         indicator.backgroundColor = LoomScrollIndicator.color(dark: theme.isDark, style: style) ?? LoomTheme.faded(theme.color(nil, default: "secondary"), to: 0.6)
         let radius = LoomScrollIndicator.radius(width: LoomScrollIndicator.width(expanded: false, style: style), expanded: false, style: style)
         if !indicatorExpanded, indicator.cornerRadius != radius { indicator.cornerRadius = radius }
-    }
-
-    func apply(offset: CGPoint, contentSize: CGSize) {
-        bend?.layout(bounds.size)
-        let s = max(1, contentsScale)
-        let position = CGPoint(x: (-offset.x * s).rounded() / s, y: (-(offset.y - glideLead) * s).rounded() / s)
-        if content.position != position { content.position = position }
-        let size = CGRect(x: 0, y: 0, width: (contentSize.width * s).rounded() / s, height: (contentSize.height * s).rounded() / s)
-        if content.bounds != size { content.bounds = size }
-        mirrorDocument?.follow(content)
-        placeIndicator(offset: offset, contentSize: contentSize, viewport: bounds.size)
     }
 
     func placeIndicator(offset: CGPoint, contentSize: CGSize, viewport: CGSize) {
@@ -3070,215 +3028,7 @@ final class ScrollLayer: LoomLayer {
         if indicator.opacity != 1 { indicator.opacity = 1 }
     }
 
-    var trail: ClosedRange<CGFloat>?
-    var trailEnd: CFTimeInterval = 0
-    static let residualPrefix = "loom.scroll."
-    private var residualSerial = 0
-
-    var localTime: CFTimeInterval { content.convertTime(CACurrentMediaTime(), from: nil) }
-
-    var activeTrail: ClosedRange<CGFloat>? {
-        if trail != nil, localTime > trailEnd { trail = nil }
-        return trail
-    }
-
-    func extendTrail(_ a: CGFloat, _ b: CGFloat, until end: CFTimeInterval) {
-        let lo = min(a, b), hi = max(a, b)
-        if let t = activeTrail {
-            trail = min(t.lowerBound, lo)...max(t.upperBound, hi)
-        } else {
-            trail = lo...hi
-        }
-        trailEnd = max(trailEnd, end)
-    }
-
-    static let pinPrefix = "loom.pin."
-
-    var counterKeys: Set<String> = []
-    var pinnedCounterLayers = false
-
-    typealias Navigation = (bottom: Bool, end: CFTimeInterval, key: String)
-
-    private(set) var navigation: Navigation?
-
-    func installNavigation(_ animation: CABasicAnimation, bottom: Bool, key: String? = nil) {
-        residualSerial &+= 1
-        let key = key ?? ScrollLayer.residualPrefix + String(residualSerial)
-        if animation.beginTime == 0 { animation.beginTime = localTime }
-        let end = animation.beginTime + animation.duration / Double(animation.speed)
-        navigation = (bottom, end, key)
-        addContentAnimation(animation, forKey: key)
-    }
-
-    var activeNavigation: Navigation? {
-        if let navigation, localTime >= navigation.end { self.navigation = nil }
-        return navigation
-    }
-
-    private struct Record {
-        let key: String
-        let from: CGFloat
-        let begin: CFTimeInterval
-        let animation: CAAnimation
-    }
-
-    private var records: [Record] = []
-
-    private func residual(_ r: Record, at time: CFTimeInterval) -> CGFloat {
-        r.from * CGFloat(1 - LoomResidualCurve.progress(r.animation, elapsed: time - r.begin))
-    }
-
-    private func pruneRecords() {
-        guard !records.isEmpty else { return }
-        var list: [Record] = []
-        swap(&list, &records)
-        let current = activeNavigation?.key
-        list.removeAll { $0.key != current && content.animation(forKey: $0.key) == nil }
-        swap(&list, &records)
-    }
-
-    func residualPositionY() -> CGFloat {
-        pruneRecords()
-        let glide = glideTrack.map { $0.residualPositionY(at: localTime, lead: glideLead) } ?? 0
-        guard !records.isEmpty else { return glide }
-        let now = localTime
-        return records.reduce(glide) { $0 + residual($1, at: now) }
-    }
-
     weak var mirrorDocument: LoomMediaScrollContainer.Document?
-    var mirror: CALayer? { mirrorDocument?.layer }
-
-    func addContentAnimation(_ a: CAAnimation, forKey key: String, counter: Bool = true) {
-        content.add(a, forKey: key)
-        mirror?.add(a, forKey: key)
-        if mirror == nil { noteContentMotion() }
-        if let b = a as? CABasicAnimation, let from = (b.fromValue as? NSValue)?.pointValue {
-            let record = Record(key: key, from: from.y, begin: b.beginTime == 0 ? localTime : b.beginTime, animation: b)
-            var list: [Record] = []
-            swap(&list, &records)
-            list.append(record)
-            swap(&list, &records)
-        }
-        guard counter else { return }
-        if counterKeys.count > 32 { counterKeys = counterKeys.filter { content.animation(forKey: $0) != nil } }
-        counterKeys.insert(key)
-        for sub in content.sublayers ?? [] where sub.zPosition == 1 {
-            ScrollLayer.counter(a, key: key, on: sub)
-            pinnedCounterLayers = true
-        }
-    }
-
-    static func counter(_ a: CAAnimation, key: String, on layer: CALayer) {
-        func negated(_ value: Any?) -> NSValue? {
-            guard let p = (value as? NSValue)?.pointValue else { return nil }
-            return NSValue(point: CGPoint(x: -p.x, y: -p.y))
-        }
-        if let k = a as? CAKeyframeAnimation, k.isAdditive, let values = k.values, let c = k.copy() as? CAKeyframeAnimation {
-            c.values = values.map { negated($0) ?? NSValue(point: .zero) }
-            c.delegate = nil
-            layer.add(c, forKey: ScrollLayer.pinPrefix + key)
-            return
-        }
-        guard let b = a as? CABasicAnimation, let from = negated(b.fromValue), let c = b.copy() as? CABasicAnimation else { return }
-        c.fromValue = from
-        if let to = negated(b.toValue), (b.toValue as? NSValue)?.pointValue != .zero { c.toValue = to }
-        c.delegate = nil
-        layer.add(c, forKey: ScrollLayer.pinPrefix + key)
-    }
-
-    func syncPinned(_ layers: [CALayer], unpinned: [CALayer]) {
-        if glideTrack != nil {
-            glidePins.removeAll { pin in unpinned.contains { $0 === pin } }
-            for l in layers where !glidePins.contains(where: { $0 === l }) { glidePins.append(l) }
-        }
-        guard !counterKeys.isEmpty || pinnedCounterLayers else { return }
-        for l in unpinned {
-            for key in l.animationKeys() ?? [] where key.hasPrefix(ScrollLayer.pinPrefix) { l.removeAnimation(forKey: key) }
-        }
-        let keys = counterKeys.filter { content.animation(forKey: $0) != nil }
-        counterKeys = keys
-        var anyPinned = false
-        for l in layers {
-            let have = Set(l.animationKeys() ?? [])
-            for key in have where key.hasPrefix(ScrollLayer.pinPrefix) && !keys.contains(String(key.dropFirst(ScrollLayer.pinPrefix.count))) { l.removeAnimation(forKey: key) }
-            for key in keys {
-                if have.contains(ScrollLayer.pinPrefix + key) {
-                    anyPinned = true
-                } else if let a = content.animation(forKey: key) {
-                    ScrollLayer.counter(a, key: key, on: l)
-                    anyPinned = true
-                }
-            }
-        }
-        pinnedCounterLayers = anyPinned || pinnedCounterLayers && !keys.isEmpty
-    }
-
-    func presentedRect(offset: CGPoint, size: CGSize) -> CGRect {
-        var rect = CGRect(origin: offset, size: size)
-        if let from = revealFrom { rect = rect.union(CGRect(origin: from, size: size)) }
-        if let trail = activeTrail { rect = rect.union(CGRect(x: offset.x, y: trail.lowerBound, width: size.width, height: trail.upperBound - trail.lowerBound + size.height)) }
-        if hasResiduals { rect = rect.union(CGRect(x: offset.x, y: offset.y + residualOffsetY(), width: size.width, height: size.height)) }
-        return rect
-    }
-
-    func glideAhead(at y: CGFloat) -> ClosedRange<CGFloat>? {
-        guard glideReach != 0 || glideBehind != 0 else { return nil }
-        return (y + min(0, glideReach, glideBehind))...(y + max(0, glideReach, glideBehind))
-    }
-
-    func reachGlide(_ reach: CGFloat, behind: CGFloat, from y: CGFloat) {
-        glideReach = reach
-        glideBehind = behind
-        guard let mirrorDocument, let ahead = glideAhead(at: y) else { return }
-        mirrorDocument.cover(ahead.lowerBound...ahead.upperBound + bounds.height)
-    }
-
-    func clearGlideReach() {
-        glideReach = 0
-        glideBehind = 0
-        mirrorDocument?.cover(nil)
-    }
-
-    func clearGlideLead() {
-        guard glideLead != 0 else { return }
-        glideLead = 0
-        apply(offset: appliedOffset, contentSize: appliedContentSize)
-    }
-
-    var hasResiduals: Bool {
-        guard !records.isEmpty else { return false }
-        pruneRecords()
-        return !records.isEmpty
-    }
-
-    func residualOffsetY() -> CGFloat {
-        -residualPositionY()
-    }
-
-    func dropResiduals() {
-        navigation = nil
-        records.removeAll()
-        let glided = glideTrack != nil || trackingBlend != nil
-        dropTrackingBlend()
-        glideTrack = nil
-        glidePins = []
-        clearGlideReach()
-        clearGlideLead()
-        dropIndicatorGlide()
-        for key in content.animationKeys() ?? [] where key.hasPrefix(ScrollLayer.residualPrefix) || key.hasPrefix(LoomRevealMotion.key) {
-            content.removeAnimation(forKey: key)
-            mirror?.removeAnimation(forKey: key)
-            followHub?.note(self)
-        }
-        if pinnedCounterLayers {
-            for sub in content.sublayers ?? [] where sub.zPosition == 1 {
-                for key in sub.animationKeys() ?? [] where key.hasPrefix(ScrollLayer.pinPrefix) { sub.removeAnimation(forKey: key) }
-            }
-            pinnedCounterLayers = false
-        }
-        trail = nil
-        if glided { glideChanged?() }
-    }
 
     var indicatorScrollable: Bool { !horizontal && showsIndicator && scrollTrack(contentSize: appliedContentSize) != nil }
 

@@ -163,14 +163,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     public var scrollerInsets = NSEdgeInsets() {
         didSet {
             renderer.scrollerInsets = scrollerInsets
-            if let page = rustPage, page.isLive { page.scrollBars.show(afterStep: false); return }
-            func inset(_ e: Element) {
-                guard e.kind == .scroll, e.styleScrollerInsets == nil, let l = e.renderObject as? ScrollLayer else { return }
-                l.scrollerInsets = scrollerInsets
-                l.apply(offset: e.scrollOffset, contentSize: e.contentSize)
-            }
-            inset(runtime.root)
-            runtime.root.forEachDescendant(inset)
+            if let page = rustPage, page.isLive { page.scrollBars.show(afterStep: false) }
         }
     }
     public var shouldScroll: ((NSEvent) -> Bool)?
@@ -1089,10 +1082,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     public override func viewDidEndLiveResize() { super.viewDidEndLiveResize(); endLiveResizeState(relayout: true); notifyLiveResize(false) }
 
     package func deferOffscreenRows() {
-        let rowsMayWait = LoomLiveResize.rowsMayWait(in: runtime.lazyForEaches) { scroll in
-            (scroll.renderObject as? ScrollLayer).map { $0.glideTrack != nil || $0.revealFrom != nil || $0.activeTrail != nil || $0.hasResiduals } == true
-        }
-        if rowsMayWait { layoutEngine.visibleReflowOnly = true } else { settleOffscreenRows() }
+        layoutEngine.visibleReflowOnly = true
     }
 
     func settleOffscreenRows() {
@@ -1282,7 +1272,6 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         }
         let t0 = CACurrentMediaTime()
         preservesScrollOffset = false
-        traceGlideUpdate("begin")
         let revealLists = pendingReveal?.isMinimal == true ? LoomListStamps(runtime) : nil
         var result = flushRuntime()
         if !result.isEmpty { placedForInput = nil }
@@ -3291,7 +3280,6 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     public func waitForBackgroundWork() {
         warmQueue.sync {}
         LoomView.shapingQueue.sync {}
-        FlatRasterizer.shared.waitForPending()
         TextRasterizer.shared.waitForPending()
     }
 
@@ -3496,7 +3484,6 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     }
 
     func setAnchoredOffset(_ s: Element, _ y: CGFloat) {
-        traceGlideShift(s, y - s.scrollPosition, source: heldRows.first != nil ? "held" : "anchor")
         if s.kind == .hscroll { s.scrollOffset.x = y } else { s.settleScroll(at: y) }
         s.touchToRoot()
         if updating || isApplyingScroll, natives.isEmpty, let page = anchoringPage, page.isScrolling(s), page.deferRowReport(s) { return }
