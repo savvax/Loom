@@ -162,3 +162,64 @@ impl WaveShapes {
         }
     }
 }
+
+#[cfg(test)]
+mod color_tests {
+    use super::*;
+
+    fn mix(from: &f64, to: &f64, share: f64) -> f64 {
+        from + (to - from) * share
+    }
+
+    fn colors(first: f64) -> WaveColors<f64, f64> {
+        let mut colors = WaveColors::default();
+        assert!(colors.change(vec![first], true));
+        assert!(!colors.is_fading(), "the first colours are there at once");
+        colors.show(vec![first], mix);
+        colors
+    }
+
+    #[test]
+    fn other_colors_fade_over_300_milliseconds_from_what_is_shown() {
+        let near = |wave: &WaveColors<f64, f64>, expected: f64| {
+            assert!(
+                (wave.shown()[0] - expected).abs() <= 1e-9,
+                "{:?} {expected}",
+                wave.shown()
+            );
+        };
+        let mut wave = colors(0.0);
+        assert!(!wave.change(vec![0.0], true));
+        assert!(!wave.is_fading());
+        assert!(wave.change(vec![1.0], true));
+        for step in 0..3 {
+            wave.show(vec![1.0], mix);
+            near(&wave, f64::from(step) / 6.0);
+            wave.advance(0.05);
+        }
+        wave.show(vec![1.0], mix);
+        near(&wave, 0.5);
+        assert!(wave.change(vec![3.0], true));
+        wave.show(vec![3.0], mix);
+        near(&wave, 0.5);
+        wave.advance(0.15);
+        wave.show(vec![3.0], mix);
+        near(&wave, 1.75);
+        wave.advance(0.14);
+        assert!(wave.is_fading());
+        wave.advance(0.02);
+        assert!(!wave.is_fading());
+        wave.show(vec![3.0], mix);
+        assert_eq!(wave.shown(), [3.0]);
+    }
+
+    #[test]
+    fn a_change_without_a_fade_is_there_at_once_and_ends_the_fade_before() {
+        let mut wave = colors(0.0);
+        assert!(wave.change(vec![1.0], true));
+        assert!(wave.change(vec![2.0], false));
+        assert!(!wave.is_fading());
+        wave.show(vec![2.0], mix);
+        assert_eq!(wave.shown(), [2.0]);
+    }
+}

@@ -33,8 +33,10 @@ mod tests {
         assert_eq!(next_frame_delay(2.6), 1. / 60.);
         assert!(is_visible(0.1) && is_visible(2.6));
         assert!(!is_visible(2.9));
+        assert!(is_visible(0.) && is_visible(2.7));
         assert_eq!(opacity(0.075), 0.5);
         assert_eq!(opacity(1.), 1.);
         assert!(can_show(Some("Esc"), 41.) && !can_show(Some("Esc"), 40.) && !can_show(Some(""), 200.) && !can_show(None, 200.));
+        assert!(can_show(Some("Press Esc"), 41.) && !can_show(Some("Press Esc"), 40.));
     }
 }

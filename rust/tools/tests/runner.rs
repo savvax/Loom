@@ -659,6 +659,70 @@ Scroll {
 }
 
 #[test]
+fn a_scroll_past_an_edge_does_not_shorten_the_next_one_back() {
+    let dir = support::Folder::new();
+    for (name, axis, size, start, end) in [
+        ("rows", "", "width(80).height(1500)", 0, 1300),
+        ("columns", ".horizontal", "width(1500).height(60)", 0, 1200),
+        ("bottom", "anchor: .bottom", "width(80).height(1500)", 1300, 1300),
+    ] {
+        let path = dir.join(format!("{name}.loom"));
+        fs::write(
+            &path,
+            format!("meta width = 300\nmeta height = 200\nScroll({axis}) {{ Rect().{size} }}.id(\"scroller\")"),
+        )
+        .unwrap();
+        fs::write(
+            path.with_extension("test.loom"),
+            format!(
+                r#"test "edges" {{
+    expect(element("scroller").scrollOffset == {start})
+    scroll(to: 0, id: "scroller")
+    scroll(-60, id: "scroller")
+    scroll(75, id: "scroller")
+    expect(element("scroller").scrollOffset == 75)
+    scroll(to: 5000, id: "scroller")
+    scroll(60, id: "scroller")
+    scroll(-75, id: "scroller")
+    expect(element("scroller").scrollOffset == {end} - 75)
+}}"#
+            ),
+        )
+        .unwrap();
+        let report = runner::run(&path, &Environment::default(), None, None)
+            .unwrap()
+            .summary();
+        assert_eq!(report, "1 passed, 0 failed", "{name}");
+    }
+}
+
+#[test]
+fn a_tap_on_a_text_field_submits_the_draft_set_before_it() {
+    let dir = support::Folder::new();
+    let path = dir.join("page.loom");
+    fs::write(
+        &path,
+        r#"state draft = ""
+state sent: [string] = []
+TextField("Message", text: $draft).id("composer").onTap { sent = sent + [draft]; draft = "" }"#,
+    )
+    .unwrap();
+    fs::write(
+        path.with_extension("test.loom"),
+        r#"test "submit" {
+    set(draft: "Hello")
+    tap("composer")
+    expect(sent == ["Hello"] && draft == "")
+}"#,
+    )
+    .unwrap();
+    let report = runner::run(&path, &Environment::default(), None, None)
+        .unwrap()
+        .summary();
+    assert_eq!(report, "1 passed, 0 failed");
+}
+
+#[test]
 fn manual_scroll_stops_an_animated_scroll_request() {
     let dir = std::env::temp_dir().join(format!("loom-interrupt-scroll-{}", std::process::id()));
     fs::create_dir(&dir).unwrap();
@@ -711,11 +775,12 @@ fn keyboard_traverses_and_activates_buttons_before_page_handlers() {
         &path,
         r#"state chosen = ""
 state last = ""
+state opacity = 1
 on key(name, modifiers, repeated) { last = name }
 VStack {
     Button("One") { chosen = "one" }.id("one")
     Button("Two") { chosen = "two" }.id("two")
-}
+}.opacity(opacity)
 "#,
     )
     .unwrap();
@@ -726,12 +791,21 @@ test "next" { focus("one") key("tab") key("return") expect(chosen == "two") }
 test "previous" { focus("two") key("shift+tab") key("space") expect(chosen == "one") }
 test "navigation" { key("left") expect(last == "left") key("pageDown") expect(last == "pageDown") }
 test "escape" { focus("one") key("escape") key("space") expect(chosen == "") }
+test "a faded button gives Space back to the page" {
+    key("tab")
+    set(opacity: 0)
+    key("space")
+    expect(last == "space")
+    set(opacity: 1)
+    key("space")
+    expect(chosen == "")
+}
 "#,
     )
     .unwrap();
     let report = runner::run(&dir, &Environment::default(), None, None).unwrap();
     fs::remove_dir_all(&dir).unwrap();
-    assert_eq!(report.summary(), "5 passed, 0 failed");
+    assert_eq!(report.summary(), "6 passed, 0 failed", "{}", report.json());
 }
 
 #[test]

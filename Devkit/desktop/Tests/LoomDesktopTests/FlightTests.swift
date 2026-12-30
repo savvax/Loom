@@ -23,6 +23,13 @@ final class FlightTests: XCTestCase {
         HeldClock.letGo()
     }
 
+    private func retainPageBetweenFrames() {
+        let key = "LOOM_CAPTURE_RETAIN_RESOURCES"
+        guard ProcessInfo.processInfo.environment[key] == nil else { return }
+        setenv(key, "1", 1)
+        addTeardownBlock { _ = unsetenv(key) }
+    }
+
     private func closeWindow() { Desktop.endDocuments(); origin = HeldClock.start }
 
     private final class Scene {
@@ -87,7 +94,8 @@ final class FlightTests: XCTestCase {
     }.frame(width: 400, height: 300, alignment: .topLeading)
     """
 
-    private func open(_ list: String = history, input: String = composer, layout: String = layout) throws -> Scene {
+    private func open(_ list: String = history, input: String = composer, layout: String = layout, retainingPage: Bool = false) throws -> Scene {
+        if retainingPage { retainPageBetweenFrames() }
         let scene = try Scene(layout, ["list": list, "input": input])
         scene.frame(0)
         return scene
@@ -293,7 +301,7 @@ final class FlightTests: XCTestCase {
     func testAParkedSnapshotWaitsAtTheSourceAndGoesWhenATargetTakesOver() throws {
         let red = Self.box("#ff0000", 20, 10, 200, 40), first = Self.box("#0000ff", 200, 100, 130, 30), second = Self.box("#0000ff", 200, 140, 140, 30)
         for (parks, waiting) in [(true, [first, red]), (false, [first])] {
-            let scene = try open(input: Self.squareComposer)
+            let scene = try open(input: Self.squareComposer, retainingPage: true)
             XCTAssertTrue(scene["input"].launchFlight("send", parks: parks))
             scene.window.runtime.set("composer", .bool(false))
             XCTAssertEqual(try shot { scene.frame(0.1) }, try shot(of: waiting.joined(separator: "\n")))
@@ -306,7 +314,7 @@ final class FlightTests: XCTestCase {
         let scene = try open("""
         state name = ""
         ZStack(alignment: .topLeading) { Image(name).contentMode("stretch").frame(width: 100, height: 20).margin(leading: 7, top: 9) }.frame(width: 400, height: 300, alignment: .topLeading)
-        """, input: Self.composer.replacingOccurrences(of: "\"#ff0000\"", with: "color").replacingOccurrences(of: ".cornerRadius(12)", with: "").replacingOccurrences(of: "ZStack", with: "state color = \"#ff0000\"\nZStack"))
+        """, input: Self.composer.replacingOccurrences(of: "\"#ff0000\"", with: "color").replacingOccurrences(of: ".cornerRadius(12)", with: "").replacingOccurrences(of: "ZStack", with: "state color = \"#ff0000\"\nZStack"), retainingPage: true)
         XCTAssertTrue(scene["input"].launchFlight("send"))
         scene["input"].runtime.set("color", .string("#00ff00"))
         scene.window.runtime.set("composer", .bool(false))
@@ -321,7 +329,7 @@ final class FlightTests: XCTestCase {
         let red: [UInt8] = [0, 0, 255, 255]
         let looks: [(String, [UInt8])] = [(".backdrop(\"menu\")", red), (".backdrop(blur: 10)", red), (".blend(\"multiply\")", red), (".rotation(20)", red), (".blur(4)", red), (".opacity(0.5)", [0, 0, 128, 128])]
         for (look, middle) in looks {
-            let scene = try open(input: Self.composer.replacingOccurrences(of: ".cornerRadius(12)", with: ".cornerRadius(12)" + look))
+            let scene = try open(input: Self.composer.replacingOccurrences(of: ".cornerRadius(12)", with: ".cornerRadius(12)" + look), retainingPage: true)
             XCTAssertTrue(scene["input"].launchFlight("send"), look)
             let held = try XCTUnwrap(scene.window.flights).held
             XCTAssertEqual(held.count, 1, look)
@@ -344,6 +352,7 @@ final class FlightTests: XCTestCase {
     }
 
     func testTheSnapshotContainsTheDocumentInsideTheSourceAndLeavesItAlone() throws {
+        retainPageBetweenFrames()
         let scene = try Scene(Self.layout, [
             "list": Self.history,
             "input": """
@@ -747,7 +756,7 @@ final class FlightTests: XCTestCase {
     func testTheSnapshotOfABodyHasTheWholeView() throws {
         let box = "Rect().fill(\"#ff0000\").frame(width: 200, height: 40).offset(x: 20, y: 10).body(.dynamic).id(\"box\").flightSource(\"send\")"
         for view in [box, box + ".keyframes(opacity: [1, 1], duration: 9)"] {
-            let scene = try open(input: Self.placement + "Physics(gravity: [0, 0]) { \(view) }.frame(width: 400, height: 60)")
+            let scene = try open(input: Self.placement + "Physics(gravity: [0, 0]) { \(view) }.frame(width: 400, height: 60)", retainingPage: true)
             XCTAssertTrue(scene["input"].send("place", [.int(230), .int(30), .int(30)]))
             XCTAssertTrue(scene["input"].launchFlight("send"))
             let picture = scene.window.flights?.held.first
@@ -775,6 +784,7 @@ final class FlightTests: XCTestCase {
     }
 
     func testTheSnapshotDoesNotSwallowAnEventOfATimer() throws {
+        retainPageBetweenFrames()
         let timer = "state got = []\nZStack { FireTimer(deadline: 1015, timeout: 20).onChange { got = got + [newValue] }.frame(width: 50, height: 40) }.flightSource(\"send\")"
         let scene = try Scene(Self.layout, ["list": Self.history, "input": timer]), input = scene["input"]
         var now = 1000.0
@@ -826,7 +836,7 @@ final class FlightTests: XCTestCase {
     func testAMatrixOfADocumentTurnsTheLandingAndOneOfTheSourceDoesNot() throws {
         let turn = ".transform(matrix: [0, 1, -1, 0, 0, 160])"
         func landing(_ input: String = Self.squareComposer, layout: String = Self.layout) throws -> (box: [Double?], width: UInt32, height: UInt32) {
-            let scene = try open(input: input, layout: layout)
+            let scene = try open(input: input, layout: layout, retainingPage: true)
             XCTAssertTrue(scene["input"].launchFlight("send"))
             let picture = try XCTUnwrap(scene.window.flights?.held.first)
             for (x, y) in [(3, 3), (196, 3), (3, 36), (196, 36)] { XCTAssertEqual(try picturePixel(picture, x, y), [0, 0, 255, 255]) }
@@ -964,7 +974,7 @@ final class FlightTests: XCTestCase {
     }
 
     func testAnImageInTheTargetShowsItsPartOfTheSnapshotUntilItHasPixels() throws {
-        let scene = try open(Self.scrolled.replacingOccurrences(of: "content: [200, 10, 120, 80]", with: "content: [200, 10, 120, 160]").replacingOccurrences(of: "k == 5", with: "k == 2")), list = scene["list"]
+        let scene = try open(Self.scrolled.replacingOccurrences(of: "content: [200, 10, 120, 80]", with: "content: [200, 10, 120, 160]").replacingOccurrences(of: "k == 5", with: "k == 2"), retainingPage: true), list = scene["list"]
         let id = loom_image_create()
         defer { loom_image_close(id) }
         list.images.host = { name, _ in name == "peer:2" ? HostPicture(id: id) : nil }
@@ -984,7 +994,7 @@ final class FlightTests: XCTestCase {
     }
 
     func testAPaddedImageInTheTargetShowsThePartBehindItsPicture() throws {
-        let scene = try open(Self.list("ZStack { Image(\"peer:a\").frame(width: 50, height: 40).padding(leading: 10, top: 20) }.frame(width: 50, height: 40).flightTarget(\"send\", hold: 0.2, standIn: true)"))
+        let scene = try open(Self.list("ZStack { Image(\"peer:a\").frame(width: 50, height: 40).padding(leading: 10, top: 20) }.frame(width: 50, height: 40).flightTarget(\"send\", hold: 0.2, standIn: true)"), retainingPage: true)
         scene["list"].images.host = { _, _ in nil }
         launch(scene)
         let crops = try XCTUnwrap(scene.window.flights?.crops)
@@ -993,7 +1003,7 @@ final class FlightTests: XCTestCase {
     }
 
     func testAWaitingImageIsLookedAtAFewTimesASecond() throws {
-        let scene = try open(Self.scrolled.replacingOccurrences(of: "k == 5", with: "k == 2")), list = scene["list"]
+        let scene = try open(Self.scrolled.replacingOccurrences(of: "k == 5", with: "k == 2"), retainingPage: true), list = scene["list"]
         let id = loom_image_create()
         defer { loom_image_close(id) }
         var asked = 0
@@ -1015,7 +1025,7 @@ final class FlightTests: XCTestCase {
         let id = loom_image_create()
         defer { loom_image_close(id) }
         func fly(renamed: Bool, picture: HostPicture? = nil) throws -> Scene {
-            let scene = try open("state photo = \"peer:a\"\n" + Self.list("ZStack { Image(photo).frame(width: 50, height: 40) }.frame(width: 50, height: 40).flightTarget(\"send\", hold: 0.2, standIn: true)"), input: Self.squareComposer)
+            let scene = try open("state photo = \"peer:a\"\n" + Self.list("ZStack { Image(photo).frame(width: 50, height: 40) }.frame(width: 50, height: 40).flightTarget(\"send\", hold: 0.2, standIn: true)"), input: Self.squareComposer, retainingPage: true)
             scene["list"].images.host = { name, _ in name == "peer:b" ? picture : nil }
             XCTAssertTrue(scene["input"].launchFlight("send", timeout: 5))
             showRows(2, in: scene, at: 0.1)
@@ -1044,7 +1054,7 @@ final class FlightTests: XCTestCase {
     }
 
     func testASnapshotOverAnImageThatNeverLoadsEndsAfterTheTimeout() throws {
-        let scene = try open(Self.scrolled.replacingOccurrences(of: "k == 5", with: "k == 2")), list = scene["list"]
+        let scene = try open(Self.scrolled.replacingOccurrences(of: "k == 5", with: "k == 2"), retainingPage: true), list = scene["list"]
         XCTAssertTrue(scene["input"].launchFlight("send", timeout: 0.3))
         showRows(2, in: scene, at: 0.1)
         scene.frame(0.59)
@@ -1372,7 +1382,7 @@ final class FlightTests: XCTestCase {
     }
 
     func testAShrinkingSnapshotGoesAfterItsLongestTrack() throws {
-        let scene = try open()
+        let scene = try open(retainingPage: true)
         weak var picture: FlightPicture?
         XCTAssertTrue(scene["input"].launchFlight("send", parks: true, timeout: 0.1, drop: .shrink(to: 0.5, duration: 0.3, fadeDuration: 0.1)))
         picture = try XCTUnwrap(scene.window.flights).held.first
@@ -1420,7 +1430,7 @@ final class FlightTests: XCTestCase {
         weak var picture: FlightPicture?
         weak var flights: Flights?
         do {
-            let scene = try open()
+            let scene = try open(retainingPage: true)
             XCTAssertTrue(scene["input"].launchFlight("send", parks: true))
             flights = scene.window.flights
             picture = flights?.held.first

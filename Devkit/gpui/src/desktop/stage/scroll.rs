@@ -273,7 +273,6 @@ impl Scene {
         let scale = f64::from(window.scale_factor());
         let offset = |y: f64| if scroll.thumb.is_some() { (y * scale).round() / scale } else { y };
         let by = point(px(0.), px((offset(scroll.band.origin) - offset(scroll.sample.position)) as f32));
-        letters.lead = scroll.held.map_or_else(|| scroll.sample.velocity / 30., |(_, stride)| stride * 2.).clamp(-160., 160.) as f32;
         let mut start = range.start;
         for (items, shown) in self.parts_in(&range) {
             self.paint_shifted(scroll, start..items.start, by, letters, window, cx);

@@ -1028,23 +1028,6 @@ impl ControlPage {
         !self.host_pins.is_empty()
     }
 
-    pub(crate) fn keyboard_scroll(page: &mut PageLayout, horizontal: bool) -> Option<u32> {
-        page.follow_page();
-        let mut first = None;
-        for i in 0..page.scrolls.len() {
-            let e = page.scrolls[i];
-            let tree = &page.layout.tree;
-            if !tree.is_live(e) || (tree.n(e).kind == Element::HScroll) != horizontal || tree.is_pager(e) {
-                continue;
-            }
-            let Some(index) = page.instance(e) else { continue };
-            if first.is_none_or(|best| index < best) && scroll_position(tree, e).0.furthest > 0. && !page.is_out_of_sight(e) {
-                first = Some(index);
-            }
-        }
-        first
-    }
-
     pub(crate) fn wheel_hit_direct(
         session: &Session<'_>,
         page: &mut PageLayout,
@@ -1167,7 +1150,7 @@ impl ControlPage {
                 ancestors.push(Ancestor {
                     element: cur,
                     instance: index,
-                    hidden,
+                    hidden: hidden || page.paint(cur).opacity <= 0.,
                     clips,
                     non_elastic: cur == c.element && c.non_elastic,
                     elastic: cur == c.element && c.elastic,
@@ -2627,7 +2610,7 @@ impl ControlPage {
         }
     }
 
-    fn is_visible_instance(&self, instance: u32) -> bool {
+    pub(crate) fn is_visible_instance(&self, instance: u32) -> bool {
         let mut current = Some(instance);
         let mut steps = self.nodes.len();
         while let Some(index) = current {

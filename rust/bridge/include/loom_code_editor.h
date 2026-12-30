@@ -18,19 +18,6 @@ typedef struct { int64_t width, height; LoomCodeFrame label, picture, topDownLab
 LoomCodeSheet loom_code_sheet(LoomCodeCell *_Nonnull initializedCells, size_t count);
 bool loom_code_sheet_fits(double width, double height, double scale, int64_t used);
 
-typedef struct {
-    double width, height, deviceWidth, deviceHeight, previewWidth, zoom, performanceWidth, inspectorWidth;
-    LoomCodeFrame target;
-    uint8_t style;
-    bool hasWidth;
-} LoomCodeCanvas;
-typedef struct {
-    LoomCodeFrame stage, header, body, bodyBounds, preview, performance, inspector;
-    double corner, bodyCorner;
-} LoomCodeStage;
-
-LoomCodeStage loom_code_stage(LoomCodeCanvas canvas);
-
 uint32_t loom_code_colors(uint64_t limit, const uint8_t *_Nonnull input, size_t length, uint8_t *_Nonnull output, size_t count);
 uint32_t loom_code_images(uint64_t limit, const uint8_t *_Nonnull input, size_t length, uint8_t *_Nonnull output, size_t count);
 typedef struct { size_t lines, height, pixel_width, pixel_height; double scale_x, scale_y; } LoomCodeMapInfo;

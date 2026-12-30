@@ -60,3 +60,15 @@ fn kept(image: texture_2d<f32>, pos: vec4f) -> vec4f {
     }
     return textureLoad(frame, uv, 0) * P.look.x;
 }
+
+@fragment fn panel_frag(@builtin(position) pos: vec4f) -> @location(0) vec4f {
+    var top = vec4f(0.0);
+    if (all(pos.xy >= P.area.xy) && all(pos.xy < P.area.zw)) {
+        top = textureLoad(first, vec2i(pos.xy - P.look.xy), 0) * P.look.z;
+        if (top.a >= 1.0) {
+            return top;
+        }
+    }
+    let base = drawn(pos).rgb * P.look.w;
+    return vec4f(top.rgb + base * (1.0 - top.a), 1.0);
+}

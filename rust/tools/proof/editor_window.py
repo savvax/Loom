@@ -48,17 +48,15 @@ def build():
     subprocess.run([*common, "-emit-module", "-emit-module-path", modules / "LoomCore.swiftmodule", "-module-name", "LoomCore", "-c", here / "core_stub.swift", "-o", modules / "core.o"], check=True)
     subprocess.run([*common, "-emit-module", "-emit-module-path", modules / "LoomCompiler.swiftmodule", "-module-name", "LoomCompiler", "-I", modules,
                     "-c", here / "compiler_stub.swift", "-o", modules / "compiler.o"], check=True)
-    # The tints, badge styles and runs of DocDetail.swift, the ink of CodeEditorInk.swift (without the blocks and the theme, which read the UI)
-    # and Value.literal of DemoReplay.swift, as the repository has them, without the files around them.
+    # The tints, badge styles and runs of DocDetail.swift, the ink of CodeEditorInk.swift (without the blocks and the theme, which read the UI),
+    # as the repository has them, without the files around them.
     doc = lines_of(portable / "DocDetail.swift")
     tints = doc[next(i for i, line in enumerate(doc) if line.startswith("enum EditorTint")):next(i for i, line in enumerate(doc) if line.startswith("struct DocDetail"))]
     ink = lines_of(portable / "CodeEditorInk.swift")
     ink_start = next(i for i, line in enumerate(ink) if line.startswith("struct CodeEditorInk"))
     blocks = next(i for i, line in enumerate(ink) if line.startswith("    func blocks(_ doc: DocDetail)"))
     statics = next(i for i, line in enumerate(ink) if line.startswith("    static func hex(_ value:"))
-    replay = lines_of(portable / "DemoReplay.swift")
-    literal = replay[next(i for i, line in enumerate(replay) if line.startswith("extension Value {")):]
-    (out / "slices.swift").write_text("import Foundation\nimport LoomCompiler\nimport LoomCore\n" + "\n".join(tints + ink[ink_start:blocks] + ink[statics:] + literal) + "\n")
+    (out / "slices.swift").write_text("import Foundation\nimport LoomCompiler\nimport LoomCore\n" + "\n".join(tints + ink[ink_start:blocks] + ink[statics:]) + "\n")
     (out / "main.swift").write_text((here / "driver.swift").read_text())
     subprocess.run([swiftc, "-O", "-package-name", "loom", "-suppress-warnings", "-module-cache-path", out / "cache", "-I", modules, out / "main.swift", out / "slices.swift", here / "tools_stub.swift",
                     portable / "EditorTree.swift", portable / "LibraryBrowser.swift", portable / "LibraryBrowserDocument.swift", portable / "EditorWindowPortable.swift",

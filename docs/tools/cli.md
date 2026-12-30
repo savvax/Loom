@@ -2,7 +2,7 @@
 
 On Linux and Windows, `swift build --product loomc` builds the portable CLI, which compiles `.loom` documents (`-o`, `--dump`, `--skip-modules`, `--profile`, `--prelude`, `--library`), checks screens and sidecars (`check [screen|file|dir]` with `--trust`, `--profile`, `--prelude`, `--library`, `--repo`, `--json`), checks skin components (`contract-test`), exports host profiles (`export-profile`), searches embedded docs (`docs`), runs the agent tools that only read (`tools`, `tool` with `loom_docs`, `loom_strings`, `loom_list_screens`, `loom_read_screen`, `loom_check` and `loom_graph`), and scaffolds files (`new screen|component|plugin`). The generated Swift plugin still needs a macOS LoomView host.
 
-`loomc`: compile, check, test, screenshot, inspect, profile and replay Loom documents without a host app, plus fixture tests and mock scenarios. Read it to verify a document from a terminal or CI, or to write tests for a screen. The editor's matching panes are in [editor.md](editor.md).
+`loomc`: compile, check, test, screenshot, inspect, profile and replay Loom documents without a host app, plus fixture tests and mock scenarios. Read it to verify a document from a terminal or CI, or to write tests for a screen. The views a host embeds are in [editor.md](editor.md).
 
 ```sh
 swift build -c release --product loomc

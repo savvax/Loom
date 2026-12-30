@@ -79,7 +79,7 @@ func transition(_ t: LoomPreviewSessionTransition) -> String {
 
 func sessionState(_ s: LoomPreviewSessionState<Compile>) -> String {
     let blocked = s.blocked.map { "\(hex($0.title)):\(hex($0.detail))" } ?? "nil"
-    return "c=\(s.compilation.map { "\($0.id)" } ?? "nil") bc=\(s.blockedCompilation.map { "\($0.id)" } ?? "nil") b=\(blocked) e=\(s.error.map(hex) ?? "nil") p=\(s.pendingRecheck.map { "\($0.id)" } ?? "nil") s=\(hex(s.source(fallback: "fb")))"
+    return "c=\(s.compilation.map { "\($0.id)" } ?? "nil") bc=\(s.blockedCompilation.map { "\($0.id)" } ?? "nil") b=\(blocked) e=\(s.error.map(hex) ?? "nil") p=\((s.blockedCompilation ?? s.compilation).map { "\($0.id)" } ?? "nil") s=\(hex(s.source(fallback: "fb")))"
 }
 
 while let line = readLine() {

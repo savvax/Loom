@@ -361,3 +361,34 @@ fn particles_stay_inside_their_slice() {
     let wrapped = Sector { index: 0, count: 1, start: 6., end: 7.2, radius: 90. };
     assert!(super::shade_holds(wrapped, 0.3, 60., 4.));
 }
+
+#[test]
+fn a_reorder_under_a_still_pointer_keeps_the_picked_slice_large_in_a_still_chart() {
+    let (mut motion, pie, points) = settled();
+    sample(&mut motion, &pie, 4., Some(points[0]));
+    sample(&mut motion, &pie, 5., Some(points[0]));
+    assert_eq!(motion.click(&pie, FRAME, points[0], 5.).as_deref(), Some("a"));
+    sample(&mut motion, &pie, 5., Some(points[0]));
+    let mut next = photos();
+    Arc::get_mut(&mut next).unwrap().items.reverse();
+    let (sectors, moving) = motion.sample(&next, INKS, FRAME, Some(points[0]), None, true);
+    assert_eq!(motion.hovered.as_deref(), Some("a"));
+    assert_eq!(radii(&sectors), [86., 86., 91.]);
+    assert!(!moving);
+}
+
+#[test]
+fn a_still_chart_shows_the_slices_of_a_new_model_at_once() {
+    let (mut motion, pie, points) = settled();
+    sample(&mut motion, &pie, 4., Some(points[0]));
+    sample(&mut motion, &pie, 5., Some(points[0]));
+    let mut next = sample_pie(&[("a", 50, Some("Photos"), None), ("b", 30, None, None), ("c", 20, None, None), ("d", 10, None, None)], "");
+    let mut theme = Theme::standard(false);
+    for item in &mut Arc::get_mut(&mut next).unwrap().items {
+        item.look.ink = theme.ink("#000001", false);
+    }
+    let (sectors, moving) = motion.sample(&next, INKS, FRAME, Some(points[0]), None, true);
+    assert_eq!(motion.hovered.as_deref(), Some("a"));
+    assert_eq!(radii(&sectors), [91., 86., 86., 86.]);
+    assert!(!moving);
+}

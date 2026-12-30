@@ -37,7 +37,7 @@ final class SpanMeasureTests: XCTestCase {
         defer { LoomStandardLibrary.environmentQueries = queries }
         (LoomStandardLibrary.environmentQueries["text.measure"], LoomStandardLibrary.environmentQueries["text.lines"]) = (nil, nil)
         let source = "import text\nHStack { if text.measure(\"Topic\", 13) != text.lines(\"Topic\", 13, 100) { Rect() }\n Rect().frame(width: 12, height: 8) }"
-        let page = LoomInkPage(try LoomCompiler.compile(source), .app, LoomLabelMeasurer())
+        let page = LoomInkPage(try LoomCompiler.compile(source), .app, TextSystem(theme: .light))
         XCTAssertTrue(page.place([:], CGSize(width: 40, height: 20), scale: 2, resources: 1))
     }
     #endif

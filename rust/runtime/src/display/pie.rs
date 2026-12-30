@@ -223,6 +223,9 @@ impl Motion {
         let size = [frame.width, frame.height];
         let fades = moved || (!is_new && size == self.size);
         self.size = size;
+        if still {
+            self.hover.finish(time);
+        }
         if is_new {
             let previous = self
                 .previous
@@ -240,6 +243,9 @@ impl Motion {
         }
         if still || self.count.advance(&pie.items, time).is_err() {
             self.count.cancel();
+        }
+        if still {
+            self.hover.finish(time);
         }
         let layout = pie.layout(frame);
         let (mut sectors, _) = self.lay(pie, frame, time);

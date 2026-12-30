@@ -5,7 +5,7 @@ import re
 import shutil
 import subprocess
 import sys
-from collections import Counter
+from collections import Counter, defaultdict
 from pathlib import Path
 
 from lsp import frame
@@ -109,6 +109,49 @@ def difference(a, b, path=""):
     return f"{path}:\n  swift {a!r}\n  rust  {b!r}"
 
 
+def completion(client, position):
+    reply = client.ask("textDocument/completion", position)
+    body = reply.get("result")
+    items = body.get("items") if isinstance(body, dict) else None
+    if not items:
+        return reply, []
+    visible = [dict(item, data=item["data"] is not None) if "data" in item else item for item in items]
+    return dict(reply, result=dict(body, items=visible)), items
+
+
+def resolve(client, item):
+    reply = client.ask("completionItem/resolve", item)
+    resolved = reply.get("result")
+    if not isinstance(resolved, dict):
+        return reply
+    changed = {k: v for k, v in resolved.items() if k not in item or v != item[k]}
+    removed = sorted(item.keys() - resolved.keys())
+    return dict(reply, result={"changed": changed, "removed": removed})
+
+
+def compare_completions(clients, position, random, result, spot):
+    first, second = clients
+    a, left = completion(first, position)
+    b, right = completion(second, position)
+    result.add("completion", a, b, spot)
+
+    def content(item):
+        return {k: v for k, v in item.items() if k not in ("data", "sortText")}
+
+    matches = defaultdict(list)
+    for item in right:
+        matches[item["label"]].append(item)
+    pairs = []
+    for item in left:
+        choices = matches[item["label"]]
+        for i, other in enumerate(choices):
+            if content(item) == content(other):
+                pairs.append((item, choices.pop(i)))
+                break
+    for item, other in random.sample(pairs, min(2, len(pairs))):
+        result.add("resolve", resolve(first, item), resolve(second, other), spot)
+
+
 def compare(clients, path, asked, random, result):
     source = path.read_bytes().decode()
     uri = path.resolve().as_uri()
@@ -123,7 +166,6 @@ def compare(clients, path, asked, random, result):
         def ask(method, params, spot=where):
             replies = [c.ask(method, params) for c in clients]
             result.add(method.split("/")[-1], *replies, spot)
-            return replies
 
         ask("textDocument/documentSymbol", {"textDocument": document})
         ask("textDocument/formatting", {"textDocument": document, "options": {"tabSize": 4, "insertSpaces": True}})
@@ -147,9 +189,7 @@ def compare(clients, path, asked, random, result):
             end = {"line": position["line"], "character": position["character"] + len(typed)}
             spot = f"{where} at {end}: {text[max(0, at - 50):at] + typed!r} | {text[at:at + 20]!r}"
             here = {"textDocument": document, "position": end}
-            swift, _ = ask("textDocument/completion", here, spot)
-            for item in random.sample(swift["result"]["items"], min(2, len(swift["result"]["items"]))):
-                ask("completionItem/resolve", item, spot)
+            compare_completions(clients, here, random, result, spot)
             if typed:
                 ask("textDocument/signatureHelp", here, spot)
                 if i % 4 == 1:

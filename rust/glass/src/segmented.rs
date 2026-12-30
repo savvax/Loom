@@ -484,3 +484,196 @@ pub fn lens_plan(rect: Rect, canvas: Size, scale: f64) -> Option<Plan> {
     lens.render_options.target_gamma = 2.2;
     Plan::new(&lens, LENS_PAD)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::press::PressState;
+    use crate::segments::SegmentSize;
+
+    const CANVAS: Size = Size { width: 320.0, height: 100.0 };
+
+    struct Look {
+        p: f64,
+        lifted: bool,
+        scale: f64,
+        stretch: Size,
+        glow: f64,
+        selected: usize,
+        pill_layers: i64,
+        grouped: bool,
+    }
+
+    const LIFTED: Look = Look {
+        p: 0.5,
+        lifted: true,
+        scale: 1.25,
+        stretch: Size { width: 1.0, height: 1.0 },
+        glow: 0.0,
+        selected: 1,
+        pill_layers: 1,
+        grouped: false,
+    };
+    const RESTING: Look = Look { p: 0.0, lifted: false, ..LIFTED };
+
+    fn control(look: Look) -> Segmented {
+        let layout = SegmentedLayout::new(&[23.5, 34.0], SegmentSize::Large);
+        let state = LensState {
+            rect: layout.pill_frames[1],
+            p: look.p,
+            lifted: look.lifted,
+            selected: look.selected,
+            platter: PressState { scale: look.scale, glow_size: 96.0, glow_opacity: look.glow, active: true, ..PressState::REST },
+            animating: false,
+            pill_layers: look.pill_layers,
+            clones_grouped: look.grouped,
+            lens_scale: look.stretch,
+        };
+        Segmented { layout, state, dark: false, key: true, origin: Point::new(30.5, 12.0) }
+    }
+
+    fn labels() -> [Option<Rect>; 2] {
+        [Some(Rect::new(40.0, 16.0, 30.0, 20.0)), Some(Rect::new(90.0, 16.0, 40.0, 20.0))]
+    }
+
+    fn passes_with(control: &Segmented, labels: &[Option<Rect>]) -> SegmentedPasses {
+        let (plan, _) = control.plan(CANVAS, 2.0, 1.0, 2.2).unwrap();
+        SegmentedPasses::new(control, &plan.root, labels)
+    }
+
+    fn passes(look: Look) -> SegmentedPasses {
+        passes_with(&control(look), &labels())
+    }
+
+    fn names(passes: &[Pass]) -> Vec<String> {
+        let name = |pass: &Pass| match pass {
+            Pass::Displacement(_) => "displacement".to_owned(),
+            Pass::Vibrant(vibrant, _) if vibrant.glow => "glow".to_owned(),
+            Pass::Vibrant(vibrant, Some(label)) if vibrant.knock.is_some() => format!("knocked {label}"),
+            Pass::Vibrant(_, Some(label)) => format!("label {label}"),
+            Pass::Vibrant(_, None) => "pill".to_owned(),
+        };
+        passes.iter().map(name).collect()
+    }
+
+    fn near(actual: f64, expected: f64) {
+        assert!((actual - expected).abs() <= 1e-9, "{actual} versus {expected}");
+    }
+
+    #[test]
+    fn a_resting_control_draws_the_pill_under_the_selected_label() {
+        let shown = passes(RESTING);
+        assert_eq!(names(&shown.platter), ["pill", "label 1", "knocked 0", "knocked 1"]);
+        assert!(shown.clones.is_empty() && shown.lens.is_none());
+    }
+
+    #[test]
+    fn a_lifted_control_draws_copies_of_the_labels_and_the_lens_on_top() {
+        let shown = passes(Look { glow: 0.4, ..LIFTED });
+        assert_eq!(names(&shown.platter), ["displacement", "pill", "knocked 0", "knocked 1", "glow"]);
+        assert_eq!(names(&shown.clones), ["label 0", "label 1"]);
+        let lens = shown.lens.unwrap();
+        assert_eq!((lens.opacity, lens.scene.render_options.target_gamma), (layer_opacity(0.5), 2.2));
+    }
+
+    #[test]
+    fn the_lens_and_the_pill_replace_each_other() {
+        let start = passes(Look { p: 0.0, ..LIFTED });
+        assert_eq!(names(&start.platter), ["pill", "knocked 0", "knocked 1"]);
+        assert!(start.lens.is_none());
+        let end = passes(Look { p: 1.0, ..LIFTED });
+        assert_eq!(names(&end.platter), ["displacement", "knocked 0", "knocked 1"]);
+        assert!(end.lens.is_some());
+        let thick = passes(Look { p: 0.0, pill_layers: 3, ..LIFTED });
+        assert_eq!(names(&thick.platter).iter().filter(|name| *name == "pill").count(), 3);
+    }
+
+    #[test]
+    fn a_label_without_a_picture_is_left_out() {
+        let rect = Some(Rect::new(90.0, 16.0, 40.0, 20.0));
+        assert_eq!(names(&passes_with(&control(RESTING), &[rect, None]).platter), ["pill", "knocked 0"]);
+        assert_eq!(names(&passes_with(&control(LIFTED), &[None, rect]).clones), ["label 1"]);
+        assert!(passes_with(&control(LIFTED), &[]).clones.is_empty());
+        let nowhere = passes(Look { selected: 9, ..RESTING });
+        assert_eq!(names(&nowhere.platter), ["pill", "knocked 0", "knocked 1"]);
+    }
+
+    #[test]
+    fn grouped_copies_are_drawn_offscreen() {
+        let offscreen = |grouped| {
+            let clones = passes(Look { grouped, ..LIFTED }).clones;
+            clones.into_iter().map(|pass| matches!(pass, Pass::Vibrant(vibrant, _) if vibrant.offscreen8)).collect::<Vec<_>>()
+        };
+        assert_eq!(offscreen(true), [true, true]);
+        assert!(!offscreen(false)[0]);
+    }
+
+    #[test]
+    fn a_zoomed_control_keeps_the_edge_of_its_display() {
+        for scale in [1.0, 2.0, 3.0] {
+            let root = |zoom| Scene::clone(&control(LIFTED).plan(CANVAS, scale, zoom, 2.2).unwrap().0.root);
+            let expected = Scene { scale: scale * 1.5, ..root(1.0) };
+            assert_eq!(root(1.5), expected, "{scale}");
+        }
+    }
+
+    #[test]
+    fn displacement_is_measured_in_pixels() {
+        let control = control(LIFTED);
+        let shown = passes_with(&control, &labels());
+        let Pass::Displacement(displacement) = &shown.platter[0] else { panic!("A lifted lens displaces the platter") };
+        let lens = LensShape::new(&control).frame;
+        assert_eq!(displacement.lens, lens);
+        let edges = [rect_ops::min_x(lens), rect_ops::min_y(lens), rect_ops::max_x(lens), rect_ops::max_y(lens)].map(|edge| (edge * 2.0) as f32);
+        let height = control.layout.size.displacement_height() as f32;
+        assert_eq!(displacement.parameters(2.0), [edges[0], edges[1], edges[2], edges[3], height, 11.25, 1.25, 0.0]);
+        assert_eq!(displacement.scene.elements[0].gradient_ovalization, 0.5);
+    }
+
+    #[test]
+    fn the_lens_shape_undoes_the_flex_of_the_platter_and_the_stretch() {
+        let still = control(LIFTED);
+        let plain = LensShape::new(&still);
+        assert_eq!(plain.frame, still.flexed(still.state.rect));
+        assert_eq!(plain.radius, plain.frame.height / 2.0);
+        assert!(plain.transform.is_none());
+        near(plain.unflexed.width, still.state.rect.width);
+        near(plain.unflexed.x * 1.25, plain.frame.x);
+        let stretch = Size::new(1.1, 0.8);
+        let pulled = control(Look { stretch, ..LIFTED });
+        let stretched = LensShape::new(&pulled);
+        assert_eq!(stretched.frame, plain.frame);
+        near(stretched.unflexed.width * 1.1, plain.unflexed.width);
+        near(stretched.unflexed.height * 0.8, plain.unflexed.height);
+        let transform = Some(ShapeTransform { origin: Point::new(plain.unflexed.x, plain.unflexed.y), scale: stretch });
+        assert_eq!(stretched.transform, transform);
+        assert_eq!(passes_with(&pulled, &labels()).lens.unwrap().scene.shape_transform, transform);
+    }
+
+    #[test]
+    fn labels_flex_with_the_platter_and_copies_scale_around_their_anchor() {
+        let still = control(Look { scale: 1.0, ..LIFTED });
+        let raster = Rect::new(50.0, 16.0, 30.0, 20.0);
+        assert_eq!((still.label_rect(raster), still.content_label_rect(raster)), (raster, raster));
+        let flexed = control(LIFTED);
+        let (label, content) = (flexed.label_rect(raster), flexed.content_label_rect(raster));
+        assert_eq!((label.width, content.y), (37.5, label.y));
+        near(content.x - label.x, 0.0625);
+        let (anchor, k) = (flexed.flexed_point(flexed.layout.clone_anchor(1)), flexed.state.label_scale());
+        let copy = flexed.clone_rect(Rect::new(anchor.x - 5.0, anchor.y - 2.0, 10.0, 4.0), 1);
+        near(rect_ops::mid_x(copy), anchor.x);
+        near(copy.width, 10.0 * k);
+    }
+
+    #[test]
+    fn the_pill_and_the_labels_follow_the_look_and_the_key_window() {
+        let offsets = |dark, key| {
+            let shown = Segmented { dark, key, ..control(RESTING) };
+            [shown.pill_offset(), shown.label_offset()]
+        };
+        assert_eq!(offsets(false, true), [-0.08, -1.0]);
+        assert_eq!(offsets(false, false), [-0.08, -0.3]);
+        assert_eq!(offsets(true, true), [0.08, 0.95]);
+        assert_eq!(offsets(true, false), [0.08, 0.2]);
+    }
+}

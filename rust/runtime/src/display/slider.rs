@@ -333,4 +333,41 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn a_vertical_slider_lies_inside_its_padding() {
+        let frame = |x, y, width, height| Frame { x, y, width, height };
+        let content = |width, height, side: f64, end: f64| {
+            let padding = crate::layout::box_model::Insets { top: end, leading: side, bottom: end, trailing: side };
+            crate::display::list::inset(frame(0., 0., width, height), padding)
+        };
+        let small = content(30., 100., 6., 11.);
+        assert_eq!(small, frame(6., 11., 18., 78.));
+        for (value, y) in [(0., 71.), (0.5, 41.), (1., 11.)] {
+            assert_eq!(vertical(small, 4., value, 2.)[2].frame, frame(6., y, 18., 18.));
+        }
+        let tall = content(28., 120., 4., 10.);
+        let shown = |width, value| vertical(tall, width, value, 2.).map(|shell| shell.frame);
+        assert_eq!(shown(4., 0.5), [frame(12., 20., 4., 80.), frame(12., 60., 4., 40.), frame(4., 50., 20., 20.)]);
+        let [track, fill, _] = shown(6., 1.);
+        assert_eq!([track, fill], [frame(11., 20., 6., 80.); 2]);
+        assert_eq!(shown(4., 0.)[1].height, 0.);
+    }
+
+    #[test]
+    fn a_line_without_a_scale_ends_on_a_whole_point() {
+        for backing in [0., 1.] {
+            let mut scene = crate::display::Scene::default();
+            let slider = Slider { bar: None, form: Form::Line(3.), fraction: 0.335 };
+            let bounds = Frame { x: 0., y: 0., width: 100., height: 20. };
+            let grid = Grid { factor: 1., backing };
+            slider.draw(bounds, Default::default(), grid, &Paint::default(), &Theme::standard(false), None, &mut scene.pen(7, 3));
+            let fills = scene.commands.iter().filter_map(|command| match command.step {
+                Step::Fill { shell, .. } => Some(shell.frame),
+                _ => None,
+            });
+            let [track, fill, knob] = [(0., 8., 100., 3.), (0., 8., 33., 3.), (23., 0., 20., 20.)].map(|(x, y, width, height)| Frame { x, y, width, height });
+            assert_eq!(fills.take(3).collect::<Vec<_>>(), [track, fill, knob], "{backing}");
+        }
+    }
 }

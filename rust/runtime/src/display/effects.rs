@@ -1987,6 +1987,125 @@ mod tests {
         assert!(Effects::triggers(Kind::Rect, key::BACKFACE, Value::Bool(false), Input::Bool(false)));
     }
 
+    fn styled(backdrop: crate::session::Input<'_>, theme: &mut Theme) -> crate::display::GlassStyle {
+        let constants = crate::binary::Constants::default();
+        let mut arena = crate::values::Arena::default();
+        let record = backdrop.value(&constants, &mut arena).unwrap();
+        glass(&Fields { values: Values { constants: &constants, arena: &arena }, record }, theme).unwrap()
+    }
+
+    fn themed(dark: bool, background: [f64; 3]) -> Theme {
+        let [r, g, b] = background;
+        Theme::new(dark, [("background".to_owned(), [r, g, b, 1.]), ("card".to_owned(), [0.2, 0.4, 0.6, 0.8])].into())
+    }
+
+    fn corner(style: crate::display::GlassStyle, own: f64) -> f64 {
+        let frame = crate::model::Frame { width: 100., height: 100., ..Default::default() };
+        style.shell(crate::display::Shell { frame, radii: [own; 4], smooth: false }).radii[0]
+    }
+
+    #[test]
+    fn a_backdrop_sets_the_options_and_the_tint_of_its_glass() {
+        use crate::session::Input::{Bool, Double, Int, List, Null, Record, Text};
+        let custom = [
+            ("appearance", Text("chrome")),
+            ("customTint", Bool(true)),
+            ("tint", Text("card")),
+            ("tintAlpha", Double(0.6)),
+            ("shadow", Bool(false)),
+            ("border", Null),
+            ("forceBlur", Bool(true)),
+        ];
+        let mut red = themed(false, [1., 0., 0.]);
+        let card = red.token("card");
+        let style = styled(Record(&custom), &mut red);
+        assert!(style.dark && style.custom_tint && style.border && style.force_blur && !style.shadow);
+        assert_eq!((corner(style, 0.), style.strength, style.tint), (16., 0.6, Some(card)));
+        let plain = [("radius", Int(4)), ("cornerRadius", Int(5)), ("appearance", Text("chrome")), ("tint", Text("card")), ("tintAlpha", Double(0.7))];
+        let style = styled(Record(&plain), &mut themed(false, [0.5; 3]));
+        assert!(!style.dark && !style.custom_tint);
+        assert_eq!((corner(style, 6.), style.tint), (4., Some([card[0], card[1], card[2], 0.7])));
+        for (tint, color) in [
+            (List(&[Int(-1), Double(0.5), Int(2)]), [0., 0.5, 1., 1.]),
+            (List(&[Int(1), Int(0), Int(0), Double(0.2)]), [1., 0., 0., 0.2]),
+            (Text("card"), Theme::standard(false).token("card")),
+        ] {
+            assert_eq!(styled(Record(&[("tint", tint)]), &mut Theme::standard(false)).tint, Some(color));
+        }
+    }
+
+    #[test]
+    fn chrome_glass_follows_the_background_and_other_glass_the_theme() {
+        use crate::session::Input::{Null, Record, Text};
+        for dark in [true, false] {
+            let shown = |name, light: f64| styled(Record(&[("appearance", Text(name))]), &mut themed(dark, [light; 3])).dark;
+            assert!(shown("dark", 1.));
+            assert!(!shown("light", 0.));
+            assert!(shown("chrome", 0.49));
+            assert!(!shown("chrome", 0.5));
+            for named in [Record(&[("appearance", Text("auto"))]), Record(&[("material", Text("glass"))]), Text("glass"), Null] {
+                let style = styled(named, &mut themed(dark, [if dark { 1. } else { 0. }; 3]));
+                assert!(style.dark == dark && style.follows_system, "{named:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_radius_of_glass_comes_from_the_backdrop_then_the_element() {
+        use crate::session::Input::{Double, Int, Null, Record, Text};
+        let radius = |fields: &[(&str, crate::session::Input<'_>)], own| corner(styled(Record(fields), &mut Theme::standard(false)), own);
+        assert_eq!(radius(&[("radius", Int(4)), ("cornerRadius", Int(5))], 6.), 4.);
+        assert_eq!(radius(&[("cornerRadius", Int(5))], 6.), 5.);
+        assert_eq!(radius(&[("radius", Int(0))], 6.), 0.);
+        assert_eq!(radius(&[("radius", Text("round")), ("cornerRadius", Int(5))], 0.), 5.);
+        assert_eq!(radius(&[("material", Text("glass"))], 6.), 6.);
+        assert_eq!(corner(styled(Null, &mut Theme::standard(false)), 0.), 16.);
+        assert_eq!(styled(Null, &mut Theme::standard(false)).radius, None);
+        let missing = [("radius", Double(f64::NAN)), ("cornerRadius", Int(8)), ("tintAlpha", Double(f64::NAN))];
+        let style = styled(Record(&missing), &mut Theme::standard(false));
+        assert_eq!((style.radius, style.strength), (Some(8.), 0.3));
+    }
+
+    #[test]
+    fn the_strength_of_a_tint_stays_between_none_and_full() {
+        use crate::session::Input::{Double, Int, List, Null, Record, Text};
+        let tint = |fields: &[(&str, crate::session::Input<'_>)]| styled(Record(fields), &mut Theme::standard(false));
+        for (given, kept) in [(-1., 0.), (0., 0.), (0.4, 0.4), (1., 1.), (9., 1.)] {
+            let alpha = ("tintAlpha", Double(given));
+            assert_eq!(tint(&[alpha]).strength, kept);
+            assert_eq!(tint(&[("tint", Null), alpha]).strength, kept);
+            assert_eq!(tint(&[("tint", Text("card")), alpha]).tint.unwrap()[3], kept);
+        }
+        let unknown = tint(&[("tint", Text("card")), ("tintAlpha", Double(f64::NAN))]);
+        assert_eq!(unknown.tint, Some(Theme::standard(false).token("card")));
+        let list = [Double(f64::NAN), Int(1), Int(0)];
+        assert_eq!(tint(&[("tint", List(&list))]).tint, Some([0., 1., 0., 1.]));
+    }
+
+    #[test]
+    fn only_live_glass_is_a_lens_and_only_glass_is_baked() {
+        use crate::session::Input::{Bool, Int, Null, Record, Text};
+        fn kind(backdrop: crate::session::Input<'_>) -> (bool, bool) {
+            let style = styled(backdrop, &mut Theme::standard(false));
+            (style.lens, style.baked)
+        }
+        let (glass, baked, blurred) = (("material", Text("glass")), ("look", Text("baked")), ("forceBlur", Bool(true)));
+        assert_eq!(kind(Record(&[glass, ("look", Text("live")), ("forceBlur", Bool(false))])), (true, false));
+        assert_eq!(kind(Record(&[glass, baked, blurred])), (false, true));
+        assert_eq!(kind(Record(&[glass, blurred])), (false, false));
+        for other in [Record(&[("look", Text("live"))]), Text("glass"), Null, Record(&[baked]), Record(&[("material", Text("window")), baked]), Text("baked")] {
+            assert_eq!(kind(other), (false, false), "{other:?}");
+        }
+        let look = |fields: &[(&str, crate::session::Input<'_>)], own| {
+            let style = styled(Record(fields), &mut Theme::standard(false));
+            (style.clear, style.clip, corner(style, own))
+        };
+        assert_eq!(look(&[("style", Text("clear")), ("clip", Bool(true)), ("contentLensing", Int(1)), ("radius", Int(7))], 30.), (true, true, 7.));
+        assert_eq!(look(&[("style", Text("regular")), ("clip", Bool(false)), ("contentLensing", Null)], 16.), (false, false, 16.));
+        assert_eq!(look(&[("clip", Bool(true))], 0.), (false, true, 16.));
+        assert_eq!(look(&[("contentLensing", Bool(true))], 0.), (false, false, 16.));
+    }
+
     fn tinted_backdrop(material: Option<&str>, path: bool) -> Effects {
         use crate::session::Input;
         let constants = crate::binary::Constants::default();

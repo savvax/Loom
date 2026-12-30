@@ -140,3 +140,71 @@ fn a_change_without_motion_stops_a_running_one() {
         assert!(mark.playback(2.1).is_none());
     }
 }
+
+#[cfg(test)]
+fn turned(on: bool) -> Checkmark {
+    let mut mark = Checkmark::default();
+    mark.update(!on, Some(-10.));
+    mark.update(on, Some(0.));
+    mark
+}
+
+#[cfg(test)]
+fn fade(elapsed: f64) -> f64 {
+    Curve::named("easeOut", 0.2, 0.).progress(elapsed)
+}
+
+#[test]
+fn a_checkmark_moves_until_its_fade_or_its_spring_has_ended() {
+    assert_eq!((fade(0.), fade(0.2)), (0., 1.));
+    assert!(fade(0.1) > 0.5 && fade(0.1) < 1.);
+    for (on, elapsed, moves) in [
+        (false, -0.05, true),
+        (false, 0., true),
+        (false, 0.199, true),
+        (false, 0.2, false),
+        (false, 0.25, false),
+        (false, f64::INFINITY, false),
+        (true, -0.05, true),
+        (true, 0.2, true),
+        (true, 0.299, true),
+        (true, 0.3, false),
+        (true, f64::INFINITY, false),
+        (true, f64::NAN, false),
+    ] {
+        assert_eq!(turned(on).update(on, Some(elapsed)), moves, "{on} {elapsed}");
+    }
+}
+
+#[test]
+fn a_checkmark_goes_from_what_is_shown_to_its_new_value() {
+    let near = |pose: [f64; 2], expected: [f64; 2]| {
+        assert!(pose.iter().zip(expected).all(|(a, b)| (a - b).abs() <= 1e-9), "{pose:?} {expected:?}");
+    };
+    let at = |on: bool, elapsed: f64| {
+        let mut mark = turned(on);
+        mark.update(on, Some(elapsed));
+        mark.pose
+    };
+    for (elapsed, pose) in [
+        (-0.1, [0., 0.2]),
+        (0., [0., 0.2]),
+        (0.05, [fade(0.05), 1. - 0.8 * press_remaining(0.05)]),
+        (0.2, [1., 1. - 0.8 * press_remaining(0.2)]),
+        (0.3, [1., 1.]),
+        (f64::INFINITY, [1., 1.]),
+    ] {
+        near(at(true, elapsed), pose);
+    }
+    let middle = at(true, 0.05);
+    assert!(middle[0] > 0. && middle[0] < 1. && middle[1] > 0.2);
+    for (elapsed, pose) in [(0., [1., 1.]), (0.1, [1. - fade(0.1), 0.2 + 0.8 * press_remaining(0.1)]), (0.3, [0., 0.2])] {
+        near(at(false, elapsed), pose);
+    }
+    let mut mark = turned(true);
+    mark.update(false, Some(0.05));
+    near(mark.pose, middle);
+    mark.update(false, Some(0.1));
+    near(mark.pose, [middle[0] * (1. - fade(0.05)), 0.2 + (middle[1] - 0.2) * press_remaining(0.05)]);
+    assert!(mark.pose[0] < middle[0] && mark.pose[1] < middle[1]);
+}

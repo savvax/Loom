@@ -216,7 +216,7 @@ pub(super) fn shift(at: Point<Pixels>, dx: f32, dy: f32, source: Source, window:
         let band = band.or_else(|| matches!(source, Source::Wheel | Source::Fling).then(|| shown.scene.start_wheel(at, time, f64::from(dy))).flatten());
         let Some(band) = band else { return false };
         if matches!(source, Source::Drag | Source::Glide) && !follows(at, &band) || shown.scene.hold(band, time).is_none() { return false; }
-        shown.steps = Some(Rc::new(stage::Steps::continuing(&shown.scene, shown.steps.as_deref(), shown.scale, cx)));
+        shown.steps = Some(Rc::new(stage::Steps::new(&shown.scene, shown.scale, cx)));
     }
     if source == Source::Wheel && previous.is_none() {
         send_at_rest(window, cx);

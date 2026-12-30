@@ -7,12 +7,15 @@ mod colors;
 mod cursors;
 #[path = "../desktop_input/mod.rs"]
 pub mod desktop_input;
+mod drag_reports;
 mod entries;
+mod focus;
 mod gestures;
 mod holds;
 mod hover;
 mod lenses;
 mod linear;
+mod pagers;
 mod picture;
 mod pointer;
 mod press;

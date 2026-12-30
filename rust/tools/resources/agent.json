@@ -649,7 +649,7 @@
   },
   {
     "name": "loom_demo",
-    "description": "Opens the Loom editor with a live preview so the user can see and try the source.",
+    "description": "Opens a window with a live preview so the user can see and try the source.",
     "parameters": [
       [
         "source",
@@ -659,7 +659,7 @@
       [
         "id",
         "string",
-        "screen id (instead of source, or to save into)"
+        "screen id (instead of source)"
       ],
       [
         "title",

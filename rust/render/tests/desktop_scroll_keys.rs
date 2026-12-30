@@ -3,7 +3,9 @@
 pub mod desktop_input;
 
 use desktop_input::{Screen, at, near};
-use loom_runtime::{controls::batch::Input as Touch, layout::box_model::Size, page::Surface};
+use loom_runtime::{
+    controls::batch::Input as Touch, layout::box_model::Size, page::Surface, session::Input,
+};
 
 const PAGE: f64 = 76.;
 const END: f64 = 4900.;
@@ -91,6 +93,110 @@ VStack(spacing: 0) {{
         let ends = ["shown", "other", "wide"].map(|id| screen.y_of(id));
         assert_eq!(ends, [end, 0., 0.], "{key}");
     }
+}
+
+#[test]
+fn keys_outside_the_lists_skip_transparent_scrolls_and_parents() {
+    let mut screen = open(
+        r#"VStack(spacing: 0) {
+    Rect().frame(width: 200, height: 20)
+    ZStack {
+        ScrollView { Rect().frame(width: 200, height: 400) }.opacity(0).id("main")
+        ZStack { ScrollView { Rect().frame(width: 200, height: 400) }.id("other") }.opacity(0)
+        ScrollView { Rect().frame(width: 200, height: 400) }.opacity(0.001).id("results")
+    }.frame(width: 200, height: 80)
+}"#,
+    );
+    screen.input(&[Touch::Hover {
+        point: at(100., 10.),
+        leave_local: None,
+        content_changed: false,
+    }]);
+    screen.turn_page("end", 1.);
+    screen.settle_keys();
+    assert_eq!(
+        ["main", "other", "results"].map(|id| screen.y_of(id)),
+        [0., 0., 320.]
+    );
+    let results = screen.page.named_instance("results");
+    assert_eq!(
+        screen.page.wheel_hit(None, false, false, None).unwrap(),
+        results
+    );
+}
+
+#[test]
+fn keys_and_wheel_reach_the_list_under_a_transparent_overlay() {
+    let mut screen = open(
+        r#"state shown = false
+ZStack {
+    ScrollView { Rect().frame(width: 200, height: 600) }.id("list")
+    ZStack { ScrollView { Rect().frame(width: 200, height: 600) }.id("overlay") }.opacity(shown ? 1 : 0)
+}"#,
+    );
+    let point = at(100., 50.);
+    let list = screen.page.named_instance("list");
+    assert_eq!(
+        screen
+            .page
+            .wheel_hit(Some(point), false, true, None)
+            .unwrap(),
+        list
+    );
+    screen.turn_page("pagedown", 1.);
+    screen.settle_keys();
+    assert_eq!(screen.y(), PAGE);
+    assert_eq!(
+        screen
+            .page
+            .wheel_targets(point, 0., -30., None)
+            .unwrap()
+            .targets[0],
+        list
+    );
+    assert_eq!(
+        screen
+            .page
+            .wheel_hit(Some(point), false, false, None)
+            .unwrap(),
+        list
+    );
+    screen.scroll(point, 0., -30., true);
+    assert_eq!(screen.y(), PAGE + 30.);
+    assert_eq!(screen.y_of("overlay"), 0.);
+    screen.set("shown", Input::Bool(true));
+    screen.wait(1.);
+    screen.scroll(point, 0., -20., true);
+    assert_eq!(screen.y_of("overlay"), 20.);
+    screen.set("shown", Input::Bool(false));
+    screen.scroll(point, 0., -10., true);
+    assert_eq!(screen.y_of("overlay"), 20.);
+    assert_eq!(screen.y(), PAGE + 40.);
+}
+
+#[test]
+fn transparent_lists_do_not_take_keys_or_wheel_input_on_either_axis() {
+    let mut screen = open(
+        r#"ZStack {
+    ScrollView { Rect().frame(width: 200, height: 600) }.opacity(0).id("list")
+    ScrollView(.horizontal) { Rect().frame(width: 500, height: 100) }.opacity(0).id("strip")
+}"#,
+    );
+    let point = at(100., 50.);
+    for horizontal in [false, true] {
+        for at in [None, Some(point)] {
+            assert_eq!(
+                screen.page.wheel_hit(at, horizontal, true, None).unwrap(),
+                None
+            );
+        }
+    }
+    assert!(!screen.input(&[Touch::Key("end")]));
+    assert!(!screen.scrolls(point, 0., -40., false));
+    assert!(!screen.scrolls(point, -40., 0., true));
+    screen.settle_keys();
+    assert_eq!(screen.y(), 0.);
+    assert_eq!(screen.offset("strip").x, 0.);
 }
 
 #[test]

@@ -1,12 +1,14 @@
 #![forbid(unsafe_code)]
 
 mod capitals;
+mod case;
 mod characters;
 mod emoji;
 mod keys;
 mod percent;
 
 pub use capitals::capitalized;
+pub use case::{change_case, compiler_case, has_no_case, swift_cased};
 pub use characters::{character_length, characters, splits_between};
 pub use emoji::{emoji_properties, has_emoji_style, is_emoji};
 pub use keys::key_order;

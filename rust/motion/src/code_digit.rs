@@ -212,4 +212,20 @@ mod tests {
         assert!(!cells.is_moving(1.25));
         assert_eq!(cells.digits(0, 1.25).len(), 1);
     }
+
+    #[test]
+    fn a_replaced_digit_leaves_while_the_next_one_comes() {
+        let mut cells = CodeDigitCells::default();
+        let resting = CodeDigitPose { rise: 0.0, scale: 1.0, opacity: 1.0 };
+        cells.show(&[Some(5), None], 1.0);
+        assert!(!cells.is_moving(1.0));
+        assert_eq!(cells.digits(0, 1.0), [CodeDigit { digit: 5, pose: resting }]);
+        cells.show(&[Some(9), None], 2.0);
+        assert!(cells.is_moving(2.05));
+        let digits = |cells: &CodeDigitCells, time| cells.digits(0, time).iter().map(|shown| shown.digit).collect::<Vec<_>>();
+        assert_eq!(digits(&cells, 2.05), [5, 9]);
+        cells.show(&[Some(9), None], 2.5);
+        assert!(!cells.is_moving(2.5));
+        assert_eq!(digits(&cells, 2.5), [9]);
+    }
 }

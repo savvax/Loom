@@ -1,5 +1,5 @@
 // What the Swift targets around the preview files hold and that is not built here: the Value of LoomCore.
-// Value.literal (DemoReplay.swift), the device presets (EditorTheme.swift), LoomElementDiff and LoomToolError come from the repository.
+// Value.literal (EditorWindowPortable.swift), the device presets (EditorTheme.swift), LoomElementDiff and LoomToolError come from the repository.
 public struct SpanStub {
     public var values: [Value]
     public func asValueList() -> Value { .list(values) }

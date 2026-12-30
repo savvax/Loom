@@ -31,6 +31,36 @@ fn selection_orders_and_clips_markers() {
     }
 }
 #[test]
+fn markers_are_whole_numbers_and_the_first_one_counts_for_both() {
+    use Input::{Int, List, Null, Text};
+    let (constants, mut arena) = (
+        crate::binary::Constants::default(),
+        crate::values::Arena::default(),
+    );
+    for (given, expected) in [
+        (List(&[Int(1), Int(3)]), [1, 3]),
+        (List(&[Int(2)]), [2, 2]),
+        (List(&[Int(2), Text("x")]), [2, 2]),
+        (Null, [0, 0]),
+        (List(&[]), [0, 0]),
+        (List(&[Text("x"), Int(2)]), [0, 0]),
+        (Int(3), [0, 0]),
+    ] {
+        let value = given.value(&constants, &mut arena).unwrap();
+        assert_eq!(
+            markers(
+                Values {
+                    constants: &constants,
+                    arena: &arena
+                },
+                value
+            ),
+            Ok(expected),
+            "{given:?}"
+        );
+    }
+}
+#[test]
 fn offsets_count_characters_and_ranges_count_utf16() {
     let f = make("1🇫🇷e\u{301}5", 1, 3);
     assert_eq!(f.selected(), "🇫🇷e\u{301}");
@@ -107,6 +137,68 @@ fn records_carry_document_fields() {
         )),
         Some(true)
     ));
+}
+#[test]
+fn records_carry_the_values_of_the_event() {
+    use Input::{Bool, Double, Int, Text as Word};
+    let click = Pointer {
+        kind: "click",
+        at: Point { x: 30., y: 10. },
+        clicks: 2,
+        shift: true,
+        was_focused: false,
+    };
+    let checks: [(Action<'_>, &[(&str, Input<'_>)]); 6] = [
+        (
+            Command("cut", false),
+            &[
+                ("kind", Word("command")),
+                ("name", Word("cut")),
+                ("shift", Bool(false)),
+            ],
+        ),
+        (
+            Command("left", true),
+            &[
+                ("kind", Word("command")),
+                ("name", Word("left")),
+                ("shift", Bool(true)),
+            ],
+        ),
+        (
+            Text("insert", "5"),
+            &[("kind", Word("insert")), ("text", Word("5"))],
+        ),
+        (
+            Focus(true),
+            &[("kind", Word("focus")), ("focused", Bool(true))],
+        ),
+        (
+            Select(1, 4),
+            &[("kind", Word("select")), ("start", Int(1)), ("end", Int(4))],
+        ),
+        (
+            click,
+            &[
+                ("kind", Word("click")),
+                ("x", Double(30.)),
+                ("y", Double(10.)),
+                ("clicks", Int(2)),
+                ("shift", Bool(true)),
+                ("wasFocused", Bool(false)),
+            ],
+        ),
+    ];
+    for (action, fields) in checks {
+        action
+            .with_record(|record| {
+                assert_eq!(
+                    format!("{record:?}"),
+                    format!("{:?}", Input::Record(fields))
+                )
+            })
+            .unwrap();
+    }
 }
 fn pointer() -> Action<'static> {
     Pointer {

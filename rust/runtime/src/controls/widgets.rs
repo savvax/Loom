@@ -387,3 +387,98 @@ mod toggle_choice_tests {
         }
     }
 }
+
+#[cfg(test)]
+mod toggle_drag_tests {
+    use super::*;
+
+    fn toggle(binding: bool, change: bool, disabled: bool) -> Control {
+        Control {
+            kind: Kind::Toggle,
+            binding,
+            change,
+            disabled,
+            ..Control::default()
+        }
+    }
+
+    #[test]
+    fn a_toggle_writes_its_binding_then_its_change_then_taps() {
+        let (bound, changed, row) = (
+            toggle(true, false, false),
+            toggle(false, true, false),
+            Control {
+                tap: true,
+                ..Control::default()
+            },
+        );
+        assert_eq!(toggle_write(bound, true, true), ToggleWrite::Binding(true));
+        assert_eq!(toggle_write(changed, true, true), ToggleWrite::Change(true));
+        assert_eq!(toggle_write(changed, true, false), ToggleWrite::Tap);
+        assert_eq!(toggle_write(row, true, true), ToggleWrite::Tap);
+        assert_eq!(
+            toggle_write(toggle(true, false, true), true, true),
+            ToggleWrite::Tap
+        );
+    }
+
+    #[test]
+    fn a_dragged_toggle_turns_only_where_a_click_would() {
+        let start = Point::default();
+        let row = Control {
+            tap: true,
+            ..Control::default()
+        };
+        let mut drag = ToggleDrag::new(start, false, false);
+        assert_eq!(
+            drag.release(row, false, None, false, true, true),
+            Release::Click
+        );
+        assert!(drag.move_to(Point { x: 12., y: 0. }, 1., false));
+        let release = |pressed, locked, shown, attached, below| {
+            drag.release(pressed, locked, shown, false, attached, below)
+        };
+        assert_eq!(release(row, false, None, true, true), Release::Turn(true));
+        assert_eq!(
+            release(row, false, Some(false), true, true),
+            Release::Ignore
+        );
+        assert_eq!(
+            release(Control { busy: true, ..row }, false, None, true, true),
+            Release::Ignore
+        );
+        assert_eq!(release(row, false, None, false, true), Release::Ignore);
+        assert_eq!(release(row, false, None, true, false), Release::Ignore);
+        assert_eq!(
+            release(
+                Control {
+                    tap_on_press: true,
+                    ..row
+                },
+                false,
+                None,
+                true,
+                true
+            ),
+            Release::Ignore
+        );
+        assert_eq!(
+            release(
+                Control {
+                    kind: Kind::Button,
+                    disabled: true,
+                    ..row
+                },
+                false,
+                None,
+                true,
+                true
+            ),
+            Release::Ignore
+        );
+        assert_eq!(
+            release(toggle(true, false, true), true, None, true, true),
+            Release::Ignore
+        );
+    }
+}

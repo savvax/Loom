@@ -1,5 +1,5 @@
 // What the Swift targets around the editor window files hold and that is not built here: Value, LoomAccess and Element of LoomCore.
-// The files of Sources/LoomTools/Portable, and Value.literal of DemoReplay.swift, come from the repository.
+// The files of Sources/LoomTools/Portable come from the repository.
 public enum LoomAccess: UInt8, CaseIterable, Comparable {
     case `public` = 0
     case user = 1

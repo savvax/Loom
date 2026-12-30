@@ -88,15 +88,6 @@ final class EditorCompletionTests: XCTestCase {
         XCTAssertEqual(try accept("Physics(pa|used: true) { Rect() }", "paused", using: enter), "Physics(paused: true) { Rect() }")
     }
 
-    func testTheEditorTypesTextWithLineBreaksAndPressesReturn() throws {
-        let editor = try LoomEditorView(editorConfiguration("Typing", "", compiles: false))
-        defer { editor.codeView.hidePopovers() }
-        editor.type("// one\n// two")
-        XCTAssertEqual(editor.source, "// one\n// two")
-        editor.acceptCompletion()
-        XCTAssertEqual(editor.source, "// one\n// two\n")
-    }
-
     func testACompletionInsideMultilineTextLeavesTheSuffixAlone() throws {
         let source = "formatDate(0, \"\"\"\nsho|DateTime\n\"\"\")"
         let result = try accept(source, "short", using: #selector(NSResponder.insertNewline(_:)))

@@ -272,7 +272,7 @@ impl crate::layout::page::PageLayout {
         self.movers.shown(element).map(|shown| shown.opacity)
     }
 
-    pub(crate) fn shown_opacity(&self, id: crate::identity::InstanceId, time: f64) -> Option<f64> {
+    pub fn shown_opacity(&self, id: crate::identity::InstanceId, time: f64) -> Option<f64> {
         let e = self.live(id)?;
         if let Some(opacity) = self.scroll_shift(e).and_then(|shift| shift.opacity) {
             return Some(opacity.clamp(0., 1.));

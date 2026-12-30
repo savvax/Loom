@@ -67,8 +67,25 @@ def instrument(renderer, out, write, replace):
         ("queue.write_buffer(\n                &upload.buffer,", "super::lab::add(2, upload.data.len() - upload.flushed); queue.write_buffer(\n                &upload.buffer,"),
         ("let mut src_offset = 0u64;", "super::lab::add(2, total_bytes as usize); let mut src_offset = 0u64;"),
         ("queue.write_texture(\n                    texture.as_image_copy(),", stage + "super::lab::add(2, pixels.len()); queue.write_texture(\n                    texture.as_image_copy(),"),
-    ])
+    ], """
+impl Effects {
+    pub(super) fn lab_images(&self) -> (u64, u64) {
+        let mut total = 0;
+        let mut expired = 0;
+        for image in self.images.values() {
+            let bytes = super::lab::texture_bytes(&image.texture);
+            total += bytes;
+            if image.owner.strong_count() == 0 {
+                expired += bytes;
+            }
+        }
+        (total, expired)
+    }
+}
+""")
     edit("wgpu_atlas.rs", [
+        ("    #[cfg(test)]\n    pub(crate) fn staging_buffer_bytes", "    pub(crate) fn staging_buffer_bytes"),
+        ("    pub fn memory_stats(&self)", "    pub(crate) fn spare_bytes(&self) -> usize { self.state.borrow().backend.spare_textures.total_bytes() }\n    pub fn memory_stats(&self)"),
         ("tests::record_test_write_texture();", "tests::record_test_write_texture(); " + stage + "crate::lab::add(2, data.len());")
     ])
     return local / "crates"

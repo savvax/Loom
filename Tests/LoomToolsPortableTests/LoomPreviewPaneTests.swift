@@ -111,11 +111,10 @@ final class LoomPreviewPaneTests: XCTestCase {
 
     func testADocumentWaitsForConsentAndRunsAfterTheReview() throws {
         var approve: (() -> Void)?
-        var isAllowed = false
         LoomEditorConsent.installed = LoomEditorConsent(
             check: { subject, _, _ in
                 XCTAssertEqual(subject.configuration.title, "Preview")
-                return isAllowed ? .allowed : .blocked(title: "Asks for the network", detail: "one host")
+                return .blocked(title: "Asks for the network", detail: "one host")
             },
             review: { _, _, _, done in approve = done })
         open()
@@ -128,13 +127,6 @@ final class LoomPreviewPaneTests: XCTestCase {
         XCTAssertNotNil(pane.preview)
         XCTAssertNil(pane.blocked)
         XCTAssertNil(pane.consentGate)
-        LoomPreviewPane.recheckConsent()
-        XCTAssertNil(pane.preview)
-        XCTAssertNotNil(pane.blocked)
-        isAllowed = true
-        LoomPreviewPane.recheckConsent()
-        XCTAssertNotNil(pane.preview)
-        XCTAssertNil(pane.blocked)
     }
 
     func testACompilerOfTheHostIsUsedInsteadOfTheInstalledOne() {
@@ -180,6 +172,5 @@ final class LoomPreviewPaneTests: XCTestCase {
             pane = nil
         }
         XCTAssertNil(released)
-        XCTAssertTrue(LoomPreviewPane.livePanes.isEmpty)
     }
 }

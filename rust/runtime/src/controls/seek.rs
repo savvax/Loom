@@ -352,6 +352,12 @@ mod tests {
         assert_eq!(collapsed.fraction(2.5, 10.), 0.75);
     }
     #[test]
+    fn a_point_outside_or_without_a_track_stays_between_both_ends() {
+        let at = |x, width| Track::Plain.fraction(Point { x, y: 0. }, Point { x: width, y: 20. });
+        assert_eq!([-5., 205.].map(|x| at(x, 200.)), [0., 1.]);
+        assert_eq!([0., 0.5, 3.].map(|x| at(x, 0.)), [0., 0.5, 1.]);
+    }
+    #[test]
     fn step_follows_current_value_and_includes_maximum() {
         let s = slider();
         assert_eq!(s.increment(), 30.);

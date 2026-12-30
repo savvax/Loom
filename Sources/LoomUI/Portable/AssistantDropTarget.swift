@@ -55,13 +55,6 @@ public struct AssistantDropTarget {
 
 public protocol AssistantContextProviding: AnyObject {
     func assistantContextTarget(atWindowPoint point: CGPoint) -> AssistantDropTarget?
-    func assistantDefaultContextTarget() -> AssistantDropTarget?
-}
-
-public extension AssistantContextProviding {
-    func assistantDefaultContextTarget() -> AssistantDropTarget? {
-        nil
-    }
 }
 
 protocol AssistantContextView: LoomHost {

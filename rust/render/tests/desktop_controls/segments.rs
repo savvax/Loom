@@ -684,3 +684,62 @@ HStack(spacing: 0) {
     assert_eq!(screen.segments(), strip);
     assert_eq!(screen.pill_at(5.), 1.);
 }
+
+type Look = (Vec<String>, Vec<Vec<String>>, bool, [f64; 2]);
+
+fn look(titles: Input<'_>, backdrop: Input<'_>) -> Look {
+    let mut screen = show("state titles = []\nstate look = nil\nZStack { Segments(titles: titles, selected: 0).backdrop(look).id(\"tabs\") }");
+    screen.set("titles", titles);
+    screen.set("look", backdrop);
+    let element = screen.element("tabs");
+    let (titles, _) = screen.page.snapshot().unwrap().layout.segment_titles(element).unwrap();
+    (titles.labels.clone(), titles.icons.clone(), titles.white, [false, true].map(|dark| titles.pill_alpha(dark)))
+}
+
+#[test]
+fn segments_read_titles_and_records() {
+    use Input::{Int, List, Null, Record, Text};
+    fn read(titles: Input<'_>) -> (Vec<String>, Vec<Vec<String>>) {
+        let (labels, icons, ..) = look(titles, Null);
+        (labels, icons)
+    }
+    let owned = |names: &[&str]| names.iter().map(|name| (*name).to_owned()).collect::<Vec<_>>();
+    let gifts = [("id", Text("gifts")), ("title", Text("Gifts")), ("icon", Text("icon:gift"))];
+    let posts = [("id", Text("posts")), ("title", Text("Posts")), ("icon", Text(""))];
+    let (labels, icons) = read(List(&[Text("All"), Int(7), Record(&gifts), Record(&posts)]));
+    assert_eq!(labels, ["All", "7", "Gifts", "Posts"]);
+    assert_eq!(icons, [vec![], vec![], owned(&["icon:gift"]), vec![]]);
+    for nothing in [Null, Text("All")] {
+        assert_eq!(read(nothing), (vec![], vec![]));
+    }
+
+    let several = [("id", Text("a")), ("title", Text("A")), ("icon", Text("single")), ("icons", List(&[Text("first"), Text(""), Int(3), Text("second")]))];
+    let none = [("id", Text("b")), ("title", Text("B")), ("icon", Text("single")), ("icons", List(&[]))];
+    assert_eq!(read(List(&[Record(&several), Record(&none)])).1, [owned(&["first", "second"]), vec![]]);
+
+    let untitled = [("title", Text("All")), ("icon", Text("icon:all"))];
+    let numbered = [("id", Int(4)), ("title", Text("Missed"))];
+    let mut texts = show("state one = nil\nstate other = nil\nText(str(one) + str(other))");
+    let written = [("one", Record(&untitled)), ("other", Record(&numbered))].map(|(name, record)| {
+        texts.set(name, record);
+        texts.page.session().values().text(texts.value(name)).unwrap()
+    });
+    assert_eq!(read(List(&[Record(&untitled), Record(&numbered)])), (written.to_vec(), vec![vec![], vec![]]));
+}
+
+#[test]
+fn the_tint_of_the_glass_wins_over_its_appearance_and_both_over_the_theme() {
+    use Input::{Null, Record, Text};
+    fn inks(backdrop: Input<'_>) -> (bool, [f64; 2]) {
+        let (_, _, white, alpha) = look(Input::List(&[]), backdrop);
+        (white, alpha)
+    }
+    let (tint, dark, light) = (("tint", Text("accent")), ("appearance", Text("dark")), ("appearance", Text("light")));
+    let plain = (false, [0.075, 0.1]);
+    assert_eq!(inks(Null), plain);
+    assert_eq!(inks(Record(&[light])), plain);
+    assert_eq!(inks(Record(&[("tint", Null)])), plain);
+    assert_eq!(inks(Record(&[dark])), (true, [0.1, 0.1]));
+    assert_eq!(inks(Record(&[tint])), (true, [0.15, 0.15]));
+    assert_eq!(inks(Record(&[tint, dark])), (true, [0.15, 0.15]));
+}

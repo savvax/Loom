@@ -179,4 +179,95 @@ mod tests {
         let frame = icon.frame(style, 40., label, 2.);
         assert_eq!((frame.x, frame.y, frame.height), (42., 0., 18.));
     }
+
+    fn names(list: &[&str]) -> Vec<String> {
+        list.iter().map(|name| (*name).to_owned()).collect()
+    }
+
+    fn poses(icons: &mut Icons, time: f64) -> (Vec<(String, f64, f64, f64)>, bool) {
+        let moves = icons.advance(Some(time), |slot| Some(19. * slot as f64));
+        let style = SegmentTitles::default().style(Frame::default(), false);
+        let poses = icons.placed(0).map(|icon| {
+            let frame = icon.frame(style, -2., Point { x: 0., y: 18. }, 1.);
+            (
+                icon.name.clone(),
+                frame.x + frame.width / 2.,
+                frame.width,
+                icon.opacity,
+            )
+        });
+        (poses.collect(), moves)
+    }
+
+    #[test]
+    fn a_repeated_icon_name_is_reused_once() {
+        let mut icons = Icons::default();
+        icons.update(&names(&["a", "b", "a", "c"]), false, 0.);
+        poses(&mut icons, 0.);
+        let old: Vec<_> = icons.icons.iter().map(|icon| icon.serial).collect();
+        icons.update(&names(&["a", "a", "a", "d"]), true, 1.);
+        let kept: Vec<_> = icons
+            .icons
+            .iter()
+            .map(|icon| old.iter().position(|&serial| serial == icon.serial))
+            .collect();
+        assert_eq!(kept, [Some(0), Some(2), None, None]);
+        let left: Vec<_> = icons
+            .leaving
+            .iter()
+            .map(|icon| old.iter().position(|&serial| serial == icon.serial))
+            .collect();
+        assert_eq!(left, [Some(1), Some(3)]);
+    }
+
+    #[test]
+    fn the_first_icons_appear_at_once() {
+        let mut icons = Icons::default();
+        icons.update(&names(&["star", "new"]), false, 0.);
+        let star = ("star".to_owned(), 9., 18., 1.);
+        assert_eq!(
+            poses(&mut icons, 0.),
+            (vec![star, ("new".to_owned(), 28., 18., 1.)], false)
+        );
+    }
+
+    #[test]
+    fn a_new_icon_grows_in_its_place_beside_the_one_that_stays() {
+        let mut icons = Icons::default();
+        icons.update(&names(&["star"]), false, 0.);
+        poses(&mut icons, 0.);
+        icons.update(&names(&["new", "star"]), true, 6.);
+        poses(&mut icons, 6.);
+        let (middle, moves) = poses(&mut icons, 6.1);
+        let (name, x, width, opacity) = &middle[0];
+        assert_eq!(name, "new");
+        assert!(
+            (opacity - 0.5).abs() <= 0.0001
+                && (x - 9.).abs() <= 0.0001
+                && (width - 9.09).abs() <= 0.0001,
+            "{middle:?}"
+        );
+        assert_eq!(middle[1], ("star".to_owned(), 28., 18., 1.));
+        assert!(moves);
+        assert!(!poses(&mut icons, 6.2 + 1e-9).1);
+    }
+
+    #[test]
+    fn an_icon_leaves_from_its_place() {
+        let mut icons = Icons::default();
+        icons.update(&names(&["star", "new"]), false, 0.);
+        poses(&mut icons, 0.);
+        icons.update(&[], true, 1.);
+        let half: Vec<_> = poses(&mut icons, 1.125)
+            .0
+            .into_iter()
+            .map(|(_, x, _, opacity)| (x, opacity))
+            .collect();
+        assert_eq!(half, [(9., 0.5), (28., 0.5)]);
+        assert!(poses(&mut icons, 1.3).0.is_empty());
+        icons.update(&names(&["star"]), false, 2.);
+        poses(&mut icons, 2.);
+        icons.update(&[], false, 3.);
+        assert!(poses(&mut icons, 3.).0.is_empty());
+    }
 }

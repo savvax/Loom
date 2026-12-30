@@ -182,7 +182,7 @@ impl Stage {
             || spec.width <= 0. || spec.height <= 0. || clock.is_some_and(|c| !c.end.is_finite() || c.end <= spec.time)
             || clock.is_none() && (spec.extent <= 0. || spec.depth <= 0. || spec.tracks != 2 || spec.property != 0)
             || !(1..=MAX_TRACKS).contains(&spec.tracks) || spec.first >= spec.end || spec.end > spec.views
-            || draft.tracks.len() >= spec.tracks || bytes(size, spec.tracks).is_none()
+            || draft.tracks.len() >= spec.tracks || bytes(size, 1).is_none()
         {
             draft.tracks.clear();
             return false;
@@ -257,6 +257,7 @@ struct Span {
 struct Plan {
     tracks: Vec<Track>,
     spans: Vec<Span>,
+    opaque: bool,
     size: [u32; 2],
     scale: f32,
     end: f64,
@@ -306,13 +307,22 @@ fn texture(size: [u32; 2]) -> Rc<EffectImage> {
 #[derive(Clone)]
 enum Layer {
     Fixed,
-    Texture(Rc<EffectImage>),
+    Texture(Rc<EffectImage>, Bounds<ScaledPixels>),
+    Dim(f32),
     Blur(gpui::Bounds<gpui::Pixels>, Box<crate::desktop::backdrop::Backdrop>),
     Glass(crate::desktop::glass::Glass),
 }
 
 impl Layer {
-    fn is_texture(&self) -> bool { matches!(self, Self::Texture(_)) }
+    fn bytes(&self) -> u64 {
+        if let Self::Texture(image, _) = self { bytes(image.texture.size, 1).unwrap() } else { 0 }
+    }
+
+    fn placed(&self, by: [f32; 2], clip: Bounds<ScaledPixels>) -> ([f32; 2], Bounds<ScaledPixels>) {
+        let Self::Texture(_, area) = self else { return (by, clip) };
+        let moved = *area + gpui::point(ScaledPixels::from(by[0]), ScaledPixels::from(by[1]));
+        ([moved.left().as_f32(), moved.top().as_f32()], clip.intersect(&moved))
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -438,9 +448,13 @@ impl Scene {
             }
         }
         let end = draft.tracks.iter().map(Track::end).fold(self.time, f64::max);
-        let plan = Plan { tracks: draft.tracks, spans, size: draft.size, scale, end };
+        let screen = group::full(draft.size);
+        let viewport = screen.map(|v| gpui::px(v.as_f32() / scale));
+        let opaque = spans.first().is_some_and(|s| s.tracks == 0 && s.fixed.is_empty()
+            && self.items()[s.items.start].covers_viewport(viewport, scale));
+        let plan = Plan { tracks: draft.tracks, spans, opaque, size: draft.size, scale, end };
         let mut layers = Vec::new();
-        let mut textures = 0;
+        let mut fresh = 0;
         let mut changed = Vec::new();
         for (i, span) in plan.spans.iter().enumerate() {
             if !span.fixed.is_empty() {
@@ -462,25 +476,46 @@ impl Scene {
                 }
                 _ => {}
             }
-            textures += 1;
-            if bytes(plan.size, textures).is_none() { return false; }
+            if i == 1 && opaque && plan.spans.len() == 3 && span.items.len() == 1
+                && let Shape::Quad(bounds, radii, super::Fill::Solid(color), edges, _) = &item.shape
+                && color.l == 0. && *radii == Default::default() && *edges == Default::default()
+                && bounds.intersect(&item.clip).intersect(&viewport) == viewport
+                && !self.has_animation_in(&span.items)
+                && plan.tracks.iter().enumerate().all(|(index, t)| span.tracks & (1 << index) == 0 ||
+                    t.spec.property == 2 && t.spec.left <= 0. && t.spec.top <= 0.
+                    && t.spec.left + t.spec.width >= f64::from(viewport.size.width)
+                    && t.spec.top + t.spec.height >= f64::from(viewport.size.height)) {
+                layers.push(Layer::Dim(color.a));
+                continue;
+            }
+            let area = if span.tracks == 0 || self.has_animation_in(&span.items) {
+                screen
+            } else {
+                self.items()[span.items.clone()].iter().map(|item| super::damage::covered(item, scale))
+                    .filter(|b| !b.is_empty()).reduce(|a, b| a.union(&b))
+                    .and_then(|b| group::area(b.dilate(gpui::px(2.)), scale))
+                    .map(|b| b.intersect(&screen)).filter(|b| !b.is_empty()).unwrap_or(screen)
+            };
+            let size = [area.size.width, area.size.height].map(|v| v.as_f32() as u32);
             let reused = old.and_then(|(n, scene)| {
                 let before = n.plan.spans.get(i)?;
                 if n.changed.contains(&i) { return None; }
                 if scene.has_animation_in(&before.items) || self.has_animation_in(&span.items)
                     || scene.stops() != self.stops()
                     || !super::retained::same_layer(&scene.items()[before.items.clone()], &self.items()[span.items.clone()]) { return None; }
-                n.layers[i].is_texture().then(|| n.layers[i].clone())
+                matches!(n.layers[i], Layer::Texture(_, bounds) if bounds == area).then(|| n.layers[i].clone())
             });
-            layers.push(reused.unwrap_or_else(|| {
+            if let Some(layer) = reused {
+                layers.push(layer);
+            } else {
+                let Some(cost) = bytes(size, 1) else { return false };
+                fresh += cost;
+                if fresh > LIMIT { return false; }
                 changed.push(i);
-                Layer::Texture(texture(plan.size))
-            }));
+                layers.push(Layer::Texture(texture(size), area));
+            }
         }
-        if let Some(old) = previous.and_then(|scene| scene.navigation.as_ref()) {
-            let fresh = changed.len() as u64 * u64::from(plan.size[0]) * u64::from(plan.size[1]) * 4;
-            if old.bytes() + fresh > LIMIT { return false; }
-        }
+        if previous.and_then(|scene| scene.navigation.as_ref()).is_some_and(|old| old.bytes() + fresh > LIMIT) { return false; }
         for track in &plan.tracks { track.publish(); }
         self.navigation = Some(Rc::new(Navigation { finger, plan: Arc::new(plan), layers, changed }));
         true
@@ -523,7 +558,7 @@ impl Scene {
             group::erase(plan.size, window);
             for &i in &navigation.changed {
                 self.paint_items(plan.spans[i].items.clone(), &mut letters, window, cx);
-                if let Layer::Texture(image) = &navigation.layers[i] { group::capture(image.clone(), window); }
+                if let Layer::Texture(image, area) = &navigation.layers[i] { group::capture(image.clone(), *area, window); }
             }
         }
         navigation.present(self.time, window);
@@ -541,11 +576,11 @@ impl Scene {
             if self.parts.iter().any(|part| span.items.contains(&part.items.start) && part.due <= self.time)
                 || self.cycles_in(&span.items).iter().any(|c| c.color(self.colors(), self.time) != c.color(self.colors(), before)) {
                 changed.push(i);
-                if !layers[i].is_texture() { return None; }
-                layers[i] = Layer::Texture(texture(n.plan.size));
+                let Layer::Texture(image, _) = &mut layers[i] else { return None };
+                *image = texture(image.texture.size);
             }
         }
-        bytes(n.plan.size, changed.len() + layers.iter().filter(|l| l.is_texture()).count())?;
+        if n.bytes() + changed.iter().map(|&i| layers[i].bytes()).sum::<u64>() > LIMIT { return None; }
         self.navigation = Some(Rc::new(Navigation { finger: n.finger, plan: n.plan.clone(), layers, changed }));
         Some(())
     }
@@ -558,17 +593,32 @@ impl Scene {
 
 impl Navigation {
     fn bytes(&self) -> u64 {
-        bytes(self.plan.size, self.layers.iter().filter(|l| l.is_texture()).count()).unwrap_or(0)
+        self.layers.iter().map(Layer::bytes).sum()
     }
 
     fn present(&self, time: f64, window: &mut Window) {
-        for (span, layer) in self.plan.spans.iter().zip(&self.layers) {
-            let (by, opacity, clip) = self.plan.sample(span.tracks, time, self.finger);
+        let pose = |i: usize| {
+            let (by, opacity, clip) = self.plan.sample(self.plan.spans[i].tracks, time, self.finger);
+            let (origin, visible) = self.layers[i].placed(by, clip);
+            (origin, opacity, visible)
+        };
+        if self.plan.opaque && let [Layer::Texture(base, _), middle @ .., Layer::Texture(image, _)] = self.layers.as_slice()
+            && matches!(middle, [] | [Layer::Dim(_)]) {
+            let dim = if let [Layer::Dim(alpha)] = middle { alpha * pose(1).1 } else { 0. };
+            let (by, opacity, clip) = pose(self.layers.len() - 1);
+            return group::panel(base, image, by, opacity, dim, clip, window);
+        }
+        for (i, layer) in self.layers.iter().enumerate() {
+            let (by, opacity, clip) = pose(i);
             if clip.is_empty() || opacity <= 0. { continue; }
             match layer {
-                Layer::Texture(image) => group::show(image.clone(), by, opacity, clip, window),
+                Layer::Texture(image, _) => group::show(image.clone(), by, opacity, clip, i == 0 && self.plan.opaque, window),
+                Layer::Dim(alpha) => {
+                    let bounds = clip.map(|v| gpui::px(v.as_f32() / self.plan.scale));
+                    window.paint_quad(gpui::fill(bounds, gpui::black().opacity(alpha * opacity)));
+                }
                 Layer::Fixed => {
-                    for (mask, curve, quad) in &span.fixed {
+                    for (mask, curve, quad) in &self.plan.spans[i].fixed {
                         window.with_content_mask(Some(*mask), |window| window.with_corner_curve(*curve, |window| window.paint_quad(quad.clone())));
                     }
                 }
@@ -753,7 +803,7 @@ mod navigation_tests {
         child.spec.width = 30.;
         let mut fade = track(1., 0., linear);
         fade.spec.property = 2;
-        let plan = Plan { tracks: vec![fade, child, parent], spans: Vec::new(), size: [240, 180], scale: 2., end: 11. };
+        let plan = Plan { tracks: vec![fade, child, parent], spans: Vec::new(), opaque: false, size: [240, 180], scale: 2., end: 11. };
         let (by, alpha, clip) = plan.sample(7, 10.5, None);
         assert_eq!(by, [30., 0.]);
         assert_eq!(alpha, 0.5);

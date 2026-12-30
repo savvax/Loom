@@ -243,6 +243,72 @@ fn space_and_return_activate_the_focused_control() {
 }
 
 #[test]
+fn a_button_that_fades_away_returns_the_keys_to_the_document() {
+    for opacity in ["button", "parent"] {
+        let mut screen = FocusScreen::open(
+            r#"
+            state button = 1
+            state parent = 1
+            VStack { Button("Save") { emit("save") }.opacity(button) }.opacity(parent)
+            on key(name) { emit("key", name) }
+            "#,
+            false,
+        );
+        screen.press(&["tab"]);
+        screen.screen.set(opacity, Input::Double(0.001));
+        assert_eq!(screen.press(&["space"]), ["save"]);
+        screen.screen.set(opacity, Input::Int(0));
+        assert_eq!(screen.press(&["space", "enter"]), ["key space", "key return"], "{opacity}");
+        assert!(screen.focused_control().is_none());
+        screen.screen.set(opacity, Input::Int(1));
+        assert_eq!(screen.press(&["space", "tab", "enter"]), ["key space", "save"]);
+    }
+}
+
+#[test]
+fn a_host_cannot_restore_focus_to_a_button_under_a_transparent_parent() {
+    let mut screen = FocusScreen::open(
+        r#"
+        state fade = 1
+        VStack {
+            VStack { Button("Save") { emit("save") } }.opacity(fade)
+            Button("Next") { emit("next") }
+        }
+        "#,
+        false,
+    );
+    let at = screen.screen.page.tab_stop(None, true).unwrap().unwrap();
+    let id = screen.screen.page.session().instances()[at as usize].identity;
+    assert!(screen.screen.page.ring(Some(id)).unwrap());
+    screen.screen.frame();
+    assert_eq!(screen.screen.page.focus_takes_key(at, "space"), Some(true));
+    screen.screen.set("fade", Input::Int(0));
+    assert_eq!(screen.screen.page.focus_takes_key(at, "space"), None);
+    assert!(!screen.screen.page.ring(Some(id)).unwrap());
+    assert!(screen.focused_control().is_none());
+    assert_eq!(screen.press(&["tab", "space"]), ["next"]);
+}
+
+#[test]
+fn a_field_that_fades_out_with_its_parent_is_no_longer_edited() {
+    let mut screen = FocusScreen::open(
+        r#"
+        state fade = 1
+        VStack { TextField("Name") }.opacity(fade)
+        "#,
+        false,
+    );
+    let field = screen.screen.page.first_editor(None).unwrap().unwrap();
+    screen.screen.input(&[Touch::Focus(Some(field))]);
+    assert!(screen.editing());
+    for value in [0, 1] {
+        screen.screen.set("fade", Input::Int(value));
+        assert!(!screen.editing());
+        assert!(screen.screen.page.snapshot().unwrap().layout.active_field(field).is_none());
+    }
+}
+
+#[test]
 fn busy_and_disabled_controls_ignore_the_keyboard() {
     for modifier in ["busy", "disabled"] {
         let mut screen = FocusScreen::open(
@@ -329,6 +395,11 @@ fn the_focus_ring_follows_the_control_and_stays_in_its_scroll_view() {
     screen.screen.scroll(at(50., 50.), 0., 300., false);
     assert!(screen.focus_ring().is_none());
     assert_eq!(screen.focused_id().as_deref(), Some("last"));
+    let last = screen.screen.page.focused_identity().unwrap();
+    assert!(screen.screen.page.ring(None).unwrap());
+    assert!(screen.screen.page.ring(Some(last)).unwrap());
+    screen.screen.input(&[Touch::RevealFocus]);
+    assert_eq!(screen.focus_ring().unwrap().frame, last_ring.frame);
 }
 
 #[test]

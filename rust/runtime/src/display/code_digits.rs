@@ -39,25 +39,12 @@ pub(crate) struct CodeDigits {
 
 pub(crate) struct DecimalCharacters;
 
-fn decimal_value(ch: char) -> Option<u8> {
-    if let Some(d) = ch.to_digit(10) {
-        return Some(d as u8);
-    }
-    let code = ch as u32;
-    for base in [0xFF10, 0x0660, 0x06F0, 0x0966] {
-        if (base..base + 10).contains(&code) {
-            return Some((code - base) as u8);
-        }
-    }
-    None
-}
-
 impl Characters for DecimalCharacters {
     fn non_ascii(&self, text: &str) -> Option<Cow<'_, [Grapheme]>> {
         Some(Cow::Owned(
             text.chars()
                 .map(|ch| {
-                    let decimal = decimal_value(ch);
+                    let decimal = crate::builtins::standard::decimal_digit(ch).map(|digit| digit - b'0');
                     Grapheme {
                         bytes: ch.len_utf8(),
                         number: decimal.is_some() || ch.is_numeric(),
@@ -67,6 +54,13 @@ impl Characters for DecimalCharacters {
                 })
                 .collect(),
         ))
+    }
+}
+
+#[test]
+fn a_code_shows_the_decimal_digits_of_every_script() {
+    for (text, expected) in [("৪২", "42"), ("๑๒๓", "123"), ("１٢۳४5", "12345"), ("⑩Ⅻ²①4", "4"), ("十1百2万3", "123")] {
+        assert_eq!(CodeEntry::sanitized(&DecimalCharacters, text, 10).unwrap(), expected, "{text}");
     }
 }
 
@@ -110,5 +104,12 @@ impl CodeDigits {
             }
         }
         if waits { Some(0.) } else { self.cells.is_moving(time).then_some(FRAME) }
+    }
+}
+
+#[test]
+fn only_decimal_digits_of_any_script_fill_the_drawn_cells() {
+    for (text, expected) in [("+7 (9٣)-x", "793"), ("十1百2万3", "123"), ("⑩Ⅻ²①4", "4"), ("１٢۳४5", "12345")] {
+        assert_eq!(CodeEntry::sanitized(&DecimalCharacters, text, 10).unwrap(), expected);
     }
 }

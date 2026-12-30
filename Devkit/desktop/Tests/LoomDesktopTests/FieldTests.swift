@@ -32,8 +32,8 @@ final class FieldTests: DesktopTextTestCase {
         XCTAssertEqual(field.edit.text, "ab")
     }
 
-    private func nameScreen() throws -> Screen {
-        try open(#"VStack { TextField("Name").id("name") }"#, size: CGSize(width: 300, height: 100))
+    private func nameScreen(width: CGFloat = 300) throws -> Screen {
+        try open(#"VStack { TextField("Name").id("name") }"#, size: CGSize(width: width, height: 100))
     }
 
     func testLinesPastedIntoAOneLineFieldKeepASpaceBetweenThem() throws {
@@ -237,57 +237,54 @@ final class FieldTests: DesktopTextTestCase {
         }
     }
 
-    func testFocusSkipsFieldsInsideHiddenContainers() throws {
-        let size = CGSize(width: 300, height: 200)
-        let screen = try open("""
-        state hidden = true
+    private func tabForm(middleHidden: Bool, focusable: Bool) throws -> Screen {
+        try open("""
+        state hidden = \(middleHidden)
+        state include = \(focusable)
         VStack {
             TextField("First").id("first")
-            VStack { TextField("Middle").id("middle") }.hidden(hidden)
-            TextField("Last").id("last")
+            VStack { TextField("Middle").id("middle").focusable(\(focusable)) }.hidden(hidden)
+            VStack { TextField("Last").id("last") }.focusable(include)
         }
-        """, size: size)
+        """, size: CGSize(width: 300, height: 200))
+    }
+
+    private func tab(_ screen: Screen, back: Bool = false) -> String? {
+        screen.key("tab", modifiers: back ? 1 : 0)
+        return screen.accessNodes().first(where: \.focused)?.label
+    }
+
+    func testFocusSkipsFieldsInsideHiddenContainers() throws {
+        let screen = try tabForm(middleHidden: true, focusable: true)
         XCTAssertFalse(screen.focus(on: "middle"))
         XCTAssertTrue(screen.focus(on: "first"))
-        screen.key("tab", modifiers: 0)
-        XCTAssertEqual(screen.accessNodes().first(where: \.focused)?.label, "Last")
+        XCTAssertEqual(tab(screen), "Last")
         XCTAssertTrue(screen.focus(on: "last"))
-        screen.key("tab", modifiers: 1)
-        XCTAssertEqual(screen.accessNodes().first(where: \.focused)?.label, "First")
+        XCTAssertEqual(tab(screen, back: true), "First")
 
         screen.change(0) { $0.set("hidden", .bool(false)) }
-        screen.frame(size, scale: 1, time: 1)
+        screen.frame(screen.size, scale: 1, time: 1)
         XCTAssertTrue(screen.focus(on: "middle"))
         screen.change(0) { $0.set("hidden", .bool(true)) }
-        screen.frame(size, scale: 1, time: 2)
+        screen.frame(screen.size, scale: 1, time: 2)
         XCTAssertFalse(screen.editing)
     }
 
     func testTabSkipsOptedOutFieldsWithoutBlockingExplicitFocus() throws {
-        let screen = try open("""
-        state include = false
-        VStack {
-            TextField("First").id("first")
-            TextField("Middle").id("middle").focusable(false)
-            VStack { TextField("Last").id("last") }.focusable(include)
-        }
-        """, size: CGSize(width: 300, height: 200))
+        let screen = try tabForm(middleHidden: false, focusable: false)
         XCTAssertFalse(screen.hasMultipleFields)
         XCTAssertTrue(screen.focus(on: "last"))
-        screen.key("tab", modifiers: 1)
-        XCTAssertEqual(screen.accessNodes().first(where: \.focused)?.label, "First")
-        screen.key("tab", modifiers: 0)
-        XCTAssertEqual(screen.accessNodes().first(where: \.focused)?.label, "First")
+        XCTAssertEqual(tab(screen, back: true), "First")
+        XCTAssertEqual(tab(screen), "First")
 
         screen.change(0) { $0.set("include", .bool(true)) }
         screen.frame(screen.size, scale: 1, time: 1)
         XCTAssertTrue(screen.hasMultipleFields)
-        screen.key("tab", modifiers: 0)
-        XCTAssertEqual(screen.accessNodes().first(where: \.focused)?.label, "Last")
-        screen.key("tab", modifiers: 1)
-        XCTAssertEqual(screen.accessNodes().first(where: \.focused)?.label, "First")
+        XCTAssertEqual(tab(screen), "Last")
+        XCTAssertEqual(tab(screen, back: true), "First")
         XCTAssertTrue(screen.focus(on: "middle"))
         screen.frame(screen.size, scale: 1, time: 2)
+        XCTAssertEqual(screen.rustFieldElement?.style.id, "middle")
         XCTAssertEqual(screen.accessNodes().first(where: \.focused)?.label, "Middle")
     }
 
@@ -336,12 +333,9 @@ final class FieldTests: DesktopTextTestCase {
     }
 
     func testAPressOnTheTitleBarKeepsTheFieldFocused() throws {
-        let size = CGSize(width: 200, height: 100), titleBar = CGPoint(x: 100, y: -10)
-        let screen = try open("""
-        VStack { TextField("Name").id("name") }
-        """, size: size)
+        let screen = try nameScreen(width: 200)
         XCTAssertTrue(screen.focus(on: "name"))
-        screen.click(titleBar)
+        screen.click(CGPoint(x: 100, y: -10))
         XCTAssertTrue(screen.editing)
         screen.down(CGPoint(x: 100, y: 90), button: 0, clicks: 1, modifiers: 0)
         XCTAssertFalse(screen.editing)

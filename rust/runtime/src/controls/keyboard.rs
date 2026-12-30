@@ -428,6 +428,16 @@ mod key_tests {
         }
     }
     #[test]
+    fn a_disabled_button_and_segments_take_the_key_and_do_nothing() {
+        let control = |kind, disabled, busy| Control { kind, disabled, busy, ..Default::default() };
+        assert_eq!(focused_key("return", control(Kind::Button, false, false)), KeyResult::Activate);
+        assert_eq!(focused_key("return", control(Kind::Button, true, false)), KeyResult::Consume);
+        assert_eq!(focused_key("return", control(Kind::Segments, false, false)), KeyResult::Consume);
+        for (key, answer) in [("left", KeyResult::Consume), ("right", KeyResult::Consume), ("up", KeyResult::Pass)] {
+            assert_eq!(focused_key(key, control(Kind::Button, false, true)), answer, "{key}");
+        }
+    }
+    #[test]
     fn horizontal_keys_follow_slider_direction() {
         for kind in [Kind::Slider, Kind::StepSlider] {
             for mirrored in [false, true] {

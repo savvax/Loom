@@ -132,11 +132,40 @@ fn overlays_keep_the_underlying_page_and_present_without_host_work() {
 }
 
 #[test]
+fn a_sheet_captures_just_its_rectangle_and_the_page_without_a_dimming_texture() {
+    extern "C" fn sheet(w: f32, h: f32, _: f32, time: f64) {
+        for (index, property) in [2, 1].into_iter().enumerate() {
+            let track = LoomPageTrack { time, property, first: index + 1, end: index + 2, view: index as u64,
+                width: w.into(), height: h.into(), views: 3, tracks: 2, ..Default::default() };
+            if !navigation::test_track(track, 0., 1., 1.) { return; }
+        }
+        loom_quad(0., 0., w, h, 0., 0., 0., 0., 0xffffffff, 0., 0);
+        for row in 0..4 { block(2., 2. + 8. * row as f32, 6., 6., 0xffffffff); }
+        navigation::mark(1);
+        loom_quad(0., 0., w, h, 0., 0., 0., 0., 0x00000066, 0., 0);
+        navigation::mark(2);
+        block(16., 46., 88., 44., 0x00ff00ff);
+    }
+    let _guard = exclusive();
+    let mut stand = stand_for(sheet, 2.);
+    let cost = (120 * 90 + 92 * 46) * 4 * 4;
+    assert_eq!(retained(), (cost, 2));
+    assert!(cost < 240 * 180 * 6);
+    let first = stand.pixels();
+    advance(&mut stand, 10.5);
+    assert_eq!(retained(), (cost, 0));
+    let halfway = stand.pixels();
+    assert_ne!(&first[..4], &halfway[..4]);
+    assert_eq!(&halfway[240 * 130 * 4..][400..404], &[0, 255, 0, 255]);
+}
+
+#[test]
 fn a_refresh_after_the_first_draw_reuses_the_page_and_the_sheet() {
     let _guard = exclusive();
     SURFACE.set(Sheet);
     let mut stand = stand_for(overlay, 2.);
     let initial = stand.pixels();
+    assert_eq!(retained().1, 2);
     let paints = painted_items();
     stand.change(&[]);
     assert_eq!(retained().1, 0);

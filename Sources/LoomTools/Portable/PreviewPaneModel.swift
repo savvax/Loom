@@ -123,10 +123,6 @@ struct LoomPreviewSessionState<Compilation> {
         return .show
     }
 
-    var pendingRecheck: Compilation? {
-        blockedCompilation ?? compilation
-    }
-
     mutating func stopPreview() {
         compilation = nil
     }

@@ -7,7 +7,6 @@ import LoomCore
 
 public final class LoomDirectoryHost: LoomEditingDirectoryHost, LoomAgentHost {
     public let renderDirectory: URL
-    public var onDemo: ((String, String, String?) -> Void)?
     public var drafts: (read: (String) -> String?, write: (String, String) -> Bool)?
     private let makeThemes: () -> [(name: String, theme: LoomTheme)]
 
@@ -79,15 +78,14 @@ public final class LoomDirectoryHost: LoomEditingDirectoryHost, LoomAgentHost {
     }
 
     public func demo(source: String, title: String, id: String?) {
-        if let onDemo = onDemo { return onDemo(source, title, id) }
         let completion = LoomCompletionData(prelude: prelude, colorTokens: vocabulary.colors, fontStyles: vocabulary.fonts, images: vocabulary.images, localizationKeys: Array(table().keys))
         if let id = id, let url = bundled()[id], var config = LoomEditorConfiguration.bundledScreen(id: id, bundledURL: url, resolver: resolver, context: context, completion: completion, themes: themes) {
             config.source = source
             config.title = title
-            LoomEditorWindow.present(config)
+            LoomPreviewWindow.run(config)
             return
         }
-        LoomEditorWindow.present(LoomEditorConfiguration(title: title, source: source, context: context, prelude: [prelude, components()].compactMap { $0 }.joined(separator: "\n"), completion: completion, themes: themes))
+        LoomPreviewWindow.run(LoomEditorConfiguration(title: title, source: source, context: context, prelude: [prelude, components()].compactMap { $0 }.joined(separator: "\n"), completion: completion, themes: themes))
     }
 
     public static func loadStrings(_ url: URL) -> [String: String] {

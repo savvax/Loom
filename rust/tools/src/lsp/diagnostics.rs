@@ -29,6 +29,17 @@ pub(super) fn single(uri: String, issues: Vec<Value>) -> Found {
     BTreeMap::from([(uri, report)])
 }
 
+pub(super) fn remove_saved(reports: &mut BTreeMap<String, Found>, uri: &str) -> bool {
+    let mut removed = false;
+    for found in reports.values_mut() {
+        if found.get(uri).is_some_and(|report| report.saved.is_some()) {
+            found.remove(uri);
+            removed = true;
+        }
+    }
+    removed
+}
+
 pub(super) fn refresh_saved(reports: &mut BTreeMap<String, Found>) {
     let mut current = BTreeMap::new();
     for (uri, report) in reports.values_mut().flatten() {

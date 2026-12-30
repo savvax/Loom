@@ -947,7 +947,7 @@ final class CardTests: DocumentsCase {
             var entered = false
             for x in stride(from: time.minX + 2, to: time.maxX, by: 6) {
                 click(CGPoint(x: x, y: time.midY))
-                entered = entered || documents[1].painter.timeEntry != nil
+                entered = entered || documents[1].rustFieldElement?.kind == .timePicker
                 XCTAssertEqual(documents[0].holdsKeyboard, owner == 0)
             }
             XCTAssertEqual(entered, owner == 1)

@@ -488,7 +488,7 @@ final class CompletionPopup: NSObject, NSTableViewDataSource, NSTableViewDelegat
 
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
         let id = NSUserInterfaceItemIdentifier("completion")
-        let cell = (tableView.makeView(withIdentifier: id, owner: nil) as? DocEntryCell) ?? DocEntryCell(identifier: id, completion: true)
+        let cell = (tableView.makeView(withIdentifier: id, owner: nil) as? DocEntryCell) ?? DocEntryCell(identifier: id)
         if let item = list.item(at: row) {
             cell.configure(EditorEntryRow(item, partial: list.partial))
         }
@@ -516,7 +516,7 @@ final class DocPopover {
     var isVisible: Bool { panel.isVisible }
 
     init() {
-        detailView.footerHint = "⌘-click or ⌥-click to jump to declaration / docs"
+        detailView.footerHint = "⌘-click or ⌥-click to jump to the declaration"
         detailView.autoresizingMask = [.width, .height]
         panel.setEditorContent(detailView, radius: 9)
     }
@@ -604,106 +604,6 @@ final class SignatureHelpPopover {
     }
 }
 
-final class LibraryBrowserView: NSView {
-    var onInsert: ((LoomDocEntry, String?) -> Void)?
-    var onClose: (() -> Void)?
-
-    let host = LoomChromeHostView(source: EditorChromeDocuments.libraryBrowser)
-    private var model = LibraryBrowserState()
-    private var listed = (revision: -1, dark: false)
-    private var pendingSourceReload: DispatchWorkItem?
-
-    override init(frame frameRect: NSRect) {
-        super.init(frame: frameRect)
-        host.frame = bounds
-        host.autoresizingMask = [.width, .height]
-        host.loomView.routesKeys = true
-        host.onEmit = { [weak self] name, args in self?.receive(name, args) }
-        addSubview(host)
-        show()
-    }
-
-    required init?(coder: NSCoder) { fatalError() }
-
-    @available(macOS 10.14, *)
-    override func viewDidChangeEffectiveAppearance() {
-        super.viewDidChangeEffectiveAppearance()
-        show()
-    }
-
-    private func show() {
-        let list = (revision: model.revision, dark: effectiveAppearance.loomIsDark)
-        for (name, value) in (list == listed ? [] : model.listValues(dark: list.dark)) + model.documentValues(dark: list.dark) { host.set(name, value) }
-        listed = list
-        host.flush()
-    }
-
-    func receive(_ name: String, _ args: [Value]) {
-        let pending = pendingSourceReload != nil
-        if name == "query" || name == "filter" { cancelSourceReload() }
-        switch name {
-        case "insert": insertSelected()
-        case "close": onClose?()
-        default: if model.handle(name, args, sourcePending: pending) == .changed { show() }
-        }
-    }
-
-    func update(source: String, data: LoomCompletionData, deferred: Bool = false) {
-        (model.source, model.data) = (source, data)
-        cancelSourceReload()
-        guard deferred else { return reload() }
-        let work = DispatchWorkItem { [weak self] in self?.reload() }
-        pendingSourceReload = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12, execute: work)
-    }
-
-    func cancelSourceReload() {
-        pendingSourceReload?.cancel()
-        pendingSourceReload = nil
-    }
-
-    private func reload() {
-        let pending = pendingSourceReload != nil
-        cancelSourceReload()
-        model.reload(searchChanged: false, sourcePending: pending, previousEntry: model.selected?.entry)
-        show()
-    }
-
-    @discardableResult
-    func selectEntry(named name: String, kind: LoomDocEntry.Kind? = nil) -> Bool {
-        if pendingSourceReload != nil { reload() }
-        func pick() -> Bool { model.select(row: model.findRow(named: name, kind: kind) ?? -1) }
-        if !pick() {
-            guard model.clearSearch() else { return false }
-            reload()
-            guard pick() else { return false }
-        }
-        show()
-        host.loomView.runtime.handle("showSelected")
-        host.flush()
-        return true
-    }
-
-    var visibleEntryNames: [String] {
-        if pendingSourceReload != nil { reload() }
-        return model.visibleEntryNames
-    }
-
-    var selectedEntry: LoomDocEntry? {
-        if pendingSourceReload != nil { reload() }
-        return model.selected?.entry
-    }
-
-    @discardableResult
-    func insertSelected() -> Bool {
-        guard let requested = model.selected?.entry else { return false }
-        if pendingSourceReload != nil { reload() }
-        guard let selected = model.insertion(requested: requested, selectedRow: model.selectedRow) else { return false }
-        onInsert?(selected.entry, selected.missingImport)
-        return true
-    }
-}
-
 private final class DocEntryCell: NSTableCellView {
     private let badge = PillBadgeView()
     private let nameLabel = NSTextField(labelWithString: "")
@@ -711,14 +611,14 @@ private final class DocEntryCell: NSTableCellView {
     private let summaryLabel = NSTextField(labelWithString: "")
     private var currentRow: EditorEntryRow?
 
-    init(identifier: NSUserInterfaceItemIdentifier, completion: Bool = false) {
+    init(identifier: NSUserInterfaceItemIdentifier) {
         super.init(frame: .zero)
         self.identifier = identifier
-        nameLabel.font = (LoomFont.loomMonospaced(ofSize: 11.5, weight: completion ? .regular : .medium) as NSFont)
+        nameLabel.font = (LoomFont.loomMonospaced(ofSize: 11.5, weight: .regular) as NSFont)
         nameLabel.lineBreakMode = .byTruncatingTail
         nameLabel.usesSingleLineMode = true
         nameLabel.maximumNumberOfLines = 1
-        summaryLabel.font = NSFont.systemFont(ofSize: completion ? 10.5 : 10)
+        summaryLabel.font = NSFont.systemFont(ofSize: 10.5)
         summaryLabel.textColor = .secondaryLabelColor
         summaryLabel.lineBreakMode = .byTruncatingTail
         summaryLabel.usesSingleLineMode = true
@@ -727,21 +627,21 @@ private final class DocEntryCell: NSTableCellView {
             v.translatesAutoresizingMaskIntoConstraints = false
             addSubview(v)
         }
-        if completion { textField = nameLabel }
+        textField = nameLabel
         NSLayoutConstraint.activate([
             badge.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
-            badge.topAnchor.constraint(equalTo: topAnchor, constant: completion ? 5 : 4),
+            badge.topAnchor.constraint(equalTo: topAnchor, constant: 5),
             badge.widthAnchor.constraint(equalToConstant: 48),
             badge.heightAnchor.constraint(equalToConstant: 15),
-            nameLabel.leadingAnchor.constraint(equalTo: badge.trailingAnchor, constant: completion ? 7 : 6),
+            nameLabel.leadingAnchor.constraint(equalTo: badge.trailingAnchor, constant: 7),
             nameLabel.centerYAnchor.constraint(equalTo: badge.centerYAnchor),
-            trustBadge.leadingAnchor.constraint(greaterThanOrEqualTo: nameLabel.trailingAnchor, constant: completion ? 6 : 4),
+            trustBadge.leadingAnchor.constraint(greaterThanOrEqualTo: nameLabel.trailingAnchor, constant: 6),
             trustBadge.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
             trustBadge.centerYAnchor.constraint(equalTo: badge.centerYAnchor),
             trustBadge.heightAnchor.constraint(equalToConstant: 15),
             summaryLabel.leadingAnchor.constraint(equalTo: nameLabel.leadingAnchor),
             summaryLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
-            summaryLabel.topAnchor.constraint(equalTo: badge.bottomAnchor, constant: completion ? 3 : 2),
+            summaryLabel.topAnchor.constraint(equalTo: badge.bottomAnchor, constant: 3),
         ])
         nameLabel.setContentHuggingPriority(.defaultLow, for: .horizontal)
         nameLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)

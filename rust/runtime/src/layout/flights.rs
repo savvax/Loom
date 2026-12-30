@@ -209,14 +209,20 @@ impl PageLayout {
         self.flights.pending.push(Pending { request, keyed: Some(id), previous_row: None, flash: false });
     }
 
-    pub(crate) fn first_shown_scroll(&mut self) -> Option<u32> {
-        let found = (0..self.elements.len()).find_map(|at| {
-            let e = self.element(at)?;
+    pub(crate) fn first_shown_scroll(&mut self, horizontal: bool) -> Option<u32> {
+        let mut first = None;
+        for i in 0..self.scrolls.len() {
+            let e = self.scrolls[i];
             let tree = &self.layout.tree;
-            let scrolls = tree.n(e).kind == Kind::Scroll && furthest(tree, e) > 0.;
-            (scrolls && !self.is_out_of_sight(e)).then_some(e)
-        })?;
-        self.instance(found)
+            if !tree.is_live(e) || (tree.n(e).kind == Kind::HScroll) != horizontal || tree.is_pager(e) {
+                continue;
+            }
+            let Some(index) = self.instance(e) else { continue };
+            if first.is_none_or(|best| index < best) && furthest(tree, e) > 0. && !self.out_of_view(e, true) {
+                first = Some(index);
+            }
+        }
+        first
     }
 
     pub(crate) fn scroll_by_key(&mut self, session: &Session<'_>, scroll: u32, step: f64, glides: bool) {

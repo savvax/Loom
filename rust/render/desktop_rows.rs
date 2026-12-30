@@ -478,7 +478,7 @@ fn held(line: &[Cluster]) -> f64 {
     let mut held = 0_f64;
     for cluster in line {
         x = advance(x, cluster);
-        if !cluster.blank() {
+        if !cluster.blank() && cluster.advance != 0. {
             held = held.max(x);
         }
     }

@@ -87,9 +87,7 @@ final class LoomCodeScannerTests: XCTestCase {
             Text("[")
         }
         """#
-        let frame = NSRect(x: 0, y: 0, width: 900, height: 600)
-        let editor = LoomEditorView(.init(title: "Bracket matching", source: source, context: LoomUIContext(theme: .light, localize: { $0 })), frame: frame, backgroundCompilation: false)
-        let view = editor.codeView
+        let view = try codeEditor(source).code
         let text = source as NSString
         let blockOpen = text.range(of: "{").location
         let blockClose = text.range(of: "}", options: .backwards).location
@@ -111,6 +109,16 @@ final class LoomCodeScannerTests: XCTestCase {
         XCTAssertEqual(match(at: callOpen), [callOpen, callClose])
         view.insertText(")", replacementRange: NSRange(location: literalClose, length: 1))
         XCTAssertNil(match(at: literalClose))
+    }
+
+    func testAJumpSelectsTheDeclarationInTheDocument() throws {
+        let source = "state title = 1\nVStack { Text(title) }", text = source as NSString
+        let code = try codeEditor(source).code
+        XCTAssertFalse(code.jumpAt(offset: text.range(of: "VStack").location + 1))
+        XCTAssertEqual(code.selectedRange().length, 0)
+        XCTAssertTrue(code.jumpAt(offset: text.range(of: "title)").location + 1))
+        XCTAssertEqual(text.substring(with: code.selectedRange()), "title")
+        XCTAssertLessThan(code.selectedRange().location, text.range(of: "VStack").location)
     }
 
     func testBracketMatchingSkipsBracketsInJSONKeysAndValues() throws {

@@ -6,26 +6,9 @@ import XCTest
 
 final class TimePickerTests: XCTestCase {
     private let size = CGSize(width: 200, height: 60)
-    private var reported: [String] = []
-    private var last = Value.null
 
-    private func open(_ time: String, modifiers: String = "", keeps: Bool = true) throws -> Screen {
-        let screen = try Screen(document: LoomCompiler.compile("""
-        state time = \(time)
-        state on = false
-        VStack(spacing: 0, alignment: .leading) {
-            TimePicker(time: time).frame(width: 120, height: 30)\(modifiers).onChange { emit("time", newValue); \(keeps ? "time = newValue" : "") }
-            TextField("Name").frame(width: 120, height: 30).id("name")
-        }
-        """), title: "", size: size, state: [:])
-        reported = []
-        screen.emitted = { [unowned self] _, args in
-            last = args.first ?? .null
-            reported.append(["hours", "minutes", "seconds"].compactMap { last.fields?[$0]?.asInt }.map(String.init).joined(separator: ":"))
-            return true
-        }
-        draw(screen)
-        return screen
+    private func singlePicker() throws -> Screen {
+        try Screen(document: LoomCompiler.compile("TimePicker(time: [\"hours\": 9, \"minutes\": 5]).frame(width: 200, height: 40)"), title: "", size: size, state: [:])
     }
 
     private func draw(_ screen: Screen) { screen.frame(size, scale: 1, time: 0) }
@@ -34,14 +17,14 @@ final class TimePickerTests: XCTestCase {
 
     private func layout(_ screen: Screen) throws -> TimeLayout { try TimeLayout(picker(screen), typesetter()) }
 
-    private func click(_ screen: Screen, _ point: CGPoint) {
-        screen.click(point)
+    func testTabWrapsFromMinutesToHoursWhenThePickerIsTheOnlyStop() throws {
+        let screen = try singlePicker()
         draw(screen)
-    }
-
-    private func click(_ screen: Screen, field: Int) throws {
-        let frame = try layout(screen).fields[field].frame
-        click(screen, CGPoint(x: frame.midX, y: frame.midY))
+        screen.focusControl(try picker(screen))
+        screen.key("tab", modifiers: 0)
+        XCTAssertEqual(screen.painter.timeEntry?.index, 1)
+        screen.key("tab", modifiers: 0)
+        XCTAssertEqual(screen.painter.timeEntry?.index, 0)
     }
 
     func testAPickerThatTakesNoFocusLeavesTheKeyboardToTheOuterField() throws {
@@ -53,7 +36,7 @@ final class TimePickerTests: XCTestCase {
                 Media("screen:child").fillWidth().frame(height: 40)\(modifier)
             }
             """), title: "", size: size, state: [:])
-            let child = try Screen(document: LoomCompiler.compile("TimePicker(time: [\"hours\": 9, \"minutes\": 5]).frame(width: 200, height: 40)"), title: "", size: size, state: [:])
+            let child = try singlePicker()
             window.embedded = { $0 == "screen:child" ? child : nil }
             window.frame(size, scale: 1, time: 0)
             let hours = try layout(child).fields[0].frame
@@ -67,12 +50,26 @@ final class TimePickerTests: XCTestCase {
     }
 
     func testAPickerInAnEmbeddedScreenGetsTheKeys() throws {
-        let child = try open("[\"hours\": 9, \"minutes\": 5]")
+        let child = try Screen(document: LoomCompiler.compile("""
+        state time = ["hours": 9, "minutes": 5]
+        VStack(spacing: 0, alignment: .leading) {
+            TimePicker(time: time).frame(width: 120, height: 30).onChange { emit("time", newValue); time = newValue }
+            TextField("Name").frame(width: 120, height: 30).id("name")
+        }
+        """), title: "", size: size, state: [:])
+        var reported: [String] = []
+        child.emitted = { _, args in
+            let last = args.first ?? .null
+            reported.append(["hours", "minutes", "seconds"].compactMap { last.fields?[$0]?.asInt }.map(String.init).joined(separator: ":"))
+            return true
+        }
+        draw(child)
         let window = try Screen(document: LoomCompiler.compile("Media(\"screen:child\").fillWidth().fillHeight()"), title: "", size: size, state: [:])
         window.embedded = { $0 == "screen:child" ? child : nil }
         draw(window)
         let field = try layout(child).fields[0].frame
-        click(window, CGPoint(x: field.midX, y: field.midY))
+        window.click(CGPoint(x: field.midX, y: field.midY))
+        draw(window)
         window.type("1")
         window.key("tab", modifiers: 0)
         window.type("2")

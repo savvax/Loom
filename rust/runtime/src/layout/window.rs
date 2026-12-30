@@ -448,9 +448,13 @@ impl PageLayout {
     }
 
     pub(crate) fn is_out_of_sight(&mut self, e: u32) -> bool {
+        self.out_of_view(e, false)
+    }
+
+    pub(super) fn out_of_view(&mut self, e: u32, skip_transparent: bool) -> bool {
         let mut child = e;
         loop {
-            if self.layout.tree.style(child).has(flag::HIDDEN) {
+            if self.layout.tree.style(child).has(flag::HIDDEN) || skip_transparent && self.paint(child).opacity <= 0. {
                 return true;
             }
             let above = self.layout.tree.n(child).parent;

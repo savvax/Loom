@@ -29,7 +29,7 @@ impl Surface {
     }
 
     fn config(&self) -> WgpuSurfaceConfig {
-        WgpuSurfaceConfig { size: self.size(), transparent: false, preferred_present_mode: None }
+        WgpuSurfaceConfig { size: self.size(), transparent: false, preferred_present_mode: Some(gpui_renderer_wgpu::wgpu::PresentMode::Mailbox) }
     }
 }
 

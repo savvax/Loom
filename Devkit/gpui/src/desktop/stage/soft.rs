@@ -307,6 +307,10 @@ impl Layers {
         !self.panel_crops.is_empty()
     }
 
+    pub(super) fn takes_picture(&self, in_snapshot: bool) -> bool {
+        self.is_in_panel() || in_snapshot && matches!(self.open.last(), Some(Capture { outer: Some(_), .. }))
+    }
+
     fn changes(&mut self, key: &[u32]) -> bool {
         let mut hasher = FastHash::default();
         key.hash(&mut hasher);

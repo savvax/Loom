@@ -311,6 +311,26 @@ fn a_switch_disabled_during_a_drag_inside_a_tappable_row_goes_back_and_the_row_i
 }
 
 #[test]
+fn a_switch_that_leaves_during_a_drag_turns_nothing() {
+    for gone in [false, true] {
+        let mut screen = Screen::open(
+            r#"state on = false
+            state gone = false
+            HStack { if !gone { Toggle(isOn: $on).frame(width: 44, height: 24) } }.frame(width: 100, height: 24).onTap { emit("row") }"#,
+            wide(),
+        );
+        let x = screen.fills().last().unwrap().0.frame.x + 4.;
+        screen.down(x, 12.);
+        screen.drag_to(x + 12., 12.);
+        screen.set("gone", Input::Bool(gone));
+        screen.frame();
+        screen.up(x + 12., 12.);
+        screen.frame();
+        assert_eq!(screen.value("on"), Value::Bool(!gone));
+    }
+}
+
+#[test]
 fn a_mirrored_switch_turns_on_towards_the_left() {
     let drag = |dx| {
         let mirrored = Surface { right_to_left: true, ..small() };

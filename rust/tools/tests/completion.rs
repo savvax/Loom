@@ -568,6 +568,48 @@ fn a_local_does_not_hide_its_initializer() {
 }
 
 #[test]
+fn completions_offer_locals_after_the_initializer_and_before_the_next_token() {
+    let mut client = Client::new(Host::default());
+    let mut offers_local = |source| {
+        let list = client.at_mark("completion", source);
+        let items = list.field("items").as_list().unwrap();
+        let Some(item) = items
+            .iter()
+            .find(|item| item.string("label") == Some("clock"))
+        else {
+            return false;
+        };
+        let resolved = client.ask("completionItem/resolve", &encode(item));
+        let text = resolved.field("documentation").string("value").unwrap();
+        text.lines().nth(1) == Some("let clock")
+    };
+    for source in [
+        "Text(\"a\").onTap { let clock = after(1) { }‸\n clock.can",
+        "Text(\"a\").onTap { let clock = after(1) { }\n‸ clock.can",
+        "on load() { let clock = after(1) { ‸ } }",
+        "on load() { let clock = after(1) { ‸",
+        "on load() { var clock = 1\n    ‸\n    clock += 1 }",
+        "import ui\non load() { let clock = await ui.request(1)\n    ‸\n    emit(\"tick\", clock) }",
+        "VStack { let clock = n => n + 1\n    ‸\n    Text(str(clock(1))) }",
+        "VStack { let clock = str(\n    \"🙂\"\n)\r\n    ‸\r\n    Text(clock) }",
+        "component Card(clock: string) { VStack { let clock = clock\n    ‸\n    Text(clock) } }",
+    ] {
+        assert!(offers_local(source), "{source}");
+    }
+    for source in [
+        "on load() { let clock = after(‸1) { } }",
+        "on load() { let clock = 1 +\n    ‸2\n    emit(\"tick\", clock) }",
+        "on load() { let clock = 1 + ‸  }",
+        "on load() { if true { let clock = 1 }\n    ‸\n}",
+        "VStack { let clock = ‸  }",
+        "VStack { let clock = n => n + ‸1\n    Text(str(clock(1))) }",
+        "VStack { let clock = str(\n    ‸1\n)\n Text(clock) }",
+    ] {
+        assert!(!offers_local(source), "{source}");
+    }
+}
+
+#[test]
 fn local_completion_and_hover_use_the_same_binding() {
     let mut client = Client::new(Host::default());
     for (source, signature) in [
@@ -603,6 +645,10 @@ fn local_completion_and_hover_use_the_same_binding() {
         (
             "state grid = 1\non load() { var grid = gr‸id + 1 }",
             "state grid",
+        ),
+        (
+            "component Card(grid: string) { VStack { let grid = gr‸id; Text(grid) } }",
+            "let grid: string",
         ),
         (
             "component Card(grid: string) { VStack { let grid = 1; Text(gr‸id) } }",

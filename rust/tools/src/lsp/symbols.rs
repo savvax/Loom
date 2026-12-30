@@ -983,7 +983,7 @@ impl Symbols {
         let mut probe = self.probe.borrow_mut();
         let Probe { parser, places } = probe.get_or_insert_with(|| self.new_probe());
         parser.seek(at);
-        let closure = if is_action {
+        let declaration = if is_action {
             match parser.statement() {
                 Ok(Stmt::Timer { .. })
                     if self.frames.iter().any(|f| {
@@ -994,13 +994,20 @@ impl Symbols {
                 {
                     return !call;
                 }
-                Ok(Stmt::Local { value, .. }) => matches!(value, Expr::Lambda(..)),
-                _ => false,
+                Ok(Stmt::Local { value, .. }) => Some(matches!(value, Expr::Lambda(..))),
+                Ok(Stmt::Timer { .. }) => Some(false),
+                _ => None,
             }
         } else {
-            matches!(parser.view(), Ok(View::Local(_, Expr::Lambda(..), ..)))
+            match parser.view() {
+                Ok(View::Local(_, value, ..)) => Some(matches!(value, Expr::Lambda(..))),
+                _ => None,
+            }
         };
-        offset >= places[parser.place()].0 && (!call || closure)
+        match declaration {
+            Some(closure) => offset >= places[parser.place() - 1].1 && (!call || closure),
+            None => offset >= places[parser.place()].0 && !call,
+        }
     }
 
     pub fn documented_local(&self, name: &str, offset: usize) -> Option<&Local> {

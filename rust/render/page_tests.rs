@@ -1082,6 +1082,25 @@ fn the_space_after_a_letter_wider_than_its_row_takes_no_row() {
 }
 
 #[test]
+fn spaces_before_a_character_that_shows_nothing_have_no_width() {
+    let bytes = kept_page(concat!(
+        "4c4f4f4d0400070001200420e385a40420e2808b052020efbbbf0720e281a0e2808e076c656164696e670000000000060300",
+        "0200000501190003280003000200000502190003280003000200000503190003280003000200000504190003280003000200",
+        "0005051900032800000001020005060500010203040500000700",
+    ));
+    with_glyphs(|_| {
+        let mut host = DesktopMeasurer::new(1.);
+        let surface = PageSurface { viewport: Size { width: 400., height: 400. }, ..Default::default() };
+        let page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut host).unwrap();
+        let nodes = &page.snapshot().unwrap().layout.layout.tree.nodes;
+        let texts = nodes.iter().filter(|node| node.kind == loom_render::Kind::Text);
+        let sizes: Vec<_> = texts.map(|node| [node.frame.width, node.frame.height]).collect();
+        assert!(sizes[0][1] > 0.);
+        assert_eq!(sizes, [[0., sizes[0][1]]; 5]);
+    });
+}
+
+#[test]
 fn an_ellipsis_without_room_is_measured_whole() {
     asked_sizes(|size| {
         let (letter, _) = size("text.size", "W", None, WIDE, 0);

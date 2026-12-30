@@ -3421,26 +3421,6 @@ fn a_fast_fling_prepares_only_new_lines() {
 }
 
 #[test]
-fn a_fling_prepares_the_next_line_before_it_enters_and_keeps_the_visible_ones() {
-    use loom_render::{motion::Edges, presentation::{FlingCurve, Motion}};
-    let _guard = exclusive();
-    let edges = Edges { furthest: 200., length: 66., bounces_at_start: true, bounces_at_end: true };
-    let motion = Motion::fling(10., 0., 400., edges, 2., FlingCurve::Android).unwrap();
-    PARTS.set((0..16).map(|i| Part::Text(i % 6, [3., 15. + i as f32 * 18., 1.], 1., 0)).collect());
-    let mut stand = Stand::new(Content::Parts, 2.);
-    assert!(release_scroll(ScrollBand {
-        generation: 5, items: 2..18, viewport: rect(0., 0., 120., 66.), prepared: 0. ..=200., origin: 0., motion,
-    }));
-    stand.cx.update_window(stand.window, |_, window, cx| settle(window, cx)).unwrap();
-    let start = text::prepared_lines();
-    stand.pass(10.01);
-    let warm = text::prepared_lines();
-    assert!(warm - start >= 6);
-    stand.pass(10.04);
-    assert!(text::prepared_lines() - warm <= 1);
-}
-
-#[test]
 fn one_release_presents_the_same_pixels_without_staging_another_page() {
     use loom_render::{motion::Edges, presentation::{FlingCurve, Motion}};
     let _guard = exclusive();

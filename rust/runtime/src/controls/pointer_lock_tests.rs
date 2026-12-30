@@ -272,6 +272,7 @@ fn travel_adds_up_until_it_is_taken() {
 #[test]
 fn the_capture_hint_is_the_screens_or_the_default() {
     assert_eq!(resolved_capture_hint(Some("Mine"), Some("Esc")), Some("Mine"));
+    assert_eq!(resolved_capture_hint(Some("Custom"), None), Some("Custom"));
     assert_eq!(resolved_capture_hint(None, Some("Esc")), Some("Esc"));
     assert_eq!(resolved_capture_hint(Some(""), Some("Esc")), None);
     assert_eq!(resolved_capture_hint(None, Some("")), None);

@@ -81,7 +81,8 @@ final class RasterSpaceAndColorHelpersTests: XCTestCase {
 
         func colors(_ value: Value) throws -> [CGColor] {
             let mask = try XCTUnwrap(LoomMovingMask(value, width: 100, at: 0))
-            return [mask.center - mask.reach, mask.center, mask.center + mask.reach].map { LoomTheme.rgb(0, mask.alpha(at: $0)) }
+            let places: [Double] = [mask.center - mask.reach, mask.center, mask.center + mask.reach]
+            return places.map { LoomTheme.rgb(0, mask.alpha(at: CGFloat($0))) }
         }
         let shimmerColors = try colors(.string("shimmer"))
         XCTAssertEqual(shimmerColors.count, 3)

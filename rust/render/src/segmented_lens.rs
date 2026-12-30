@@ -183,3 +183,20 @@ fn segmented_lens_needs_a_known_size_and_complete_mask_rows() {
     assert!(run("xl", 1., 0., 4).is_none());
     assert!(run("xl", 2., 1., 3).is_none());
 }
+
+#[test]
+fn a_segmented_lens_sits_in_the_middle_on_whole_points() {
+    let titles = SegmentTitles { labels: vec!["Day".into(), "Week".into()], glass: Some("large".into()), ..Default::default() };
+    let viewport = Frame { x: 0., y: 0., width: 400., height: 100. };
+    let layout = SegmentedLayout::new(&[23.5, 34.], SegmentSize::Large);
+    let size = layout.control_size;
+    for (frame, origin) in [
+        (Frame { x: 10.5, y: 4., width: size.width + 99., height: size.height + 4. }, [60.5, 6.]),
+        (Frame { x: 0., y: 0., width: size.width - 20., height: size.height }, [-10., 0.]),
+    ] {
+        let measure = |text: &str, _, _, _, _| Some((if text == "Day" { 23.5 } else { 34. }, None));
+        let (_, slots) = segment_program_with_slots(&titles, frame, viewport, (2., 1.), false, true, measure).unwrap();
+        let expected = layout.pill_frames.iter().map(|pill| [origin[0] + pill.x, origin[1] + pill.y, pill.width, pill.height]);
+        assert!(slots.map(|slot| [frame.x + slot.x, frame.y + slot.y, slot.width, slot.height]).eq(expected));
+    }
+}

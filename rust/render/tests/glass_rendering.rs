@@ -724,3 +724,81 @@ VStack { Toggle(isOn: $on).frame(width: 44, height: 24).onChange { emit("on", ne
     up(&mut screen, 30., 12.);
     assert_eq!(screen.take(), ["press true", "press false", "on true"]);
 }
+
+#[test]
+fn only_glass_that_lenses_its_content_takes_the_content_in() {
+    for (option, takes) in [(", contentLensing: 1", true), (", contentLensing: true", true), (", contentLensing: nil", false), (", contentLensing: false", false), ("", false)] {
+        let source = format!("ZStack {{ Rect().fill(.accent).frame(width: 10, height: 10) }}.frame(width: 40, height: 40).glass(radius: 7{option})");
+        let bytes = compiled(&source);
+        let mut session = Session::open(decode(&bytes, DecodeProfile::Bundled).unwrap(), Trust::App).unwrap();
+        let (mut layout, mut scene) = (PageLayout::default(), Scene::default());
+        let viewport = Size { width: 100., height: 100. };
+        layout.show(&mut session, &mut Host, viewport).unwrap();
+        layout.scene_at(Stage::at(0.), viewport, Grid::default(), &mut scene);
+        let (range, _) = scene.glass[0];
+        let (at, end) = (range.start as usize, (range.start + range.count) as usize);
+        assert_eq!(scene.glass_content(&session, &layout.layout.tree, at, end, false).is_some(), takes, "{option}");
+    }
+}
+
+fn joined(content: &str) -> Vec<(String, Option<usize>)> {
+    let bytes = compiled(&format!("state on = true\nZStack {{ ZStack {{\n{content}\n}}.glassGroup(spacing: 5).id(\"group\") }}"));
+    let mut session = Session::open(decode(&bytes, DecodeProfile::Bundled).unwrap(), Trust::App).unwrap();
+    let (mut layout, mut scene) = (PageLayout::default(), Scene::default());
+    let viewport = Size { width: 400., height: 400. };
+    layout.show(&mut session, &mut Host, viewport).unwrap();
+    layout.scene_at(Stage::at(0.), viewport, Grid::default(), &mut scene);
+    let name = |instance: u32| {
+        let properties = session.instances()[instance as usize].properties.slice(session.properties()).unwrap();
+        properties.iter().find(|property| property.key == 48).map_or(String::new(), |id| session.values().text(id.value).unwrap())
+    };
+    let glasses = scene.glass.iter().map(|(range, style)| {
+        let at = range.start as usize;
+        let group = scene.hosted_glass_group(&session, &layout, at, style);
+        (name(scene.commands[at].instance), group)
+    });
+    glasses.collect()
+}
+
+fn members(content: &str) -> Vec<String> {
+    joined(content).into_iter().filter(|(_, group)| group.is_some()).map(|(name, _)| name).collect()
+}
+
+const PANE: &str = "frame(width: 40, height: 40).glass(radius: 16)";
+
+#[test]
+fn only_unchanged_glass_merges() {
+    let changes = [
+        "opacity(0.9)", "scale(1.1)", "scaleX(0.5)", "scaleY(0.5)", "rotation(10)", "blur(3)", "border(\"#FF0000\", width: 1)", "shadow(4)",
+        "background(\"#FF0000\")", "hoverColor(\"#FF0000\")", "pressColor(\"#FF0000\")", "rowPin(from: 0)", "scrollPath(offset: 0, at: [0])", "clip()",
+        "mask(\"m\")", "rasterize()", "aboveNatives()", "belowNatives()", "blend(\"multiply\")", "hidden(true)", "keyframes(opacity: [0, 1], duration: 1)",
+        "keyframes(y: [0, 1], duration: 1)", "keyframes(blur: [0, 1], duration: 1)", "keyframes(background: [\"#FF0000\", \"#00FF00\"], duration: 1)",
+    ];
+    assert_eq!(members(&format!("ZStack {{}}.{PANE}.id(\"plain\")")), ["plain"]);
+    for change in changes {
+        let shown = members(&format!("ZStack {{}}.{PANE}.id(\"plain\")\nZStack {{}}.{PANE}.{change}.id(\"changed\")"));
+        assert_eq!(shown, ["plain"], "{change}");
+    }
+}
+
+#[test]
+fn a_view_that_clips_scrolls_or_reacts_keeps_the_glass_inside_it_out() {
+    let inside = |around: &str| {
+        let source = around.replace("GLASS", &format!("ZStack {{}}.{PANE}.id(\"inside\")"));
+        joined(&source).into_iter().find(|(name, _)| name == "inside").map(|(_, group)| group.is_some())
+    };
+    for (around, joins) in [
+        ("ZStack { GLASS }", Some(true)),
+        ("ZStack { GLASS }.offset(x: 4)", Some(true)),
+        ("ZStack { GLASS }.glass(radius: 16)", Some(true)),
+        ("Rect { GLASS }", None),
+        ("Circle { GLASS }", None),
+        ("ScrollView { GLASS }", Some(false)),
+        ("ZStack { GLASS }.glass(radius: 16, clip: true)", Some(false)),
+        ("ZStack { GLASS }.glass(radius: 16, interactive: true)", Some(false)),
+    ] {
+        assert_eq!(inside(around), joins, "{around}");
+    }
+    let groups = joined(&format!("ZStack {{}}.{PANE}.id(\"own\")\nZStack {{ ZStack {{}}.{PANE}.id(\"other\") }}.glassGroup(spacing: 5)"));
+    assert_eq!(groups, [("own".to_owned(), Some(0)), ("other".to_owned(), Some(1))]);
+}

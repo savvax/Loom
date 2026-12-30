@@ -45,7 +45,7 @@ final class PagerTests: PagerSwipeTestCase {
     private func spring(_ pager: Element) -> Spring? {
         if var r = rust?.slidePosition(pager), r.double() != nil, let from = r.double(), let to = r.double(),
            let duration = r.double(), let mass = r.double(), let stiffness = r.double(), let damping = r.double() {
-            return (-from, -to, duration, mass, stiffness, damping)
+            return (CGFloat(-from), CGFloat(-to), duration, CGFloat(mass), CGFloat(stiffness), CGFloat(damping))
         }
         guard let a = (pager.renderObject as? ScrollLayer)?.content.animation(forKey: LoomRevealMotion.key) as? CASpringAnimation,
               let from = a.fromValue as? CGFloat, let to = a.toValue as? CGFloat else { return nil }

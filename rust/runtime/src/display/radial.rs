@@ -716,4 +716,259 @@ mod tests {
         assert_eq!(model.frame(0.).body.content, Content::Glyph(Glyph::Remote));
         assert!(model.frame(0.).body.old.is_none());
     }
+
+    #[derive(Debug, PartialEq)]
+    struct Mark {
+        points: Vec<[f64; 2]>,
+        width: Option<f64>,
+        alpha: f64,
+    }
+
+    fn drawn(scene: &crate::display::Scene) -> Vec<Mark> {
+        let paths = scene.commands.iter().filter_map(|command| match &command.step {
+            Step::Path { path, stroke, fill, .. } => Some(Mark {
+                points: scene.outline(*path).unwrap().prefix().unwrap().0.points,
+                width: stroke.as_ref().map(|stroke| stroke.width),
+                alpha: stroke.as_ref().map_or_else(|| fill.unwrap()[3], |stroke| stroke.color[3]),
+            }),
+            _ => None,
+        });
+        paths.collect()
+    }
+
+    fn line(width: f64, points: &[[f64; 2]]) -> Mark {
+        Mark { points: points.to_vec(), width: Some(width), alpha: 1. }
+    }
+
+    fn posed(content: Content, d: f64, inner: f64, cancel: bool, alpha: f64, scale: f64) -> (Vec<Mark>, Vec<String>) {
+        let known = [(7, "pause"), (9, "stop")].map(|(id, name)| Icon { id, name: name.into() }).to_vec();
+        let icons = Icons { known, cancel: cancel.then_some(9), offset: [0.; 2] };
+        let mut scene = crate::display::Scene::default();
+        let disc = Frame { x: 0., y: 0., width: d, height: d };
+        glyph(&icons, content, disc, inner, [1.; 4], alpha, scale, &mut scene.pen(7, 3));
+        let names = scene.control_icons(7).iter().map(|icon| icon.name.to_string()).collect();
+        (drawn(&scene), names)
+    }
+
+    fn marks(content: Content, d: f64, inner: f64) -> Vec<Mark> {
+        posed(content, d, inner, false, 1., 1.).0
+    }
+
+    fn near(points: &[[f64; 2]], expected: &[[f64; 2]], accuracy: f64) -> bool {
+        points.len() == expected.len() && points.as_flattened().iter().zip(expected.as_flattened()).all(|(a, b)| (a - b).abs() <= accuracy)
+    }
+
+    #[test]
+    fn a_cross_is_two_strokes_that_fit_inside_the_ring() {
+        for (d, inner, low, high) in [(50., 20., 18., 32.), (30., 20., 10.5, 19.5), (10., 1., 5., 5.)] {
+            let cross = [line(2., &[[low, low], [high, high]]), line(2., &[[high, low], [low, high]])];
+            assert_eq!(marks(Content::Glyph(Glyph::Fetching), d, inner), cross, "{d}");
+        }
+        for (twist, reach) in [(true, 0.5), (false, 5.)] {
+            let inner = loom_motion::RadialProgressGlyphGeometry::ring_inner_radius(20., 3., twist);
+            let start = marks(Content::Glyph(Glyph::Fetching), 20., inner)[0].points[0][0];
+            assert!((start - (10. - reach * 0.5_f64.sqrt())).abs() <= 0.0001, "{twist} {start}");
+        }
+    }
+
+    #[test]
+    fn a_cancel_icon_replaces_only_the_cross() {
+        let shown = |glyph, cancel| posed(Content::Glyph(glyph), 50., 20., cancel, 1., 1.);
+        assert_eq!(shown(Glyph::Fetching, true), (vec![], vec!["stop".to_owned()]));
+        assert_eq!(shown(Glyph::Impossible, true), (vec![], vec![]));
+        assert_eq!(shown(Glyph::Remote, true), shown(Glyph::Remote, false));
+        assert_eq!(shown(Glyph::Icon(7), true), (vec![], vec!["pause".to_owned()]));
+        assert_eq!(shown(Glyph::None, false), (vec![], vec![]));
+    }
+
+    #[test]
+    fn an_arrow_is_a_stem_and_one_bent_head() {
+        let arrow = [line(2., &[[25., 17.], [25., 34.]]), line(2., &[[17.5, 27.5], [25., 35.], [32.5, 27.5]])];
+        assert_eq!(marks(Content::Glyph(Glyph::Remote), 50., 20.), arrow);
+        assert!(marks(Content::Glyph(Glyph::Remote), 20., 20.).iter().all(|mark| mark.width == Some(1.3)));
+    }
+
+    #[test]
+    fn a_checkmark_is_one_line_and_gets_thicker_with_its_size() {
+        for (d, width, points) in [
+            (32., 2., [[23.55, 10.445], [13.5, 21.5], [9., 17.]]),
+            (50., 2.5, [[37.075, 16.92], [22., 33.], [15., 26.]]),
+        ] {
+            let [check] = &marks(Content::Glyph(Glyph::Success), d, 20.)[..] else { panic!("{d}") };
+            assert!(near(&check.points, &points, 1e-12), "{check:?}");
+            assert_eq!(check.width, Some(width));
+        }
+    }
+
+    #[test]
+    fn a_small_play_mark_shrinks() {
+        let outline = |[left, top]: [f64; 2], scale: f64| {
+            let at = |x: f64, y: f64| [left + 7.5 + (x - 7.5) * scale, top + 9. + (y - 9.) * scale];
+            [
+                at(1.71891969, 0.209353049),
+                at(0.769586558, -0.350676705),
+                at(0., 0.0908839327),
+                at(0., 1.18800046),
+                at(0., 16.8564753),
+                at(0., 17.9569971),
+                at(0.750549162, 18.357187),
+                at(1.67393713, 17.7519379),
+                at(14.1073836, 9.60224049),
+                at(15.0318735, 8.99626906),
+                at(15.0094718, 8.04970371),
+                at(14.062401, 7.49100858),
+            ]
+        };
+        for (d, origin, scale) in [(50., [19., 16.], 1.), (25., [6.5, 3.5], 0.5)] {
+            let [play] = &marks(Content::Glyph(Glyph::Play), d, 20.)[..] else { panic!("{d}") };
+            assert!(near(&play.points, &outline(origin, scale), 1e-12), "{play:?}");
+            assert_eq!(play.width, None);
+        }
+    }
+
+    #[test]
+    fn a_morph_loses_its_stem_when_nothing_is_left_of_it() {
+        let shown = |value, stem| marks(Content::Morph { value, stem }, 50., 21.);
+        let heads = [line(2., &[[17.5, 27.5], [25., 35.]]), line(2., &[[32.5, 27.5], [25., 35.]])];
+        let start = shown(0., true);
+        assert_eq!(start[0], line(2., &[[25., 17.], [25., 34.]]));
+        assert_eq!(start[1..], heads);
+        assert_eq!(shown(0., false), heads);
+        assert_eq!([0.97, 0.98, 0.9995].map(|value| shown(value, true).len()), [3, 3, 2]);
+        let width = marks(Content::Morph { value: 0.5, stem: false }, 20., 10.)[0].width.unwrap();
+        assert!((width - 1.65).abs() <= 0.0001);
+    }
+
+    fn picture(model: RadialProgress, time: f64) -> Vec<Mark> {
+        let icons = Icons { known: Vec::new(), cancel: None, offset: [0.; 2] };
+        let mut scene = crate::display::Scene::default();
+        let disc = Frame { x: 0., y: 0., width: model.diameter, height: model.diameter };
+        let paint = (Paint::default(), Theme::standard(false));
+        draw(model, time, false, &icons, Holes::default(), disc, &paint.0, &paint.1, Some(time), &mut scene.pen(7, 3));
+        drawn(&scene)
+    }
+
+    fn moment(mut low: f64, mut high: f64, is_before: impl Fn(f64) -> bool) -> f64 {
+        for _ in 0..60 {
+            let middle = (low + high) / 2.;
+            if is_before(middle) { low = middle } else { high = middle }
+        }
+        low
+    }
+
+    fn model(diameter: f64, line_width: f64) -> RadialProgress {
+        let mut model = RadialProgress::default();
+        (model.diameter, model.line_width, model.scale) = (diameter, line_width, 1.);
+        model
+    }
+
+    fn asks(glyph: Glyph) -> RadialState {
+        RadialState { glyph, ..Default::default() }
+    }
+
+    #[test]
+    fn the_old_glyph_lies_under_the_new_one() {
+        let mut swap = model(50., 2.);
+        swap.set(asks(Glyph::Success), false, 0., false);
+        let still = picture(swap, 0.5);
+        assert_eq!(still, marks(Content::Glyph(Glyph::Success), 50., 21.));
+        swap.set(asks(Glyph::Play), true, 1., false);
+        let time = moment(1., swap.horizon(), |time| swap.frame(time).body.alpha < 0.75);
+        let shown = picture(swap, time);
+        let expected = [(Glyph::Success, 0.25, 0.7), (Glyph::Play, 0.75, 0.9)];
+        assert_eq!(shown.len(), expected.len());
+        for (mark, (glyph, alpha, scale)) in shown.iter().zip(expected) {
+            let whole = posed(Content::Glyph(glyph), 50., 21., false, alpha, scale).0;
+            assert!(near(&mark.points, &whole[0].points, 1e-6), "{mark:?}");
+            assert!((mark.alpha - alpha).abs() <= 1e-6, "{mark:?}");
+        }
+        assert_eq!(picture(swap, 9.), marks(Content::Glyph(Glyph::Play), 50., 21.));
+    }
+
+    #[test]
+    fn the_flowing_stem_is_the_last_mark_and_ends_in_the_ring() {
+        let mut flow = model(51., 3.);
+        flow.set(asks(Glyph::Remote), false, 0., false);
+        flow.set(asks(Glyph::Fetching), true, 1., false);
+        let end = flow.flow_track().unwrap().end();
+        let stem = |target: f64| {
+            let time = moment(1., end, |time| flow.frame(time).body.flow.is_some_and(|value| value < target));
+            let mut shown = picture(flow, time);
+            assert_eq!(shown.len(), 3, "{target} {shown:?}");
+            shown.pop().unwrap()
+        };
+        let shown = [0., 0.5, 1.].map(stem);
+        for (mark, width) in shown.iter().zip([2., 2.5, 3.]) {
+            assert!((mark.width.unwrap() - width).abs() <= 1e-6, "{mark:?}");
+        }
+        let from = loom_motion::RadialProgressGlyphGeometry::arrow(51.).stem.from;
+        assert!(near(&shown[0].points[..1], &[[from.x, from.y]], 1e-6));
+        assert!(shown[2].points.len() > 2);
+        for [x, y] in &shown[2].points {
+            assert!(((x - 25.5).hypot(y - 25.) - 19.5).abs() <= 0.01, "{x} {y}");
+        }
+    }
+
+    fn asked(kind: Glyph, progress: f64, force: bool, update: Option<i64>) -> Meter {
+        Meter { state: RadialState { glyph: kind, progress, force }, update, ..download() }
+    }
+
+    fn read(kind: &str, icon: &str, progress: f64, force: bool) -> RadialState {
+        use crate::session::Input;
+        let (constants, mut arena) = (crate::binary::Constants::default(), crate::values::Arena::default());
+        let given = [(0, Input::Text(kind)), (29, Input::Text(icon)), (118, Input::Double(progress)), (144, Input::Bool(force))];
+        let props = given.map(|(key, value)| {
+            let value = value.value(&constants, &mut arena).unwrap();
+            EvaluatedProperty { key, value, action: None, binding: None }
+        });
+        Meter::read(Values { constants: &constants, arena: &arena }, &props).unwrap().state
+    }
+
+    #[test]
+    fn progress_stays_between_empty_and_full() {
+        assert_eq!(read("download", "", 1.5, true), RadialState { glyph: Glyph::Remote, progress: 1., force: true });
+        assert_eq!(read("icon", "", -1., false), RadialState { glyph: Glyph::None, progress: 0., force: false });
+    }
+
+    #[test]
+    fn the_first_state_appears_without_motion() {
+        let mut motion = Motion::default();
+        let mut moves = |meter: Meter, time| motion.sample(meter, 40., Grid::default(), Some(time), false).0.is_animating();
+        assert!(!moves(asked(Glyph::Play, 0.5, false, None), 0.));
+        assert!(moves(asked(Glyph::Remote, 0.6, false, None), 1.));
+        assert!(!moves(Meter { animated: false, ..asked(Glyph::Play, 0.7, false, None) }, 5.));
+    }
+
+    #[test]
+    fn the_same_state_is_kept_and_a_new_shape_only_repaints_it() {
+        let mut motion = Motion::default();
+        let mut sample = |meter: Meter, diameter, time| motion.sample(meter, diameter, Grid::default(), Some(time), false).0;
+        let play = || asked(Glyph::Play, 0.5, false, None);
+        sample(asked(Glyph::Remote, 0.5, false, None), 40., 0.);
+        let changed = sample(play(), 40., 1.);
+        let swap = *changed.swap_track().unwrap();
+        for (meter, diameter) in [(play(), 40.), (Meter { animated: false, ..play() }, 40.), (Meter { width: 3., ..play() }, 40.), (play(), 50.)] {
+            let width = meter.width;
+            let shown = sample(meter, diameter, 1.05);
+            assert_eq!((shown.diameter, shown.line_width, shown.swap_track()), (diameter, width, Some(&swap)));
+        }
+        assert_ne!(sample(asked(Glyph::Success, 0.5, false, None), 40., 1.1).swap_track(), Some(&swap));
+    }
+
+    #[test]
+    fn every_part_of_a_state_and_its_update_number_count() {
+        let mut motion = Motion::default();
+        let mut sample = |glyph, force, update, time| motion.sample(asked(glyph, 0.5, force, update), 40., Grid::default(), Some(time), false).0;
+        let mut started = |force, update, time| sample(Glyph::Fetching, force, update, time).ring().progress_track().map(|track| track.start);
+        assert_eq!(started(false, Some(1), 0.), Some(0.));
+        assert_eq!(started(false, Some(1), 0.01), Some(0.));
+        assert_eq!(started(false, Some(2), 0.02), Some(0.02));
+        assert_eq!(started(false, None, 0.03), Some(0.03));
+        assert_eq!(started(true, None, 0.04), None);
+        let mut swapped = |icon, time| sample(Glyph::Icon(icon), true, None, time).swap_track().map(|track| track.start);
+        assert_eq!(swapped(1, 0.05), Some(0.05));
+        assert_eq!(swapped(2, 0.06), Some(0.06));
+        assert_eq!(swapped(2, 0.07), Some(0.06));
+        assert!(Motion::default().sample(asked(Glyph::Icon(2), 0.5, true, None), 40., Grid::default(), Some(0.08), false).0.swap_track().is_none());
+    }
 }

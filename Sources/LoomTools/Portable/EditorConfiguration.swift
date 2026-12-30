@@ -16,28 +16,20 @@ public struct LoomEditorConfiguration {
     public var completion: LoomCompletionData
     public var initialState: [String: Value]
     public var themes: [(name: String, theme: LoomTheme)]
-    public var widths: [CGFloat]
     public var validate: ((Document) -> String?)?
     public var save: ((String) throws -> Void)?
-    public var revertSource: (() -> String?)?
     public var trust: LoomTrust = .user
     public var isolatedCompiler: ((String) throws -> Document)?
     public var moduleResolver: LoomModuleResolver?
     public var sourceID: String?
     public var media: LoomNativeControlFactory?
     public var images: LoomImageSource?
-    public var scenarioFile: LoomScenarioFile?
     public var documentScope: LoomDocumentScope?
-    public var compilesSource = true
     public var validatesBeforePreview = false
-    public var layoutStore: LoomEditorLayoutStore = .shared
     public var consentKey: String?
     public var trustedSource: String?
-#if !LOOM_PORTABLE
-    public var demoTools: LoomDemoTools?
-#endif
 
-    public init(title: String, source: String, context: LoomUIContext, prelude: String? = nil, completion: LoomCompletionData = LoomCompletionData(), initialState: [String: Value] = [:], themes: [(name: String, theme: LoomTheme)] = [], widths: [CGFloat] = [380, 480, 640], validate: ((Document) -> String?)? = nil, save: ((String) throws -> Void)? = nil, revertSource: (() -> String?)? = nil) {
+    public init(title: String, source: String, context: LoomUIContext, prelude: String? = nil, completion: LoomCompletionData = LoomCompletionData(), initialState: [String: Value] = [:], themes: [(name: String, theme: LoomTheme)] = [], validate: ((Document) -> String?)? = nil, save: ((String) throws -> Void)? = nil) {
         self.title = title
         self.source = source
         self.context = context
@@ -45,10 +37,8 @@ public struct LoomEditorConfiguration {
         self.completion = completion
         self.initialState = initialState
         self.themes = themes
-        self.widths = widths
         self.validate = validate
         self.save = save
-        self.revertSource = revertSource
     }
 }
 

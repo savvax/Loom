@@ -3290,23 +3290,29 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     func blurAll() { top.leaveRust(); top.blur() }
 
     func focus(_ e: Element, selectAll: Bool) -> Bool {
+        #if LOOM_PORTABLE
+        if drawsRustPage, e.kind == .textField, !Field.secret(e), !painter.isHosted(e), onFieldSync == nil,
+           painter.field?.element?.kind != .codeField, painter.pressed?.kind != .tokenField,
+           isRustTyping || FieldTexts.key(e) == nil || hasMultipleFields {
+            focus(nil)
+            return focusInput(e, selectAll: selectAll)
+        }
+        #endif
         if e.kind == .timePicker ? painter.timeEntry?.element !== e : painter.field?.element !== e {
             blurAll()
             if e.kind == .timePicker { focus(e, field: 0) } else { focus(e) }
         }
-        if selectAll, let field = painter.field, field.element === e, !Field.takesKeys(e) { selectAllText(in: field) }
+        if selectAll, let field = painter.field, field.element === e, !Field.takesKeys(e) {
+            _ = field.sync()
+            settle(field)
+            edited(field) { $0.select(0..<$0.length) }
+        }
         return true
     }
 
     func draw(_ art: @escaping (String, Canvas, CGRect) -> Bool) { painter.art = { art($0, $1.unturned, $2) } }
 
     private func settle(_ field: Field) { if field.edit.marked != nil { edited(field) { $0.unmark() } } }
-
-    private func selectAllText(in field: Field) {
-        _ = field.sync()
-        settle(field)
-        edited(field) { $0.select(0..<$0.length) }
-    }
 
     private static func accepted(_ text: String, to field: Field) -> String {
         field.element?.kind == .codeField ? LoomCodeEntry.digits(in: text).map(String.init).joined() : text
@@ -3981,8 +3987,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         let current = painter.field?.element ?? painter.timeEntry?.element ?? focused
         if !fieldsOnly, let current, current === tabStop(back: !back), handOverTab(back: back) { return }
         guard let next = tabStop(after: current, back: back, fieldsOnly: fieldsOnly) else { return }
-        focusControl(next)
-        if !fieldsOnly, let field = painter.field, let e = field.element, !Field.takesKeys(e) { selectAllText(in: field) }
+        focusControl(next, selectAll: !fieldsOnly)
     }
 
     private func takeFocusReveal() -> Element? {
@@ -3990,12 +3995,12 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         return unrevealed.flatMap { $0 === painter.field?.element || $0 === painter.timeEntry?.element || $0 === focused ? $0 : nil }
     }
 
-    public func focusControl(_ next: Element) {
+    public func focusControl(_ next: Element, selectAll: Bool = false) {
         #if LOOM_PORTABLE
         if drawsRustPage, !Field.takes(next), next.kind != .timePicker { hostedPage?.focus(next); hostFocus?(next); return redraw() }
         #endif
         if next.kind == .timePicker { focus(next, field: 0) }
-        else if Field.takes(next) { focus(next) }
+        else if Field.takes(next) { _ = focus(next, selectAll: selectAll) }
         else {
             focus(nil)
             hostFocusTarget = next

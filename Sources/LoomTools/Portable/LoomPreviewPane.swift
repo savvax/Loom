@@ -4,12 +4,6 @@ import LoomCore
 import LoomUI
 
 public final class LoomPreviewPane: LoomHostView, LoomConsentSubject {
-    private struct Live {
-        weak var pane: LoomPreviewPane?
-    }
-
-    private static var live: [Live] = []
-    static var livePanes: [LoomPreviewPane] { live.compactMap(\.pane) }
     private static let compileQueue = DispatchQueue(label: "LoomPreviewPane.compile", qos: .userInitiated)
     private static let minimumSide: CGFloat = 120
     private static let gateDocument = Result { try LoomCompiler.compile(EditorChromeDocuments.consentGate, trust: .app) }
@@ -31,7 +25,6 @@ public final class LoomPreviewPane: LoomHostView, LoomConsentSubject {
     private var session = LoomPreviewSessionState<EditorCompilation>(source: { $0.source })
     private(set) var consentGate: LoomView?
 #if !LOOM_PORTABLE
-    private let canvas = PreviewCanvas()
     private var gateHost: LoomChromeHostView?
 #endif
     private var revision = 0
@@ -42,8 +35,6 @@ public final class LoomPreviewPane: LoomHostView, LoomConsentSubject {
         self.configuration = configuration
         super.init(frame: frame)
         prepareCanvas()
-        Self.live.removeAll { $0.pane == nil }
-        Self.live.append(Live(pane: self))
     }
 
     public required convenience init(frame: CGRect) {
@@ -63,6 +54,11 @@ public final class LoomPreviewPane: LoomHostView, LoomConsentSubject {
 #else
     required init?(coder: NSCoder) { nil }
 
+    public override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        prepareCanvas()
+    }
+
     public override func setFrameSize(_ newSize: CGSize) {
         super.setFrameSize(newSize)
         fillPane()
@@ -70,11 +66,10 @@ public final class LoomPreviewPane: LoomHostView, LoomConsentSubject {
 #endif
 
     private func fillPane() {
-#if LOOM_PORTABLE
         preview?.frame = previewFrame
+#if LOOM_PORTABLE
         consentGate?.frame = bounds
 #else
-        canvas.frame = bounds
         gateHost?.frame = bounds
 #endif
     }
@@ -139,7 +134,7 @@ public final class LoomPreviewPane: LoomHostView, LoomConsentSubject {
             _ = configuration.documentScope?.attach(preview.runtime)
             return
         }
-        let view = LoomView(document: document, context: configuration.context, initialState: configuration.initialState, frame: stageFrame,
+        let view = LoomView(document: document, context: configuration.context, initialState: configuration.initialState, frame: previewFrame,
                             images: configuration.images, media: configuration.media, trust: configuration.trust, rendersInitially: false)
         view.routesKeys = true
         view.onEmit = { [weak self] name, arguments in self?.record(name, arguments) }
@@ -192,27 +187,12 @@ public final class LoomPreviewPane: LoomHostView, LoomConsentSubject {
 #if LOOM_PORTABLE
         backgroundColor = CodeEditorInk.color(EditorDesignPalette.canvasBackground(dark: isDark))
 #else
-        canvas.deviceTitle = configuration.title
-        canvas.frame = bounds
-        if canvas.superview == nil { addSubview(canvas) }
-#endif
-    }
-
-    private var stageFrame: CGRect {
-#if LOOM_PORTABLE
-        return previewFrame
-#else
-        return canvas.bounds
+        backgroundColor = EditorDesignPalette.canvasBackground(dark: effectiveAppearance.loomIsDark).color.cgColor
 #endif
     }
 
     private func stage(_ view: LoomView?) {
-#if LOOM_PORTABLE
         if let view { addSubview(view) } else { preview?.removeFromSuperview() }
-#else
-        canvas.preview = view
-        if view != nil { canvas.layoutSubtreeIfNeeded() }
-#endif
     }
 
     public func reviewConsent() {
@@ -227,14 +207,6 @@ public final class LoomPreviewPane: LoomHostView, LoomConsentSubject {
             case .blocked, .error: break
             }
         }
-    }
-
-    static func recheckConsent() {
-        for pane in livePanes { pane.recheckConsent() }
-    }
-
-    private func recheckConsent() {
-        if let pending = session.pendingRecheck { apply(.success(pending)) }
     }
 
     private func record(_ name: String, _ arguments: [Value]) {
@@ -285,7 +257,8 @@ public final class LoomPreviewPane: LoomHostView, LoomConsentSubject {
 #if LOOM_PORTABLE
         return 0
 #else
-        return EditorTree.layerCount(element)
+        func count(_ layer: CALayer) -> Int { 1 + (layer.sublayers ?? []).reduce(0) { $0 + count($1) } }
+        return (element.renderObject as? CALayer).map(count) ?? element.children.reduce(0) { $0 + layerCount($1) }
 #endif
     }
 

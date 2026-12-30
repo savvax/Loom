@@ -4,8 +4,8 @@ use gpui::{
     SUBPIXEL_VARIANTS_X, TextAlign, TextRun, TextSystem, Window, WindowTextSystem, fill, font, point, px, rgba, size,
 };
 use icu_properties::{
-    CodePointMapData,
-    props::{BidiMirroringGlyph, LineBreak},
+    CodePointMapData, CodePointSetData,
+    props::{BidiMirroringGlyph, DefaultIgnorableCodePoint, LineBreak},
 };
 use icu_segmenter::{GraphemeClusterSegmenter, LineSegmenter};
 use kept_lines::KeptLines;
@@ -1236,7 +1236,7 @@ impl<'a> Shaper<'a> {
     }
 
     fn trimmed(&self, range: Range<usize>) -> Range<usize> {
-        range.start..range.start + self.text[range].trim_end().len()
+        range.start..range.start + without_trailing_space(&self.text[range]).len()
     }
 
     fn trimmed_width(&self, row: &Range<usize>, ink: &Range<usize>, rtl: bool, segments: &[Segment]) -> Option<f32> {
@@ -1458,6 +1458,16 @@ fn clean_line(text: &str) -> Cow<'_, str> {
     } else {
         Cow::Borrowed(text)
     }
+}
+
+fn without_trailing_space(text: &str) -> &str {
+    let shown = text.trim_end();
+    if shown.is_ascii() {
+        return shown;
+    }
+    let draws_nothing = CodePointSetData::new::<DefaultIgnorableCodePoint>();
+    let ink = shown.trim_end_matches(|c: char| c.is_whitespace() || draws_nothing.contains(c));
+    shown[ink.len()..].find(char::is_whitespace).map_or(shown, |space| &shown[..ink.len() + space])
 }
 
 fn mirrored(c: char) -> char {
@@ -2177,7 +2187,7 @@ impl Block {
         let (Some(area), Some((line, segments, part))) = (self.area(line, x, baseline, scale), self.drawing(line)) else { return };
         let clip = window.content_mask().bounds;
         if !area.intersects(&clip) {
-            if !clip.is_empty() && area.intersects(&letters.preparation_area(clip)) && let Some(kept) = &mut letters.kept {
+            if let Some(kept) = &mut letters.kept && !clip.is_empty() && area.intersects(&clip.dilate(px(48.))) {
                 kept.ahead(look, window, cx);
             }
             return;
@@ -2288,18 +2298,9 @@ pub(super) struct Letters {
     colors: Vec<DecorationRun>,
     spare_glyphs: Vec<Vec<ShapedGlyph>>,
     kept: Option<KeptLines>,
-    pub(super) lead: f32,
 }
 
 impl Letters {
-    pub(super) fn preparation_area(&self, clip: gpui::Bounds<Pixels>) -> gpui::Bounds<Pixels> {
-        let mut bounds = clip.dilate(px(48.));
-        let extra = px((self.lead.abs() - 48.).max(0.));
-        if self.lead < 0. { bounds.origin.y -= extra; }
-        bounds.size.height += extra;
-        bounds
-    }
-
     pub(super) fn after(last: Rc<ShownLines>) -> Self {
         Self { kept: Some(KeptLines::after(last)), ..Self::default() }
     }

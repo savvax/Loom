@@ -110,7 +110,9 @@ The server in `rust/tools/src/lsp` uses the compiler in `rust/compiler`. Only th
 
 From the repository root, run `cargo test --manifest-path rust/Cargo.toml -p loom-cli --test lsp` to check the real Rust command over standard input and output and verify which Swift targets link the server. To run the same tests against the Swift launcher, build `loomc` as above and set `LOOM_LSP_TEST_BINARY` to its absolute path (`loomc.exe` on Windows) before running the command again.
 
-`swift test --filter LanguageServerProgramTests` compares all answers with the Swift recording in `Tests/Fixtures/language-server.json.zst`. Run `python3 rust/tools/proof/lsp.py <path-to-loomc>` to check the decoded messages, exit status and standard error of 76 recorded protocol sessions, including malformed frames. Use `rust/tools/proof/lsp_documents.py <one server> <other server> <folder>...` to compare two binaries on real documents.
+`swift test --filter LanguageServerProgramTests` compares all answers with the Swift recording in `Tests/Fixtures/language-server.json.zst`. Run `python3 rust/tools/proof/lsp.py <path-to-loomc>` to check the decoded messages, exit status and standard error of 76 recorded protocol sessions, including malformed frames.
+
+Use `python3 rust/tools/proof/lsp_documents.py <one server> <other server> <folder>...` to compare two binaries on real documents. The comparison checks the full list and order of completions. Each server gets its own items back for `completionItem/resolve`, since the opaque `data` belongs to that session. The script compares the documentation of up to two shared suggestions at each position.
 
 Build the library for a command line program with the `language-server` feature of `loom-bridge`. Both `Scripts/build-rust.sh` and `Scripts/build-rust.ps1` enable it. A host can leave the feature off when building its app library.
 

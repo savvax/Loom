@@ -64,7 +64,7 @@ impl Group {
 }
 
 pub fn prepare(mut prepare: impl FnMut(EffectShader, EffectEntryPoints)) {
-    for fragment in ["page_frag", "keep_frag", "clear_frag", "mask_frag", "over_frag", "cross_frag", "erase_frag", "outside_frag"] {
+    for fragment in ["page_frag", "panel_frag", "keep_frag", "clear_frag", "mask_frag", "over_frag", "cross_frag", "erase_frag", "outside_frag"] {
         prepare(SHADER, EffectEntryPoints::Draw { vertex: "group_vert", fragment });
     }
     prepare(MIX, EffectEntryPoints::Draw { vertex: "blend_vert", fragment: "mix_frag" });
@@ -158,7 +158,7 @@ pub fn reset() {
     KEPT.with_borrow_mut(|kept| *kept = Kept::default());
 }
 
-fn area(bounds: Bounds<Pixels>, scale: f32) -> Option<Bounds<ScaledPixels>> {
+pub fn area(bounds: Bounds<Pixels>, scale: f32) -> Option<Bounds<ScaledPixels>> {
     let near = |v: Pixels| ScaledPixels::from((f32::from(v) * scale + GPUI_TOLERANCE).floor());
     let far = |v: Pixels| ScaledPixels::from((f32::from(v) * scale - GPUI_TOLERANCE).ceil());
     let area = Bounds::from_corners(
@@ -181,7 +181,7 @@ fn draw((shader, vertex): (EffectShader, &'static str), fragment: &'static str, 
     }
 }
 
-fn full([w, h]: [u32; 2]) -> Bounds<ScaledPixels> {
+pub fn full([w, h]: [u32; 2]) -> Bounds<ScaledPixels> {
     Bounds::new(Default::default(), gpui::size(ScaledPixels::from(w as f32), ScaledPixels::from(h as f32)))
 }
 
@@ -194,38 +194,55 @@ pub fn erase(size: [u32; 2], window: &mut Window) {
     window.paint_backdrop_effect(Rc::new(BackdropEffect { bounds, textures: Vec::new(), steps: vec![clear(bounds)] }));
 }
 
-pub fn capture(image: Rc<EffectImage>, window: &mut Window) {
-    window.paint_backdrop_effect(Rc::new(capture_effect(image)));
+pub fn capture(image: Rc<EffectImage>, bounds: Bounds<ScaledPixels>, window: &mut Window) {
+    window.paint_backdrop_effect(Rc::new(capture_effect(image, bounds)));
 }
 
-fn capture_effect(image: Rc<EffectImage>) -> BackdropEffect {
-    let bounds = full(image.texture.size);
+fn capture_effect(image: Rc<EffectImage>, bounds: Bounds<ScaledPixels>) -> BackdropEffect {
     let [w, h] = image.texture.size.map(|v| v as f32);
-    let params = vec![0., 0., w, h, 1., 0., 0., 0.];
+    let params = vec![bounds.left().as_f32(), bounds.top().as_f32(), w, h, 1., 0., 0., 0.];
     let bindings = vec![EffectBinding::Frame, EffectBinding::Uniform(params.into()), EffectBinding::Image(image)];
     let copy = draw((SHADER, "group_vert"), "keep_frag", bindings, EffectTarget::Kept, None);
     BackdropEffect { bounds, textures: Vec::new(), steps: vec![copy, clear(bounds)] }
 }
 
-pub fn show(image: Rc<EffectImage>, offset: [f32; 2], opacity: f32, bounds: Bounds<ScaledPixels>, window: &mut Window) {
+pub fn show(image: Rc<EffectImage>, offset: [f32; 2], opacity: f32, bounds: Bounds<ScaledPixels>, opaque: bool, window: &mut Window) {
     if bounds.is_empty() || opacity <= 0. { return; }
-    window.paint_backdrop_effect(Rc::new(page_effect(image, offset, opacity, bounds)));
+    window.paint_backdrop_effect(Rc::new(page_effect(image, offset, opacity, bounds, opaque)));
 }
 
-fn page_effect(image: Rc<EffectImage>, [x, y]: [f32; 2], opacity: f32, bounds: Bounds<ScaledPixels>) -> BackdropEffect {
+fn page_effect(image: Rc<EffectImage>, [x, y]: [f32; 2], opacity: f32, bounds: Bounds<ScaledPixels>, opaque: bool) -> BackdropEffect {
     let params = vec![x, y, 0., 0., opacity, 0., 0., 0.];
     let pass = EffectStep::Draw {
         shader: SHADER, vertex: "group_vert", fragment: "page_frag",
         bindings: vec![EffectBinding::Image(image), EffectBinding::Uniform(params.into())],
-        target: EffectTarget::Frame, blend: EffectBlend::SourceOver, vertices: 0..3, area: Some(bounds),
+        target: EffectTarget::Frame, blend: if opaque { EffectBlend::Replace } else { EffectBlend::SourceOver }, vertices: 0..3, area: Some(bounds),
     };
     BackdropEffect { bounds, textures: Vec::new(), steps: vec![pass] }
 }
 
-pub fn page_samples() -> [BackdropEffect; 2] {
+pub fn panel(base: &Rc<EffectImage>, image: &Rc<EffectImage>, [x, y]: [f32; 2], opacity: f32, dim: f32, clip: Bounds<ScaledPixels>, window: &mut Window) {
+    window.paint_backdrop_effect(Rc::new(panel_effect(base, image, [x, y], opacity, dim, clip)));
+}
+
+fn panel_effect(base: &Rc<EffectImage>, image: &Rc<EffectImage>, [x, y]: [f32; 2], opacity: f32, dim: f32, clip: Bounds<ScaledPixels>) -> BackdropEffect {
+    let bounds = full(base.texture.size);
+    let params = vec![clip.left().as_f32(), clip.top().as_f32(), clip.right().as_f32(), clip.bottom().as_f32(), x, y, opacity, 1. - dim];
+    let bindings = vec![EffectBinding::Image(base.clone()), EffectBinding::Uniform(params.into()), EffectBinding::Image(image.clone())];
+    let pass = draw((SHADER, "group_vert"), "panel_frag", bindings, EffectTarget::Frame, Some(bounds));
+    BackdropEffect { bounds, textures: Vec::new(), steps: vec![pass] }
+}
+
+pub fn page_samples() -> [BackdropEffect; 4] {
     let texture = EffectTexture { size: [1, 1], format: EffectFormat::Rgba8Unorm, mip_levels: 1 };
     let image = Rc::new(EffectImage { texture, contents: EffectContents::Kept });
-    [capture_effect(image.clone()), page_effect(image, [0., 0.], 1., full(texture.size))]
+    let bounds = full(texture.size);
+    [
+        capture_effect(image.clone(), bounds),
+        page_effect(image.clone(), [0., 0.], 1., bounds, false),
+        panel_effect(&image, &image, [0., 0.], 1., 0., bounds),
+        page_effect(image, [0., 0.], 1., bounds, true),
+    ]
 }
 
 fn soften(sigma: f32, area: Bounds<ScaledPixels>, kept: Rc<EffectImage>) -> (Vec<EffectTexture>, Vec<EffectStep>) {

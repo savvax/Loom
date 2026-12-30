@@ -8,7 +8,7 @@ use loom_tools::{
     protocol::Fields,
 };
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     fs,
     path::PathBuf,
     sync::atomic::{AtomicU64, Ordering},
@@ -398,6 +398,128 @@ fn saving_an_incomplete_page_keeps_only_current_module_errors() {
     let issues = c.issues();
     assert!(!issues[&page].is_empty());
     assert!(issues[&parts].is_empty());
+}
+
+#[test]
+fn opening_a_module_under_another_uri_clears_its_saved_errors_for_every_caller() {
+    let bad = "component Tile() { Text(missing) }";
+    let root = Folder::new(&[("parts.loom", bad), ("other.loom", bad)]);
+    let saved = root.uri("parts.loom");
+    let other = root.uri("other.loom");
+    let unfinished = root.uri("unfinished.loom");
+    for opened in [saved.clone(), saved.replace("parts.loom", "p%61rts.loom")] {
+        let mut c = Client::new();
+        for name in ["one.loom", "two.loom"] {
+            c.open(&root.uri(name), "import \"./parts.loom\"\nTile()");
+        }
+        c.open(&unfinished, "import \"./other.loom\"\nTile()");
+        let issues = c.issues();
+        assert_eq!(
+            issues[&saved][0].string("message"),
+            Some("unknown name missing")
+        );
+        assert_eq!(issues[&other], issues[&saved]);
+        c.change(&unfinished, r#"{"text":"import \"./other.loom\"\nTile("}"#);
+        assert_eq!(c.issues()[&other], issues[&other]);
+
+        c.open(&opened, "component Tile(title) { Text(title) }");
+        let check = |c: &mut Client, version| {
+            let mut sent = BTreeSet::new();
+            while c.0.has_work() {
+                let Some(message) = c.0.work() else { continue };
+                let params = message.field("params");
+                let uri = params.string("uri").unwrap();
+                let list = params.field("diagnostics").as_list().unwrap();
+                if uri == saved || uri == opened {
+                    assert!(list.is_empty(), "{uri} {list:?}");
+                    assert_eq!(
+                        params.integer("version"),
+                        (uri == opened).then_some(version)
+                    );
+                } else if uri == other {
+                    assert_eq!(list, issues[&other]);
+                }
+                sent.insert(uri.to_owned());
+            }
+            assert!(sent.contains(&opened) && sent.contains(&other));
+            if version == 1 {
+                assert!(sent.contains(&saved));
+            }
+        };
+        check(&mut c, 1);
+        c.change(
+            &opened,
+            r#"{"text":"component Tile(label) { Text(label) }"}"#,
+        );
+        check(&mut c, 2);
+        c.tell("textDocument/didClose", &at(&opened, 0, 0));
+        assert_eq!(c.issues()[&saved], issues[&saved]);
+    }
+}
+
+#[test]
+fn opening_a_module_clears_the_old_uri_even_without_another_import_check() {
+    let root = Folder::new(&[("parts.loom", "component Tile() { Text(missing) }")]);
+    let page = root.uri("main.loom");
+    let parts = root.uri("parts.loom");
+    let escaped = parts.replace("parts.loom", "p%61rts.loom");
+    for pending in [true, false] {
+        let mut c = Client::new();
+        c.open(&page, "import \"./parts.loom\"\nTile()");
+        if pending {
+            let first = c.0.work().unwrap();
+            assert_eq!(first.field("params").string("uri"), Some(page.as_str()));
+        } else {
+            let old = &c.issues()[&parts];
+            assert_eq!(old[0].string("message"), Some("unknown name missing"));
+            c.change(&page, r#"{"text":"Tile("}"#);
+            assert_eq!(&c.issues()[&parts], old);
+        }
+        c.open(&escaped, "component Tile() {}");
+        let mut cleared = false;
+        while c.0.has_work() {
+            let Some(message) = c.0.work() else { continue };
+            let params = message.field("params");
+            if params.string("uri") == Some(&parts) {
+                assert!(params.field("diagnostics").as_list().unwrap().is_empty());
+                cleared = true;
+            }
+        }
+        assert!(cleared);
+    }
+}
+
+#[test]
+fn a_pending_clear_follows_the_open_documents_at_publication() {
+    let root = Folder::new(&[("parts.loom", "component Tile() { Text(missing) }")]);
+    let page = root.uri("main.loom");
+    let saved = root.uri("parts.loom");
+    let escaped = saved.replace("parts.loom", "p%61rts.loom");
+    for close in [true, false] {
+        let mut c = Client::new();
+        c.open(&page, "import \"./parts.loom\"\nTile()");
+        let old = &c.issues()[&saved];
+        assert_eq!(old[0].string("message"), Some("unknown name missing"));
+        c.change(&page, r#"{"text":"import \"./parts.loom\"\nTile("}"#);
+        assert_eq!(&c.issues()[&saved], old);
+        c.open(&escaped, "component Tile() {}");
+        if close {
+            c.tell("textDocument/didClose", &at(&escaped, 0, 0));
+            assert_eq!(&c.issues()[&saved], old);
+        } else {
+            c.open(&saved, "component Tile() {}");
+            let mut published = false;
+            while c.0.has_work() {
+                let Some(message) = c.0.work() else { continue };
+                let params = message.field("params");
+                if params.string("uri") == Some(&saved) {
+                    assert_eq!(params.integer("version"), Some(1));
+                    published = true;
+                }
+            }
+            assert!(published);
+        }
+    }
 }
 
 #[test]

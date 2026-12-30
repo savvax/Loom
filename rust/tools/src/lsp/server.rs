@@ -195,6 +195,7 @@ pub struct Server {
     docs: BTreeMap<String, Rc<Open>>,
     prelude: Option<(String, Rc<Open>)>,
     reports: BTreeMap<String, Found>,
+    new_aliases: BTreeMap<String, String>,
     revisions: BTreeMap<String, u64>,
     revision: u64,
     outgoing: VecDeque<Value>,
@@ -237,6 +238,7 @@ impl Server {
     }
     fn discard(&mut self, uri: &str) {
         self.docs.remove(uri);
+        self.new_aliases.remove(uri);
         self.prelude_dirty |= self.is_prelude(uri);
         self.revisions.remove(uri);
         self.dirty.retain(|s| s != uri);
@@ -264,10 +266,16 @@ impl Server {
     }
     fn changed(&mut self, uri: &str) {
         self.revision += 1;
-        self.revisions.insert(uri.into(), self.revision);
+        let opened = self.revisions.insert(uri.into(), self.revision).is_none();
         self.dirty.retain(|s| s != uri);
         self.dirty.push_front(uri.into());
         if let Some(path) = super::navigation::file(uri) {
+            if opened && !self.reports.is_empty() {
+                let saved = super::navigation::uri(&path);
+                if saved != uri {
+                    self.new_aliases.insert(uri.into(), saved);
+                }
+            }
             if self.host.prelude_path.as_ref() == Some(&path) {
                 self.prelude_dirty = true;
                 return;
@@ -787,6 +795,16 @@ impl Server {
         }
     }
     pub fn work(&mut self) -> Option<Value> {
+        while let Some((_, saved)) = self.new_aliases.pop_first() {
+            if !self.docs.contains_key(&saved)
+                && !self.suspended.contains(&saved)
+                && diagnostics::remove_saved(&mut self.reports, &saved)
+            {
+                self.outgoing
+                    .retain(|message| message.field("params").string("uri") != Some(&saved));
+                return Some(publish(&saved, None, Vec::new()));
+            }
+        }
         if let Some(reply) = self.outgoing.pop_front() {
             return Some(reply);
         }

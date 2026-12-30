@@ -1,4 +1,4 @@
-//! The preview logic of `Sources/LoomTools/Portable`: the variants of the contact sheet, the sheet and stage layouts,
+//! The preview logic of `Sources/LoomTools/Portable`: the variants of the contact sheet, the sheet layout,
 //! and the pane model (the event log, the session state and the tree rows).
 use crate::scenario;
 mod expansion;
@@ -7,7 +7,6 @@ mod sheet_layout;
 mod swift;
 mod variants;
 
-pub use loom_code_editor::preview::{Canvas, StageLayout};
 pub use pane_model::{
     CompilationFailure, ConsentState, Event, EventLog, PreviewSymbol, SessionState, SessionTransition, StateSlot, TreeRow,
     literal,

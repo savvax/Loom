@@ -100,7 +100,7 @@ pub fn install() {
     window::loom_host_on_lift(lift);
 }
 
-extern "C" fn lift() -> bool {
+extern "C" fn lift(_: f64, _: f64) -> bool {
     false
 }
 

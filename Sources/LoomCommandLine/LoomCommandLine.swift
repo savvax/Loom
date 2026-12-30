@@ -61,12 +61,6 @@ public struct LoomCommandLine {
             themes: { themes },
             strings: { strings }
         )
-        directoryHost.onDemo = { source, title, id in
-            LoomEditorWindow.runApplication {
-                directoryHost.onDemo = nil
-                directoryHost.demo(source: source, title: title, id: id)
-            }
-        }
         return directoryHost
     }
 

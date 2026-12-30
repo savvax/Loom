@@ -571,8 +571,8 @@ impl Screen<'_> {
             self.runtime.step(&events).map_err(|e| error(self.doc, e))?;
             return Ok(true);
         }
-        if let Some((i, _)) = self.focused_field()
-            && self.ancestors(i).any(|n| self.flag(n, PropKey::Hidden))
+        if let Some(i) = self.focused()
+            && self.ancestors(i).any(|n| self.hidden(n))
         {
             self.controls(ControlInput::Focus(None))?;
         }

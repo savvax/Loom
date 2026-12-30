@@ -549,13 +549,8 @@ func textKitEditor(_ size: CGSize, font: NSFont = .systemFont(ofSize: 15), conta
     return (editor, view, window)
 }
 
-extension XCTestCase {
-    func editorConfiguration(_ title: String, _ source: String, compiles: Bool = true) throws -> LoomEditorConfiguration {
-        let suite = "loom.editor.tests." + UUID().uuidString, defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        addTeardownBlock { defaults.removePersistentDomain(forName: suite) }
-        var config = LoomEditorConfiguration(title: title, source: source, context: LoomUIContext(theme: .light, localize: { $0 }))
-        config.layoutStore = LoomEditorLayoutStore(defaults: defaults)
-        config.compilesSource = compiles
-        return config
-    }
+func codeEditor(_ source: String) throws -> (editor: LoomCodeEditorView, code: LoomCodeTextView) {
+    let editor = LoomCodeEditorView(frame: NSRect(x: 0, y: 0, width: 900, height: 600))
+    editor.setText(source, language: .loom)
+    return (editor, try XCTUnwrap(editor.subviews.compactMap { ($0 as? NSScrollView)?.documentView as? LoomCodeTextView }.first))
 }

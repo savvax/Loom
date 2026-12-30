@@ -21,16 +21,12 @@ public final class FlightPicture {
     deinit { if session == loom_image_session() { loom_image_close(id) } }
 
     public static func taken(of e: Element, in screen: Screen, withPadding: Bool = true) -> FlightPicture? {
-        guard screen.canCapture(e) else { return nil }
-        let picture = FlightPicture(loom_image_create()), painter = screen.painter
-        let layer = painter.animated(e).map { painter.pose(e, $0.turn, $0.frame) } ?? painter.layer(e), shift = painter.rowMoves.pose(of: e, at: painter.time)?.shift ?? .zero
-        guard picture.id > 0, let back = (withPadding ? e.frameInLayer.then(layer) : layer).then(.translation(Double(shift.x), Double(shift.y))).inverse else { return nil }
-        var canvas = Canvas(t: back)
-        (canvas.scale, canvas.frame, canvas.isFlat) = (screen.scale, Affine(), true)
-        let bounds = CGRect(origin: .zero, size: withPadding ? e.frame.size : e.layerFrame.size)
+        guard screen.canCapture(e), screen.top.drawsRustPage, let page = screen.hostedPage, let handle = page.handle, let element = page.handles([e]).first?.id else { return nil }
+        let picture = FlightPicture(loom_image_create()), layer = e.layerFrame, bounds = withPadding ? e.frame : layer
+        guard picture.id > 0 else { return nil }
         loom_snapshot_begin()
-        screen.betweenFrames(documentOnly: true) { _ = painter.glass.capture { painter.draw(e, painter.look(e), canvas, Area(bounds), raised: true) } }
-        return loom_snapshot_end(picture.id, 0, 0, Float(bounds.width), Float(bounds.height)) ? picture : nil
+        let drawn = loom_host_page_element_picture(handle, UInt64(truncatingIfNeeded: element), Float(layer.width), Float(layer.height), Float(screen.scale), Float(layer.minX - bounds.minX), Float(layer.minY - bounds.minY))
+        return loom_snapshot_end(picture.id, 0, 0, Float(bounds.width), Float(bounds.height)) && drawn ? picture : nil
     }
 }
 
@@ -95,7 +91,7 @@ public final class Flights {
         launch.conceals?.isHidden = true
         if source != nil && !screen.top.drawing { _ = screen.hostedPage?.conceal(in: screen, flights: self, onLaunch: true) }
         if launch.parks, let picture { parked.append(Parked(record, picture)) }
-        if picture == nil, let capture, screen.top.drawing {
+        if picture == nil, let capture {
             record.capture = { [weak screen, weak capture] in
                 guard let screen, let capture, screen.isInWindow, screen.isShown(capture) else { return nil }
                 return FlightPicture.taken(of: capture, in: screen)

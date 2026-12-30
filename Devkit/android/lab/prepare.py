@@ -89,7 +89,22 @@ for crate in ["host", "platform"]:
                 text = replace(text, '    entry();', '    anyhow::ensure!(entry(), "Swift screen failed");')
         if path.name == "lib.rs" and crate == "platform":
             text += '\npub fn lab_dark() -> bool { activity::loom_android_dark() }\npub fn lab_environment() -> Option<String> { activity::text(jni::jni_str!("labEnvironment")) }\n'
+            text += 'pub fn lab_memory() -> Option<String> { activity::text(jni::jni_str!("labMemory")) }\n'
             text += 'pub use pacing::lab_vsync_age;\n'
+            text += 'pub use window::lab_renderer;\n'
+        if path.name == "window.rs" and crate == "platform":
+            text = replace(text, "Ok(Self { inner: Rc::new(inner), display })",
+                           "let inner = Rc::new(inner); LAB_WINDOW.replace(Rc::downgrade(&inner)); Ok(Self { inner, display })")
+            text += """
+thread_local! {
+    static LAB_WINDOW: RefCell<std::rc::Weak<WindowInner>> = const { RefCell::new(std::rc::Weak::new()) };
+}
+
+pub fn lab_renderer() -> Option<Vec<(&'static str, u64)>> {
+    let window = LAB_WINDOW.with_borrow(std::rc::Weak::upgrade)?;
+    gpui_renderer_wgpu::lab::memory(&window.state.try_borrow().ok()?.renderer)
+}
+"""
         if path.name == "pacing.rs" and crate == "platform":
             text = replace(text, "self.shown = Some(refresh);",
                            "AGE.set(self.refresh(now).map(|at| now.saturating_duration_since(at))); self.shown = Some(refresh);")

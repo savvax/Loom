@@ -352,14 +352,6 @@ public final class LoomRustSession {
 
     @_spi(LoomTools) public var developerAwaitClock: ((Double, @escaping () -> Void) -> (() -> Void)?)?
 
-    @_spi(LoomTools) public var developerAwaits: [(id: UInt64, exclusive: Bool, timed: Bool)] {
-        guard pendingAwaitCount != 0, var reader = request([.string("awaits")]), let count = reader.count() else { return [] }
-        return (0 ..< count).compactMap { _ in
-            guard let id = reader.integer(8), let exclusive = reader.byte(), let timed = reader.byte(), reader.text() != nil else { return nil }
-            return (id, exclusive != 0, timed != 0)
-        }.sorted { $0.0 < $1.0 }
-    }
-
     public func suspendSources() { if sourcesStarted { stopSources(suspending: true) } }
 
     public func adopt(libraries new: LoomLibraries?) {

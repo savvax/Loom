@@ -711,6 +711,10 @@ pub(super) fn pressed(walk: &mut HitWalk, scene: &Scene<'_>, p: Point) -> Option
 }
 
 impl Scene<'_> {
+    pub(crate) fn visible_scroll(&self, id: u32) -> Option<ScrollPosition> {
+        self.targets.get(id as usize)?.scroll.filter(|_| !is_hidden(self.tree.nodes, id))
+    }
+
     fn drag_shape(&self, instance: u32) -> DragShape {
         let (Some(target), Some(node)) = (self.targets.get(instance as usize), self.tree.nodes.get(instance as usize)) else {
             return DragShape::default();
@@ -1730,7 +1734,7 @@ impl Controls {
                         });
                     }
                     if implicit && resolved && target.is_none() && self.wheel_handler(scene, point).is_some()
-                        && self.hit(scene, point, |_, t| t.scroll.is_some()).is_none()
+                        && self.wheel_container(scene, point).is_none()
                     {
                         self.scroll = route;
                         continue;
@@ -2317,7 +2321,7 @@ impl Controls {
         let glides = !std::mem::take(&mut self.repeats_key) && !matches!(key, "up" | "down");
         let KeysScroll { middle, first } = self.keys_scroll;
         let scrolled = |id: u32| {
-            let scroll = scene.targets.get(id as usize)?.scroll?;
+            let scroll = scene.visible_scroll(id)?;
             (!scroll.horizontal && scroll.furthest > 0.).then_some(scroll)
         };
         let point = self.pointer.unwrap_or(middle);
@@ -2504,10 +2508,13 @@ impl Controls {
         self.wheel_router.axis
     }
 
+    fn wheel_container(&mut self, scene: &Scene<'_>, point: Point) -> Option<u32> {
+        self.hit(scene, point, |id, _| scene.visible_scroll(id).is_some()).map(|hit| hit.instance)
+    }
+
     pub(crate) fn wheel_targets(&mut self, scene: &Scene<'_>, point: Point, dx: f64, dy: f64, paging: Option<PagerInput>) -> WheelTargets {
         let tokens = self.tokens_under(scene, point, dx, dy).is_some();
-        let container = self.hit(scene, point, |_, t| t.scroll.is_some())
-            .map(|hit| hit.instance).filter(|&at| !scene.targets[at as usize].control.busy);
+        let container = self.wheel_container(scene, point);
         let handler = self.wheel_handler(scene, point).filter(|&at| !scene.targets[at as usize].control.busy);
         let above = self.swallower(scene, point);
         let pager = paging.filter(|_| !tokens && handler.is_none() && above.is_none()).and_then(|input| {
@@ -2819,13 +2826,10 @@ impl Controls {
             self.wheel_owner = None;
             self.wheel_router.reset();
         }
-        let mut target = self.wheel_owner.or_else(|| {
-            self.hit(scene, point, |_, t| t.scroll.is_some())
-                .map(|h| h.instance)
-        });
+        let mut target = self.wheel_owner.or_else(|| self.wheel_container(scene, point));
         self.wheel_chain.clear();
         if self.wheel_owner.is_none() && let Some(editor) = self.editor_wheel
-            && self.hit(scene, point, |_, t| t.scroll.is_some() || t.is_cursor_field)
+            && self.hit(scene, point, |id, t| t.is_cursor_field || scene.visible_scroll(id).is_some())
                 .is_some_and(|hit| hit.instance == editor.instance && scene.targets[hit.instance as usize].identity == editor.id)
         {
             self.wheel_chain.push(editor);

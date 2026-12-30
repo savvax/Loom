@@ -154,11 +154,16 @@ extension Screen {
         RenderWindows.current.publish(RenderedField(session: 0))
     }
 
+    private func stays(in editor: Value?, unless taken: Bool) -> Bool {
+        if wantedFocus != nil, !runtime.hasPendingChanges { answerRustWishes() }
+        return !taken && wantedFocus == nil && Self.rustField.identity == editor
+    }
+
     func rustKey(_ name: String, modifiers: UInt32, window: (() -> Bool)?, reserved: Bool = false) {
         let composing = Self.rustTypist === self && Self.composesInRust
         let held = Self.rustTypist === self && top.keepsKey(name, modifiers: modifiers, session: Self.rustField.shown.session, marked: composing)
         guard let takes = reserved || focused == nil ? reserved : hostedPage?.focusTakes(name) else { return }
-        if !held, !takes, documentTakes(name, typedInto: rustFieldElement, modifiers: modifiers, window: window) == true { return }
+        if !held, !takes, !stays(in: Self.rustField.identity, unless: documentTakes(name, typedInto: rustFieldElement, modifiers: modifiers, window: window) == true) { return }
         let flags = [(1, 17), (2, 18), (4, 19), (16, 20)].reduce(UInt32(0)) { modifiers & $1.0 != 0 ? $0 | 1 << $1.1 : $0 }
         if name == "tab" {
             if Self.rustTypist === self, Self.typesCode, sendRust([[.int(11), .string(name), .null, .int(Int(flags))]]) { return }
@@ -196,11 +201,8 @@ extension Screen {
         case 2: sendRust([[.int(15)]])
         case 3: sendRust([[.int(18)] + place])
         case 4:
-            if runtime.hasHandler("paste"), var target = askRustField([.string("paste")]), let id = target.text(), let secret = target.byte() {
-                if offers("paste", [.string(id), .string(secret == 0 ? text : "")]) { return }
-                if wantedFocus != nil { answerRustWishes() }
-                guard Self.rustTypist === self, Self.rustField.identity == editor else { return }
-            }
+            if runtime.hasHandler("paste"), var target = askRustField([.string("paste")]), let id = target.text(), let secret = target.byte(),
+               !stays(in: editor, unless: offers("paste", [.string(id), .string(secret == 0 ? text : "")])) { return }
             sendRust([[.int(13), .string(text)]])
         default: break
         }

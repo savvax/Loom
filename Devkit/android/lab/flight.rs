@@ -4,7 +4,7 @@ pub(in crate::desktop) fn prime(at: Point<Pixels>) {
 }
 
 pub(in crate::desktop) fn fling(at: Point<Pixels>, time: f64) -> Option<f64> {
-    let release = launch(at, 4400., 0., time)?;
+    let release = launch(at, 4400., 0., time, FlingCurve::Android)?;
     let seconds = release.0.motion.end_time() - time;
     INPUT.with_borrow_mut(|input| input.release = Some(release));
     released(at).then_some(seconds)

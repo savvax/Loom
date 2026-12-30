@@ -3,202 +3,13 @@ import LoomCore
 import LoomCompiler
 @_spi(LoomTools) import LoomUI
 
-struct EditorPalette {
-    let text, keyword, view, string, number, comment, enumCase, binding, symbol: NSColor
-
-    static func current(dark: Bool) -> EditorPalette {
-        func c(_ kind: LoomCodeToken.Kind) -> NSColor { LoomCodeEditorView.color(kind, dark: dark) }
-        return EditorPalette(text: EditorDesign.color(CodeColors.text(dark: dark)), keyword: c(.keyword), view: c(.view), string: c(.string), number: c(.number),
-                             comment: c(.comment), enumCase: c(.enumCase), binding: c(.binding), symbol: c(.symbol))
-    }
-
-    func color(_ kind: LoomToken.Kind) -> NSColor {
-        switch kind {
-        case .keyword: return keyword
-        case .view: return view
-        case .string, .interpolation: return string
-        case .number: return number
-        case .comment: return comment
-        case .enumCase: return enumCase
-        case .binding: return binding
-        case .symbol: return symbol
-        case .identifier: return text
-        }
-    }
-}
-
-final class CodeMinimapView: NSView {
-    static let defaultWidth = EditorMinimap.defaultWidth
-
-    weak var textView: LoomCodeTextView?
-    weak var scrollView: NSScrollView?
-    var diagnostics: [CodeDiagnosticMark] = [] { didSet { needsDisplay = true } }
-    private var renderedImage: CGImage?
-    private var renderedLines = 0
-    private var renderedDark: Bool?
-    private var pendingRender: DispatchWorkItem?
-    private var dragging = false
-
-    override var isFlipped: Bool { true }
-
-    override init(frame frameRect: NSRect) {
-        super.init(frame: frameRect)
-        wantsLayer = true
-        setAccessibilityRole(.scrollBar)
-        setAccessibilityLabel("Code minimap")
-        setAccessibilityIdentifier("editor.minimap")
-    }
-
-    required init?(coder: NSCoder) { fatalError() }
-
-    deinit {
-        pendingRender?.cancel()
-    }
-
-    private var isDark: Bool { effectiveAppearance.loomIsDark }
-
-    func scheduleRender(immediate: Bool = false) {
-        pendingRender?.cancel()
-        guard !isHidden else { return }
-        if immediate {
-            rebuildBitmap()
-            return
-        }
-        let work = DispatchWorkItem { [weak self] in self?.rebuildBitmap() }
-        pendingRender = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.14, execute: work)
-    }
-
-    func syncViewport() {
-        guard !isHidden else { return }
-        needsDisplay = true
-    }
-
-    @available(macOS 10.14, *)
-    override func viewDidChangeEffectiveAppearance() {
-        super.viewDidChangeEffectiveAppearance()
-        if renderedDark != isDark { scheduleRender(immediate: true) }
-    }
-
-    override func setFrameSize(_ newSize: NSSize) {
-        let changed = abs(newSize.width - frame.width) > 1
-        super.setFrameSize(newSize)
-        if changed && !isHidden { scheduleRender() }
-    }
-
-    private func rebuildBitmap() {
-        pendingRender = nil
-        guard !isHidden, let tv = textView else { return }
-        let dark = isDark
-        renderedDark = dark
-        let raster = EditorMinimap.Raster(text: tv.string, boundsWidth: bounds.width)
-        renderedLines = raster.lineCount
-        guard let ctx = CGContext(data: nil, width: raster.pixelWidth, height: raster.pixelHeight,
-                                  bitsPerComponent: 8, bytesPerRow: raster.pixelWidth * 4,
-                                  space: EditorDesign.sRGBColorSpace,
-                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return }
-        ctx.scaleBy(x: raster.scaleX, y: raster.scaleY)
-        ctx.translateBy(x: 0, y: CGFloat(raster.logicalHeight))
-        ctx.scaleBy(x: 1, y: -1)
-        let palette = EditorPalette.current(dark: dark)
-        let normalColor = palette.text.withAlphaComponent(0.32).cgColor
-        let keywordColor = palette.keyword.withAlphaComponent(0.55).cgColor
-        let viewColor = palette.view.withAlphaComponent(0.58).cgColor
-        let stringColor = palette.string.withAlphaComponent(0.52).cgColor
-        let commentColor = palette.comment.withAlphaComponent(0.35).cgColor
-
-        raster.forEachRow { rect, role in
-            let color: CGColor
-            switch role {
-            case .normal: color = normalColor
-            case .keyword: color = keywordColor
-            case .view: color = viewColor
-            case .string: color = stringColor
-            case .comment: color = commentColor
-            }
-            ctx.setFillColor(color)
-            ctx.fill(rect)
-        }
-        renderedImage = ctx.makeImage()
-        needsDisplay = true
-    }
-
-    private var minimapLayout: EditorMinimap.Layout {
-        EditorMinimap.Layout(renderedLines: renderedLines, bounds: bounds.size)
-    }
-
-    override func draw(_ dirtyRect: NSRect) {
-        let dark = isDark
-        EditorDesignPalette.editorBackground(dark: dark).color.setFill()
-        dirtyRect.fill()
-
-        EditorDesignPalette.separator(dark: dark).color.setFill()
-        NSRect(x: 0, y: 0, width: 1, height: bounds.height).fill()
-
-        let layout = minimapLayout
-        if let image = renderedImage, let ctx = NSGraphicsContext.current?.cgContext {
-            ctx.saveGState()
-            ctx.interpolationQuality = .low
-            let target = CGRect(x: 0, y: 0, width: bounds.width, height: layout.contentHeight)
-            ctx.translateBy(x: 0, y: target.maxY)
-            ctx.scaleBy(x: 1, y: -1)
-            ctx.draw(image, in: CGRect(x: 0, y: 0, width: target.width, height: target.height))
-            ctx.restoreGState()
-        }
-
-        for mark in diagnostics {
-            guard let rect = layout.diagnosticRect(line: mark.line) else { continue }
-            (mark.isError ? EditorDesignPalette.error(dark: dark).color : EditorDesignPalette.warning(dark: dark).color).withAlphaComponent(0.85).setFill()
-            rect.fill()
-        }
-
-        guard let scroll = scrollView, let doc = scroll.documentView else { return }
-        let sliderRect = layout.sliderRect(documentHeight: doc.bounds.height, visible: scroll.documentVisibleRect)
-        EditorDesignPalette.accent(dark: dark).color.withAlphaComponent(dark ? 0.18 : 0.12).setFill()
-        NSBezierPath(roundedRect: sliderRect, xRadius: 3, yRadius: 3).fill()
-        EditorDesignPalette.accent(dark: dark).color.withAlphaComponent(dark ? 0.36 : 0.28).setStroke()
-        let border = NSBezierPath(roundedRect: sliderRect.insetBy(dx: 0.5, dy: 0.5), xRadius: 3, yRadius: 3)
-        border.lineWidth = 1
-        border.stroke()
-    }
-
-    private func scrollTo(point: NSPoint) {
-        guard let scroll = scrollView, let doc = scroll.documentView else { return }
-        let targetY = minimapLayout.scrollOffset(pointY: point.y, documentHeight: doc.bounds.height,
-                                                 visibleHeight: scroll.documentVisibleRect.height)
-        doc.scroll(NSPoint(x: 0, y: targetY))
-        needsDisplay = true
-    }
-
-    override func mouseDown(with event: NSEvent) {
-        dragging = true
-        scrollTo(point: convert(event.locationInWindow, from: nil))
-    }
-
-    override func mouseDragged(with event: NSEvent) {
-        guard dragging else { return }
-        scrollTo(point: convert(event.locationInWindow, from: nil))
-    }
-
-    override func mouseUp(with event: NSEvent) {
-        dragging = false
-    }
-}
-
 final class LoomCodeTextView: NSTextView {
     var usesLoomCompletions = true
     var completionProvider: ((String, Int) -> (NSRange, [LoomCompletionItem]))?
     var completionData: (() -> LoomCompletionData?)?
     var signatureProvider: ((String, Int) -> LoomSignatureHelp?)?
     var docProvider: ((String, Int) -> (NSRange, LoomDocEntry)?)?
-    var themeProvider: (() -> LoomTheme)?
-    var imageResolver: ((String) -> NSImage?)?
     var onSave: (() -> Void)?
-    var onFormat: (() -> Void)?
-    var onToggleLibrary: (() -> Void)?
-    var onJumpToRange: ((NSRange) -> Void)?
-    var onJumpToDoc: ((LoomDocEntry) -> Void)?
-    var onKeyCommand: ((NSEvent) -> Bool)?
     weak var fallbackUndo: UndoManager?
     let popup = CompletionPopup()
     let docPopover = DocPopover()
@@ -321,11 +132,6 @@ final class LoomCodeTextView: NSTextView {
         needsDisplay = true
     }
 
-    func refreshInlineImagePreviews() {
-        imagePreviewCache.removeAll()
-        needsDisplay = true
-    }
-
     @available(macOS 10.14, *)
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
@@ -438,7 +244,7 @@ final class LoomCodeTextView: NSTextView {
         let visibleGlyphs = lm.glyphRange(forBoundingRect: dirtyRect, in: tc)
         guard visibleGlyphs.length > 0 else { return }
         let visibleChars = lm.characterRange(forGlyphRange: visibleGlyphs, actualGlyphRange: nil)
-        let theme = themeProvider?() ?? (dark ? .dark : .light)
+        let theme = dark ? LoomTheme.dark : .light
 
         var diagnosticsByLine: [Int: CodeDiagnosticMark] = [:]
         if !popup.isVisible {
@@ -539,11 +345,7 @@ final class LoomCodeTextView: NSTextView {
         let name = rawName.hasPrefix("sf:") ? String(rawName.dropFirst(3)) : rawName
         if let cached = imagePreviewCache[name] { return cached }
         var resolved: NSImage?
-        if let custom = imageResolver?(rawName) ?? imageResolver?(name) {
-            resolved = custom
-        } else if let themeImg = themeProvider?().images?(name) {
-            resolved = NSImage(cgImage: themeImg, size: NSSize(width: themeImg.width, height: themeImg.height))
-        } else if #available(macOS 11.0, *), !name.isEmpty,
+        if #available(macOS 11.0, *), !name.isEmpty,
                   name.utf8.allSatisfy({ ($0 >= 97 && $0 <= 122) || ($0 >= 48 && $0 <= 57) || $0 == 46 }),
                   let sym = NSImage(systemSymbolName: name, accessibilityDescription: nil) {
             let config = NSImage.SymbolConfiguration(pointSize: 11, weight: .medium)
@@ -676,16 +478,15 @@ final class LoomCodeTextView: NSTextView {
         for mark in diagnosticMarks where NSLocationInRange(offset, mark.range) {
             let title = mark.isError ? "Compile Error" : "Compiler Warning"
             let sig = "Line \(mark.line), Column \(mark.column)"
-            let hint = mark.hasQuickFix ? "A quick fix is available in the Diagnostics panel." : nil
             let entry = LoomDocEntry(name: title, qualifiedName: title, category: "Diagnostics", kind: .keyword,
-                                     signature: sig, summary: mark.message, detail: mark.message, example: hint)
+                                     signature: sig, summary: mark.message, detail: mark.message)
             return (mark.range, entry)
         }
         return nil
     }
 
     private func previewAttachment(for doc: LoomDocEntry, range: NSRange) -> DocPreviewAttachment? {
-        let theme = themeProvider?() ?? (isDarkAppearance ? .dark : .light)
+        let theme = isDarkAppearance ? LoomTheme.dark : .light
         if doc.kind == .token, let cg = theme.colors[doc.name] {
             let lightHex = LoomTheme.light.colors[doc.name].map(EditorDesign.hexString)
             let darkHex = LoomTheme.dark.colors[doc.name].map(EditorDesign.hexString)
@@ -728,15 +529,11 @@ final class LoomCodeTextView: NSTextView {
 
     @discardableResult
     func jumpAt(offset: Int) -> Bool {
-        guard let (_, doc) = docProvider?(string, offset) else { return false }
-        popup.hide()
-        docPopover.hide()
-        signaturePopover.hide()
-        if case let .document(declRange)? = doc.sourceLocation {
-            onJumpToRange?(declRange)
-            return true
-        }
-        onJumpToDoc?(doc)
+        guard let (_, doc) = docProvider?(string, offset), case let .document(declaration)? = doc.sourceLocation else { return false }
+        hidePopovers()
+        setSelectedRange(declaration)
+        scrollRangeToVisible(declaration)
+        showFindIndicator(for: declaration)
         return true
     }
 
@@ -797,8 +594,8 @@ final class LoomCodeTextView: NSTextView {
         popup.show(items: Array(items.prefix(300)), range: range, partial: partial, anchor: anchor, parent: window)
     }
 
-    func refreshSignatureHelp(forceShow: Bool = false, resolving resolve: ((String, Int) -> LoomSignatureHelp?)? = nil) {
-        guard let provider = resolve ?? signatureProvider, let window = window else {
+    func refreshSignatureHelp(forceShow: Bool = false) {
+        guard let provider = signatureProvider, let window = window else {
             signaturePopover.hide()
             return
         }
@@ -876,20 +673,6 @@ final class LoomCodeTextView: NSTextView {
         }
     }
 
-    func type(_ text: String) {
-        for character in text {
-            if character == "\n" {
-                pressReturn()
-            } else {
-                insertText(String(character), replacementRange: NSRange(location: NSNotFound, length: 0))
-            }
-        }
-    }
-
-    func pressReturn() {
-        doCommand(by: #selector(insertNewline(_:)))
-    }
-
     override func doCommand(by selector: Selector) {
         if popup.isVisible {
             switch selector {
@@ -956,10 +739,7 @@ final class LoomCodeTextView: NSTextView {
         let key = event.charactersIgnoringModifiers ?? ""
         if flags == .command && key == "s" { return onSave?() ?? () }
         if flags == .command && key == "/" { return toggleComment() }
-        if flags == [.command, .shift] && key.lowercased() == "l" { return onToggleLibrary?() ?? () }
-        if flags == .control && key == "i" { return onFormat?() ?? () }
         if flags == .control && key == " " { return refreshCompletion(force: true) }
-        if onKeyCommand?(event) == true { return }
         super.keyDown(with: event)
     }
 
@@ -1324,10 +1104,9 @@ public final class LoomCodeEditorView: NSView, NSTextViewDelegate, NSTextStorage
         let range = repaint.range
         guard range.length > 0 else { return }
         let dark = codeView.isDarkAppearance
-        let palette = EditorPalette.current(dark: dark)
         storage.beginEditing()
         storage.removeAttribute(LoomCodeTextView.ignoredBracket, range: range)
-        storage.addAttributes([.foregroundColor: palette.text, .font: LoomCodeTextView.codeFont(), .paragraphStyle: LoomCodeTextView.codeParagraphStyle()], range: range)
+        storage.addAttributes([.foregroundColor: EditorDesign.color(CodeColors.text(dark: dark)), .font: LoomCodeTextView.codeFont(), .paragraphStyle: LoomCodeTextView.codeParagraphStyle()], range: range)
         for token in repaint.tokens where NSMaxRange(token.range) <= range.length {
             let span = NSRange(location: range.location + token.range.location, length: token.range.length)
             storage.addAttribute(.foregroundColor, value: Self.color(token.kind, dark: dark), range: span)

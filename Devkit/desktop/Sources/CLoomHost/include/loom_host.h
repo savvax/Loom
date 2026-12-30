@@ -625,7 +625,10 @@ typedef struct { uint32_t rows, count, id, tint, stamp; } LoomKeptPicture;
 LoomKeptPicture loom_host_page_kept_picture(uint64_t handle, uint32_t index);
 void loom_host_page_begin_at(double time);
 void loom_host_page_part(uint32_t part, uint32_t holds);
-bool loom_host_page_public_picture(uint64_t handle, float width, float height, float scale, float x, float y);
+bool loom_host_page_element_picture(uint64_t handle, uint64_t element, float width, float height, float scale, float x, float y);
+static inline bool loom_host_page_public_picture(uint64_t handle, float width, float height, float scale, float x, float y) {
+    return loom_host_page_element_picture(handle, 0, width, height, scale, x, y);
+}
 bool loom_host_page_place(uint64_t handle, float width, float height, float scale, float x, float y, float zoom, double opacity, bool is_flat, uint32_t background);
 void loom_host_page_child_ready(uint64_t owner, uint64_t occurrence);
 size_t loom_host_word_specks(double time, double x, double y, double w, double h, double births, uint64_t stream, double from, double until, LoomSeconds output);

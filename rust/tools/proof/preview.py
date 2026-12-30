@@ -51,10 +51,9 @@ def build():
     (out / "ui.swift").write_text((here / "ui_stub.swift").read_text() + (sources / "LoomUI/Portable/ElementDiff.swift").read_text())
     subprocess.run([*common, "-emit-module", "-emit-module-path", modules / "LoomUI.swiftmodule", "-module-name", "LoomUI", "-I", modules,
                     "-c", out / "ui.swift", "-o", modules / "ui.o"], check=True)
-    # Value.literal of DemoReplay.swift, as the repository has it, without the file around it.
-    replay = (portable / "DemoReplay.swift").read_text().split("\n")
-    start = next(i for i, line in enumerate(replay) if line.startswith("extension Value {"))
-    (out / "slices.swift").write_text("import Foundation\nimport LoomCore\n" + "\n".join(replay[start:]) + "\n")
+    # Value.literal of EditorWindowPortable.swift, as the repository has it, without the file around it.
+    window = (portable / "EditorWindowPortable.swift").read_text()
+    (out / "slices.swift").write_text(window[:window.index("public enum EditorDesignPalette")])
     (out / "main.swift").write_text((here / "driver.swift").read_text())
     graphics = ["-Xfrontend", "-import-module", "-Xfrontend", "CoreGraphics"] if sys.platform == "darwin" else []
     subprocess.run([swiftc, *graphics, *swift_bridge.include(target), "-O", "-package-name", "loom", "-suppress-warnings", "-module-cache-path", out / "cache", "-I", modules, out / "main.swift", out / "slices.swift", here / "scenario_stub.swift",

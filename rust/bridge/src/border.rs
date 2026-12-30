@@ -8286,12 +8286,6 @@ control_calls! {
 }
 
 use crate::code_editor as code;
-use loom_code_editor::preview as stage;
-
-control_calls! {
-    fn loom_code_stage(canvas:stage::Canvas) -> stage::StageLayout = Default::default(), stage::StageLayout::new(&canvas);
-}
-
 use loom_code_editor::sheet::{SheetCell, SheetGrid};
 
 numbers!(SheetCell);
@@ -8300,7 +8294,7 @@ control_calls! {
     fn loom_code_sheet(cells:*mut SheetCell,count:usize) -> SheetGrid = Default::default(),
         lend_written(cells, count, |cells| cells.and_then(SheetGrid::layout).unwrap_or_default());
     fn loom_code_sheet_fits(width:f64,height:f64,scale:f64,used:i64) -> bool = false,
-        SheetGrid::fits(stage::Size::new(width, height), scale, used);
+        SheetGrid::fits(loom_code_editor::Size::new(width, height), scale, used);
 }
 
 numbers!(code::Span code::Piece code::Frame code::MapBar);

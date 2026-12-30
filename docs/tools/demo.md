@@ -1,41 +1,37 @@
-# Loom Demo tools
+# Loom Demo gallery
 
-The Demo pages in [TelegramMessenger/Loom-demo](https://github.com/TelegramMessenger/Loom-demo), a working page for every developer pane (properties, state, events, tree, journal, profile, preview settings, accessibility, store, sources, timers, bytecode, diagnostics, snapshots, record and replay, agent console). Read it to learn a pane by trying it, or to open the gallery from a host. The pages of examples are listed in [editor.md](editor.md#demo-gallery).
+The example pages of [TelegramMessenger/Loom-demo](https://github.com/TelegramMessenger/Loom-demo) and how a host opens one. The catalog code lives in `Sources/LoomTools/Gallery/`; a host shows a page in the preview of its developer screen ([editor.md](editor.md)), normally in Debug builds only.
 
 ```swift
-LoomEditorView.openDemo = {
-    LoomDemoCatalog.shared.load { demos in
-        if let page = demos.engine.first(where: { $0.id == "state" }) {
-            LoomEditorWindow.present(LoomGallery.configuration(page, context: context, prelude: prelude, completion: LoomCompletionData()))
-        }
+LoomDemoCatalog.shared.load { demos in
+    if let page = demos.engine.first(where: { $0.id == "state" }) {
+        preview.configure(LoomGallery.configuration(page, context: context, prelude: prelude, completion: LoomCompletionData()))
     }
 }
 ```
 
-The catalog code lives in `Sources/LoomTools/Gallery/`; a host opens them from its developer screen, normally in Debug builds only. Setting `LoomEditorView.openDemo` also shows a **Demo** button in the editor's top bar. The preview toolbar has **Inspect**, width, theme, a tool picker, and **Reset state**. The picker displays the current pane’s name.
+## Pages
 
-| Pane | Demo page | Try it |
-|---|---|---|
-| Properties | Properties | Turn on Inspect and click the colored card. Check its frame and style, and look for the corresponding source selection. |
-| State | State | Click Increment, then edit `count` in the pane. Toggle the binding from either the pane or the preview. |
-| Events | Events | Click Increment or Clear count to watch the emitted event and arguments. |
-| Element tree | Element tree | Expand the tree and select a node. Toggle the details to see a conditional child appear. |
-| Journal | Journal | Click Increment and follow the ordered runtime state and event records. |
-| Profile | Profile | Click **Measure preview** to profile 500 lazy rows in a separate session. |
-| Preview settings | Preview settings | Use the toolbar for Day and Night. Choose a locale, switch RTL, and compare 1× and 2×. **Keys** shows localization keys, **Bounds** outlines rendered elements, and **Perf** shows the display-frame interval, latest update time and layer count plus the main-thread instructions for a sampled forced render. |
-| Accessibility | Accessibility | Read the native AX hierarchy and click the star to see its label change. |
-| Live store | Live store | Click **Write to store**, then set `tools.count` to a JSON number in the pane. The preview updates through `store.watch`. |
-| Sources & network | Sources & network | Change the clock interval and watch the source arguments and last slot value. On host data pages the pane also displays the host’s read limits. |
-| Timers & async | Timers & async | Schedule a timer and start an await. The pane shows pending work and can cancel it. |
-| Bytecode | Bytecode | Read the expression and action instructions and export or open a `.loomb` file. Reopening the pane reuses the rendered disassembly until the editor compiles another document. |
-| Diagnostics | Diagnostics | Select the fixed-frame padding warning and click **Apply quick fix** to replace padding with margin. A uniquely matched single-character view or modifier typo also offers a fix. |
-| Snapshots | Snapshots | Capture the card, use that capture as the golden, and change its color. Capture again and compare. Goldens can also be loaded from PNG. |
-| Record & replay | Record & replay | Record two increments, stop, and replay. **Export test** writes a `.test.loom` next to the matching `.loom` document. Run it with `loomc test`. |
-| Agent console | Agent console | Run `loom_docs` with `{}` to list topics, then try `{"topic":"language"}`. **Use source** fills in the current editor source for commands such as `loom_check`. |
+The demo pages ([TelegramMessenger/Loom-demo](https://github.com/TelegramMessenger/Loom-demo), loaded by `LoomDemoCatalog`) are a set of documents in sections with live examples of everything the engine does. Each section has a title, a one-line note and a working example. Pages:
 
-The locale control uses the host’s translations where available. RTL sets native layout direction and the example switches its leading and trailing content explicitly. Other Loom documents can adapt their content with a `loomDemoRTL` Boolean state slot. The raster-scale control changes the preview’s layout and raster scale and the pixel dimensions of snapshots.
+- **Layout:** stacks, Grid, LazyGrid with grow/shrink reflow, List with sticky headers and swipe actions, horizontal ScrollView, Pager, Wrap, ViewThatFits.
+- **Text:** fonts, spans and links, markdown, spoilers, custom emoji, Quote and CodeBlock, selection, the counter, TextField, SearchField, CodeField, RichInputRow.
+- **Controls:** Button states, Toggle/Switch/Checkbox/Radio, Slider (plain, the `lineWidth:` knob slider, vertical), StepSlider, Segments, DatePicker, TimePicker, ColorPicker, `ui.menu`, `onMenu`, inline `Menu`, tooltips, keyboard focus.
+- **Visuals:** shapes, Path and Svg, gradients (linear, radial, wallpaper, shimmer), shadows, animated blur, glass and glassGroup, backdrop blur and materials, particles, replicate and spoiler dust, shaders and MetalView, PieChart and Path/Rect charts.
+- **Motion:** transitions (fade, pop, slide, bounce, grow|shrink), spring curves, a 3D flip, keyframes with restart and scrub, matchedGeometry, reveal and content transitions.
+- **Media:** symbol and theme images, crossfade, content modes, Svg, Lottie, stickers, custom emoji, hosted video with `aboveNatives`.
+- **Loom2D** and **Loom2D + native views:** a physics scene (drag, joints with a motor, collisions, shake, confetti), and bodies resting on a native text field and switch, drawn over or under them.
+- **Loom3D** and **Loom3D + native views:** meshes, voxels, lights, shadows, PBR, spin and move, picking; and a `Panel3D` of real controls in the scene with a native field over it. A view hosts one Physics world and one Metal scene, so each combination is its own page.
+- **Games**: six small original games with keyboard and mouse controls, a score and a restart, and the Message Finder; click the game first so it gets the keys. 2D: Shard Breaker (brick breaker, `p2d.body` keeps the comet's speed), Lantern Leap (platformer: `p2d.raycast` ground check, a kinematic mover, sensor lanterns), Comet Sweep (top-down shooter: spawned bodies, `bullet: true`, `p2d.burst` sparks). 3D: Grotto Tilt (tilt maze: `g3d.gravity`, sensor pits, follow camera), Slab Stacker (stacking with real 3D physics, `on collide3d` with the ground ends the round), Canyon Glide (fly-through: `on tick` flight, follow camera, streamed gates, `g3d.hit` spires).
+- **Loom2D** capability pages: joints and motors (a motorised revolute rotor, a rope chain, a revolute bridge, a prismatic lift, a weld), picking and hit tests (`p2d.pointQuery` on click, a `p2d.raycast` laser on drag with the hit point and normal), and a stress page (up to 2400 bodies with an fps readout from `time.frame()`).
+- **Loom3D** capability pages: lighting and shadows (sun azimuth and elevation, orbiting point lights, ambient and fog), materials (a PBR roughness × metalness grid, unlit vs lambert vs PBR), joints and motors (hinge motor, slider lift, ball-joint chain, spring, fixed), picking and hit tests (`on tap3d` pins, `g3d.raycast` normals, `g3d.hit` overlaps), camera controls (perspective, ortho and follow cameras built from state) and a stress page (up to 2000 rigid bodies or 10000 instanced spinning nodes, fps readout).
+- **Native + 2D**: native sliders, switches, a text field and buttons drive gravity, wind, colour, a motor and the clock live; balls bounce off the frames of a real text field, switch and button, and a slider moves the field while its static body follows.
+- **Native + 3D**: a 3D object viewer beside a native settings form (shape, PBR material, orbit and zoom camera, lights, shadows); liquid glass, a backdrop-blurred HUD and native controls over a live scene; native text and tappable emoji on `Panel3D` layers and texture panels.
+- **State and logic:** state and bindings, functions and lambdas, list actions, `emit` (see `LoomPreviewPane.events`), `l10n` and `plural`, theme tokens and light/dark pairs, accessibility.
+- **Also in Basics:** Charts, Storage, Loom Language, Async & Await, JSON, dates and types, and Parallel work and messages (a scoped runtime at user trust); further sections cover **Game core** and **Audio**, and Loom2D and Loom3D add soft bodies, ropes and cloth, fluids, a joints playground, fields and buoyancy, animated and glTF models, a character controller, vehicles and ragdolls, and flight.
+- **Message Finder:** a courier fetches the best match for a search over messages the host supplies, through the library the host profile's tooling names (`tooling.galleryMessages`, with `messages.recent` and `messages.search`; `inbox` by default). The host implements those functions.
 
-Capture includes the Loom preview’s rendered layers and its visible AppKit controls, such as text fields. Compare and Save PNG use the captured image. The comparison skips pixel blocks that already match and reports the number of differing pixels and the largest channel difference. GPU-only and hosted surfaces may need a window capture. Recordings capture identified taps, scrolling, supported keys, and edits to identified nonsecure bound fields. They replay the interaction sequence from its recorded state and scroll offsets. The generated test sets absolute starting offsets before replaying relative scroll gestures. Consecutive scrolls in the same direction can be grouped, while a reversal stays separate so each direction reaches the correct offset at a scroll boundary. Timing-dependent workflows may need explicit scenario data and `advance()` in the exported test.
+Gallery documents compile with app trust and the host's libraries. In a host they get the host's media and image sources, so Lottie, stickers and custom emoji are real; headless runs draw stubs.
 
 ## Catalog refresh
 
@@ -46,6 +42,4 @@ If the commit lookup is unavailable, the browser uses the regular branch downloa
 ## Rules and pitfalls
 
 - Gallery documents compile at app trust with the host's libraries; an example that works there may need grants or a higher trust than a plugin gets ([security.md](../security.md)).
-- Snapshot comparison covers Loom layers only; GPU surfaces and hosted media need a window capture.
-- Recordings capture only elements with an `.id`, and never secure fields. Timed flows need scenario data and `advance()` in the exported test.
 - A page that is not warm stops its sources, timers and awaits; state that depends on a running source restarts when you return.

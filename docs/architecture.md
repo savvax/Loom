@@ -54,7 +54,7 @@ A host that ships compiled documents separately from its app, such as a screen-u
 | `LoomUI` | `LoomView`, the renderer of macOS, the text system, themes, images, native controls, accessibility, `LoomSections`. |
 | `LoomRenderer` | Draws documents and views through the C display list of `CLoomHost`, on Linux and Windows and in LoomDesktop on the Mac (`Sources/LoomUI/Renderer`). `LoomUI` does not depend on it. A program gives it one `LoomRenderWindow` per window. |
 | `LoomNavigation` | `LoomNavigationController`, a generic stack of screens over `LoomNavigationStage`. |
-| `LoomTools` | The editor, the Demo gallery, developer commands and the `loom_*` agent tools. |
+| `LoomTools` | The code view, the preview pane, the Demo gallery, developer commands and the `loom_*` agent tools. |
 | `LoomCommandLine`, `loomc` | The command line ([tools/cli.md](tools/cli.md)). |
 | `LoomLanguageServer` | Passes the command and host profile to the Rust [language server](tools/lsp.md) and fuzz runner. Only command line programs link this target. |
 | `Loom2D`, `LoomDeformables` | 2D rigid bodies and deformable bodies for `Physics { }` ([physics.md](physics.md), [loom2d.md](loom2d.md)). |

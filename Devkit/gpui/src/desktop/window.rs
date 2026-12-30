@@ -853,10 +853,10 @@ pub fn loom_host_page_place(handle: u64, width: f32, height: f32, scale: f32, x:
 
 #[cfg(feature = "desktop")]
 #[ffi_export]
-pub fn loom_host_page_public_picture(handle: u64, width: f32, height: f32, scale: f32, x: f32, y: f32) -> bool {
+pub fn loom_host_page_element_picture(handle: u64, element: u64, width: f32, height: f32, scale: f32, x: f32, y: f32) -> bool {
     let surface = stage::runtime_render::Surface { width, height, scale, effects: false };
     let placement = stage::runtime_render::Placing { x, y, zoom: 1., opacity: 1., is_flat: true, background: 0 };
-    RUST_PAGE.with_borrow(|pages| pages.public_picture(handle, surface, placement).unwrap_or(false))
+    RUST_PAGE.with_borrow(|pages| pages.public_picture(handle, element, surface, placement).unwrap_or(false))
 }
 
 #[ffi_export]
@@ -1068,7 +1068,7 @@ fn restage_at(window: &mut Window, cx: &mut App, prepared: Option<f64>) {
         return window.refresh();
     }
     if prepared.is_some() && contact::flight::FLIGHT.get().is_some() && !private_scene {
-        let steps = Some(Rc::new(stage::Steps::continuing(&scene, shown.steps.as_deref(), shown.scale, cx)));
+        let steps = Some(Rc::new(stage::Steps::new(&scene, shown.scale, cx)));
         NEXT.set(Some(Shown { scene, source, steps, ..shown }));
         return;
     }
@@ -1136,7 +1136,7 @@ fn turn_scene(window: &mut Window, cx: &mut App) {
         return restage(window, cx);
     };
     let Some(scene) = stage::turn_parts(&shown.scene, time, cx, window) else { return restage(window, cx) };
-    let steps = (!scene.handing_over()).then(|| shown.steps.clone().filter(|steps| !steps.is_whole()).unwrap_or_else(|| Rc::new(stage::Steps::continuing(&shown.scene, shown.steps.as_deref(), shown.scale, cx))));
+    let steps = (!scene.handing_over()).then(|| shown.steps.clone().filter(|steps| !steps.is_whole()).unwrap_or_else(|| Rc::new(stage::Steps::new(&shown.scene, shown.scale, cx))));
     cx.notify(shown.view);
     NEXT.set(Some(Shown { scene, steps, ..shown }));
 }

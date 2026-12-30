@@ -309,11 +309,11 @@ final class LoomPlainSurface: LoomViewSurface {
     let session: LoomLayoutSession
     var inputCaptureHint: String?
     var nativeControls: Set<NodeKind> = []
-    private let measurer = LoomLabelMeasurer()
+    private let measurer = TextSystem(theme: .light)
 
-    var measuresControls: LoomNativeControlMeasure? { get { measurer.measuresControls } set { measurer.measuresControls = newValue } }
+    var measuresControls: LoomNativeControlMeasure? { get { measurer.measureNativeControl } set { measurer.measureNativeControl = newValue } }
 
-    var measuresMedia: LoomNativeControlMeasure? { get { measurer.measuresMedia } set { measurer.measuresMedia = newValue } }
+    var measuresMedia: LoomNativeControlMeasure? { get { measurer.measureMedia } set { measurer.measureMedia = newValue } }
 
     init(_ request: LoomViewSurfaceRequest) {
         session = LoomLayoutSession(document: request.document, state: request.state, measurer: measurer, environment: request.environment,
@@ -322,7 +322,9 @@ final class LoomPlainSurface: LoomViewSurface {
     }
 
     func wear(_ theme: LoomTheme) {
+        let refonts = !measurer.theme.sameFonts(theme)
         measurer.theme = theme
+        if refonts { measurer.reset() }
         session.runtime.root.invalidateSubtreeLayout()
     }
 }

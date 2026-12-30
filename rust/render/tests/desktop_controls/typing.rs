@@ -4,7 +4,7 @@ use loom_runtime::{
     controls::{
         batch::Input as Touch,
         input_keys::{System, code},
-        typing::{Press, Rows, Segmented, Typed},
+        typing::{Outcome, Press, Rows, Segmented, Typed},
     },
     identity::InstanceId,
     model::Frame,
@@ -17,12 +17,17 @@ fn letters(text: &str) -> Vec<usize> {
 
 impl Screen {
     pub fn typed(&mut self, input: Typed<'_>) {
+        self.outcome(input);
+    }
+
+    pub fn outcome<'a>(&mut self, input: Typed<'a>) -> Outcome<'a> {
         if !self.calls.is_empty() {
             self.settle();
         }
         let rules = Segmented { clusters: letters, words: letters };
-        self.page.type_into(input, &rules, &Rows::default(), System::Linux, self.surface, &mut Host).unwrap();
+        let outcome = self.page.type_into(input, &rules, &Rows::default(), System::Linux, self.surface, &mut Host).unwrap();
         self.hear();
+        outcome
     }
 
     pub fn enter(&mut self, text: &str) {

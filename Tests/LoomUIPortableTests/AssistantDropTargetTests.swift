@@ -187,6 +187,5 @@ final class AssistantDropTargetTests: XCTestCase {
         XCTAssertTrue(make(.zero, other).hostWindow === other)
         XCTAssertNil(make(.zero, other).highlightRectInScreen)
         XCTAssertNil(target("b").highlightRectInScreen)
-        XCTAssertNil(Provider("c").assistantDefaultContextTarget())
     }
 }

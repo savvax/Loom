@@ -131,3 +131,38 @@ pub(super) fn compute((set, i): &(wgpu::QuerySet, u32)) -> wgpu::ComputePassTime
         end_of_pass_write_index: Some(*i + 1),
     }
 }
+
+pub(super) fn texture_bytes(texture: &wgpu::Texture) -> u64 {
+    let bpp = texture.format().block_copy_size(None).unwrap_or(4);
+    u64::from(texture.width()) * u64::from(texture.height()) * u64::from(texture.sample_count()) * u64::from(bpp)
+}
+
+pub fn memory(surface: &super::SurfaceRenderer) -> Option<Vec<(&'static str, u64)>> {
+    let renderer = surface.core()?;
+    let size = surface.viewport_size();
+    let frame_bytes = size.width.0 as u64 * size.height.0 as u64 * 4;
+    let atlas = renderer.atlas.memory_stats();
+    let staging = &renderer.staging_pool;
+    let (images, expired) = renderer.effects.lab_images();
+    let mut values = vec![
+        ("atlas_glyph_vector", (atlas.total_bytes() - atlas.image_bytes) as u64),
+        ("atlas_image", atlas.image_bytes as u64),
+        ("atlas_spare", renderer.atlas.spare_bytes() as u64),
+        ("atlas_peak", atlas.peak_bytes as u64),
+        ("atlas_staging_cpu", renderer.atlas.staging_buffer_bytes() as u64),
+        ("staging", staging.ready_bytes + staging.in_flight_bytes.load(std::sync::atomic::Ordering::Relaxed)),
+        ("instances", renderer.instance_data_capacity),
+        ("frame_single", frame_bytes),
+        ("kept_frame", if renderer.kept_frame.is_some() { frame_bytes } else { 0 }),
+        ("depth", renderer.depth_texture.as_ref().map_or(0, |d| texture_bytes(&d.texture))),
+        ("effects", renderer.effects.pool.bytes()),
+        ("effect_images", images),
+        ("effect_images_expired", expired),
+        ("group_last_frame", renderer.group_targets.pool.last_frame_bytes()),
+    ];
+    if let Some(report) = renderer.resources.device.generate_allocator_report() {
+        values.push(("device_allocated", report.total_allocated_bytes));
+        values.push(("device_reserved", report.total_reserved_bytes));
+    }
+    Some(values)
+}

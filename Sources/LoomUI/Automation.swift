@@ -72,10 +72,6 @@ extension LoomView {
         return AutomationActionPolicy.pinShift(shifts)
     }
 
-    @_spi(LoomTools) public func developerTapTarget(at point: CGPoint) -> Element? {
-        hit(runtime.root, point) { !($0.style.id.isEmpty || $0.style.secure) && self.isInteractive($0) }?.0
-    }
-
     @_spi(LoomTools) public func automationLayerCount() -> Int {
         func count(_ layer: CALayer) -> Int { (layer.sublayers ?? []).reduce(1) { $0 + count($1) } }
         return count(content)

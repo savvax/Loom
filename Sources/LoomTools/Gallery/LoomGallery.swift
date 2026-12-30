@@ -7,10 +7,8 @@ extension LoomGallery {
         let source = page.isMessageFinder ? messageFinderSource(page.source) : page.source
         var config = LoomEditorConfiguration(title: "Demo · \(page.title)", source: source, context: context, prelude: prelude, completion: completion, initialState: initialState, themes: themes)
         config.trust = .app
-        let tool = toolIDs.first { page.id == "tools-" + $0.0 }?.1 ?? .state
         let fallback = context.localize
-        config.context.localize = { developerString($0, locale: nil) ?? fallback($0) }
-        config.demoTools = LoomDemoTools(initialTool: tool, localized: { developerString($0, locale: $1) })
+        config.context.localize = { $0 == "LoomDemo.Tools.Localized" ? "Welcome to Loom" : fallback($0) }
         if config.themes.isEmpty { config.themes = [("Day", .light), ("Night", .dark)] }
         if page.isMessageFinder {
             config.context.theme = messageFinderTheme(config.context.theme, mask: page.images[messageFinderMaskName])
@@ -31,10 +29,8 @@ extension LoomGallery {
                 return LoomModuleSource(id: path, text: source)
             }
         }
-        config.revertSource = { source }
         return config
     }
-
 
     private static func messageFinderTheme(_ theme: LoomTheme, mask: LoomPixelImage?) -> LoomTheme {
         var result = theme
