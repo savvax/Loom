@@ -5,7 +5,7 @@ Read it when a document plays sound, when you tune voices or spatial audio, or w
 
 Related pages: [Game core](game-core.md) (game loop and pause), [Loom3D](loom3d.md) (the camera as listener), [Security model](security.md) (trust levels).
 
-`LoomAudio` is a SwiftPM target in this package. It plays through `AVAudioEngine` on macOS and through its own mixer on Linux and Windows (see [Linux and Windows](#linux-and-windows)). The code in `Sources/LoomAudio/Portable` uses no Apple framework and is the whole target on Linux and Windows: sessions, voices, music, clips and their cache, and the parsing of `.audio(...)` with its trust limits and volume overrides. The mixer of Linux and Windows is the Rust crate `rust/audio-mixer`, and so are, on every system, the built-in synthesiser and the pan and attenuation of positional voices. `LoomAudioPayload` is the PCM payload format that untrusted audio is decoded into; it depends only on the bounds-checked byte readers of the dependency-free `LoomWireBytes` module. The host installs `LoomAudio` once with `LoomAudio.install()`, next to `Loom2D.install()` and `Loom3D.install()`.
+`LoomAudio` is a SwiftPM target in this package. It plays through `AVAudioEngine` on macOS and through its own mixer on Linux and Windows (see [Linux and Windows](#linux-and-windows)). The code in `Sources/LoomAudio/Portable` uses no Apple framework and is the whole target on Linux and Windows: sessions, voices, music, clips and their cache, and the parsing of `.audio(...)` with its trust limits and volume overrides. The mixer of Linux and Windows is the Rust crate `rust/audio-mixer`, and so are, on every system, the built-in synthesiser and the pan and attenuation of positional voices. `LoomAudioPayload` is the PCM payload format that untrusted audio is decoded into; its container decoders run in the dependency-free Rust crate `rust/audio-payload`, with the Swift target keeping only the public payload value and bridge adapter. The host installs `LoomAudio` once with `LoomAudio.install()`, next to `Loom2D.install()` and `Loom3D.install()`.
 
 ## Syntax
 
@@ -89,7 +89,7 @@ Decoded payload limits (`LoomAudioLimits`): `standard` 32 MiB file, 600 s, 240 M
 
 ## Importing WAVE in a host or decode service
 
-`LoomAudioPayload.decodeWave(_:limits:)` converts one complete little-endian RIFF/WAVE file to planar Float32 without AVFoundation. Use `encoded()` to send the result across the existing TGA1 boundary. For an app-owned sound, `LoomAudioClip(name:wave:limits:)` keeps the decoded samples at their original rate without an intermediate TGA1 buffer:
+`LoomAudioPayload.decodeWave(_:limits:)` asks the Rust audio-payload decoder to convert one complete little-endian RIFF/WAVE file to planar Float32 without AVFoundation. Use `encoded()` to send the result across the existing TGA1 boundary. For an app-owned sound, `LoomAudioClip(name:wave:limits:)` keeps the decoded samples at their original rate without an intermediate TGA1 buffer:
 
 ```swift
 let clip = try LoomAudioClip(name: "bell", wave: fileBytes, limits: .standard)
@@ -104,7 +104,7 @@ This is an explicit import API, not fallback detection in `decode` or `LoomAudio
 
 ## Importing M4A, AAC, CAF, FLAC, MP3, Ogg Vorbis and AIFF
 
-`LoomAudioPayload.decodeFile(_:limits:)` recognises the container by its bytes and decodes a complete file to planar Float32 in Swift, on every platform. `LoomAudioClip(name:file:limits:)` makes a clip of it. WAVE files go through `decodeWave`.
+`LoomAudioPayload.decodeFile(_:limits:)` recognises the container by its bytes and decodes a complete file to planar Float32 in Rust, on every platform. `LoomAudioClip(name:file:limits:)` makes a clip of it. WAVE files go through `decodeWave`.
 
 | Container | Contents |
 |---|---|

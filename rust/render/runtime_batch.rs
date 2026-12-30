@@ -103,11 +103,17 @@ fn plain_layers(
     };
     let layers = range.slice(&display.layers).ok_or(Error::Index)?;
     batch.spend(layers.len())?;
+    let mut cuts = if batch.hosted_depth == 0 {
+        host::navigation::boundaries(layout, display.layers.iter().map(|layer| layer.element))
+    } else { Default::default() };
     let mut cursor = 0;
     while cursor < layers.len() {
         stage(|s| {
             while let Some(layer) = layers.get(cursor) {
                 let i = range.start as usize + cursor;
+                while cuts.front().is_some_and(|(at, _)| *at <= i) {
+                    s.navigation.marks.push((s.frame.items.len(), cuts.pop_front().unwrap().1));
+                }
                 let ops = display.ops(i);
                 let alpha = layer.opacity.clamp(0., 1.) * parent_alpha;
                 if alpha > 0. && frame.has_hosted_content(layer.instance) {

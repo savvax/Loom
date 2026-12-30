@@ -4,7 +4,28 @@ pub(super) struct Watch {
     pub instance: u32,
     pub property: usize,
     pub action: ActionId,
-    pub dependency: Option<SlotId>,
+    pub selection: Option<SlotId>,
+}
+
+pub(super) fn selection(doc: &Document<'_>, value: PropertyValue) -> Option<SlotId> {
+    use crate::document::Instruction::*;
+    let PropertyValue::Expression(expression) = value else { return None };
+    let code = doc.program.expressions.get(expression.0 as usize)?.slice(&doc.program.instructions)?;
+    let compared = |end: usize| {
+        let (test, operands) = code.get(..end)?.split_last()?;
+        let (slot, key) = match (test, operands) {
+            (Binary(5 | 6) | Call(11, 2), [Slot(slot), key @ ..]) => (slot, key),
+            (Binary(5 | 6), [key @ .., Slot(slot)]) => (slot, key),
+            _ => return None,
+        };
+        matches!(key, [Local(_)] | [Local(_), Field(_)]).then_some(*slot)
+    };
+    let whole = code.len() - usize::from(matches!(code.last(), Some(Unary(0))));
+    compared(whole).or_else(|| {
+        let condition = (3..=4).find(|&at| matches!(code.get(at), Some(JumpIfFalse(_))))?;
+        let is_choice = !code[condition + 1..].iter().any(|i| matches!(i, Slot(_) | Apply(..) | Each(..) | Host(..)));
+        compared(condition).filter(|_| is_choice)
+    })
 }
 
 pub(super) type Prior = HashMap<(InstanceId, usize), Value>;
@@ -377,8 +398,11 @@ impl Turn<'_, '_> {
             return Ok(());
         }
         let mut prior = previous.observed();
+        let mut from = 0;
         for pass in 0..8 {
             let mut batch = Vec::new();
+            let written = &self.state.written[from..];
+            let is_written = |slot: &SlotId| written.is_empty() || written.contains(slot);
             for watch in &self.state.watches {
                 self.budget.charge(1)?;
                 let i = &self.state.instances[watch.instance as usize];
@@ -400,15 +424,16 @@ impl Turn<'_, '_> {
                     if let Some(changes) = &mut self.state.deferred_changes {
                         changes.insert(key, old);
                     } else {
-                        batch.push((watch.dependency, watch.instance, watch.action, new, old));
+                        let selection = watch.selection.filter(is_written);
+                        batch.push((selection, watch.instance, watch.action, new, old));
                     }
                 }
             }
             if batch.is_empty() {
                 break;
             }
-            batch.sort_by_key(|(s, ..)| s.map(|s| s.0));
-            let written = self.state.written.len();
+            batch.sort_by_key(|(selection, ..)| selection.map(|slot| slot.0));
+            from = self.state.written.len();
             for (_, index, action, new, old) in batch {
                 let instance = &self.state.instances[index as usize];
                 self.target = Some(instance.identity);
@@ -425,7 +450,7 @@ impl Turn<'_, '_> {
                 let subscriptions = std::mem::take(&mut self.state.subscriptions);
                 self.sources(None, 0, false, Some((&subscriptions, None)))?;
             }
-            if self.trust == Trust::App && self.update_tree(written) {
+            if self.trust == Trust::App && self.update_tree(from) {
                 break;
             }
             prior = self.state.observed();

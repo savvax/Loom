@@ -15,36 +15,23 @@ final class KeyFieldRoutingTests: XCTestCase {
         var isUnlocked = true
         var isFocused = false
         var screenFrame = CGRect.zero
-        var calls: [String] = []
 
         func becameFocused() -> Bool { true }
         func resignedFocus() {}
         func keyDown(_ event: LoomInputEvent) -> Bool { false }
         func string(in range: NSRange) -> String { "" }
         func insert(_ text: String) {}
-        func selectAll() {}
-        func paste(_ text: () -> String?) {}
-        func validates(_ command: String?, pasteboardHasText: () -> Bool) -> Bool { false }
+        func perform(command: String) {}
+        func paste() {}
+        func validates(_ command: String?) -> Bool { false }
+        func moveFocus(forward: Bool) {}
         func replaceText(with text: String) {}
         func select(_ range: NSRange) {}
         func takeFocus() {}
         func confirm() -> Bool { false }
-
-        func perform(command: String) -> Bool {
-            calls.append(command)
-            return command == "deleteBackward:"
-        }
-
-        func cut() -> (() -> Void)? {
-            guard isUnlocked else { return nil }
-            return {
-                self.calls.append("finish")
-                self.selectedText = ""
-            }
-        }
     }
 
-    func testPreviewCannotTakeFocusAndRefusedCommandsAreForwardedOnce() {
+    func testAPreviewCannotTakeFocus() {
         let entry = Entry()
         XCTAssertTrue(entry.canTakeKeyFocus)
         entry.isPassivePreview = true
@@ -52,23 +39,6 @@ final class KeyFieldRoutingTests: XCTestCase {
         entry.isPassivePreview = false
         entry.acceptsFocus = false
         XCTAssertFalse(entry.canTakeKeyFocus)
-        entry.route("deleteBackward:") { XCTFail() }
-        entry.route("moveUp:") { entry.calls.append("next") }
-        XCTAssertEqual(entry.calls, ["deleteBackward:", "moveUp:", "next"])
-    }
-
-    func testCutCopiesTheSelectionBeforeItDisappearsAndRequiresPermission() {
-        let entry = Entry()
-        entry.isUnlocked = false
-        var copy = ""
-        entry.copySelection { copy = $0 }
-        XCTAssertEqual(copy, "👍")
-        entry.cutSelection { _ in XCTFail() }
-        XCTAssertEqual(entry.selectedText, "👍")
-        entry.isUnlocked = true
-        entry.cutSelection { entry.calls.append($0) }
-        XCTAssertEqual(entry.calls, ["👍", "finish"])
-        entry.copySelection { _ in XCTFail() }
     }
 
     func testValueChangeAlsoAnnouncesTheSelectionExactlyOnce() {

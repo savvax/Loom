@@ -392,6 +392,36 @@ mod tests {
         }
     }
     #[test]
+    fn the_shape_over_text_follows_its_order() {
+        for (concealed, action, link, field, selectable, shape) in [
+            (true, Some("crosshair"), true, true, true, Some(HAND)),
+            (false, Some("crosshair"), true, true, true, Some("crosshair")),
+            (false, Some("unknown"), true, true, true, Some(HAND)),
+            (false, None, true, true, true, Some(HAND)),
+            (false, None, false, true, false, Some(BEAM)),
+            (false, None, false, false, true, Some(BEAM)),
+            (false, None, false, false, false, None),
+        ] {
+            assert_eq!(over_text(concealed, || action, || link, field, || selectable), shape, "{concealed} {action:?} {link} {field} {selectable}");
+        }
+        assert_eq!([Some("iBeam"), Some("unknown"), None].map(text_action), [Some(BEAM), Some(HAND), None]);
+    }
+    #[test]
+    fn a_page_asks_only_what_it_holds() {
+        use super::super::batch::Target;
+        let action = Some(crate::model::ActionId(1));
+        for (target, questions) in [
+            (Target::default(), 0),
+            (Target { on_hover: action, ..Target::default() }, 1),
+            (Target { scrub_hover: true, ..Target::default() }, 8),
+            (Target { hover_color: true, state_content: true, ..Target::default() }, 6),
+        ] {
+            assert_eq!(target.hover_mask(), questions);
+        }
+        assert!(HoverTargets::new(0).complete());
+        assert!(!HoverTargets::new(1).complete());
+    }
+    #[test]
     fn shape_step_and_buttons() {
         let default = Shape::default();
         let views = [

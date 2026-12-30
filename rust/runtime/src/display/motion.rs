@@ -3822,3 +3822,19 @@ fn a_turn_settles_from_the_angle_on_screen() {
     assert_eq!(blend(nearest_turn(90.0), nearest_turn(360.0), 1.0), 0.0);
     assert!(!settle(&settling, &mut shown, 1.0));
 }
+
+#[test]
+fn keyframes_of_a_size_keep_the_edge_or_the_anchor_of_the_view() {
+    let frame = |width: Option<f64>, height: Option<f64>, [across, down]: [f64; 2], moves_anchor: bool| {
+        let (x, width) = held(10., 40., width, across, moves_anchor);
+        let (y, height) = held(20., 30., height, down, moves_anchor);
+        [x, y, width, height]
+    };
+    assert_eq!(frame(Some(100.), None, [0.5, 0.5], true), [10., 20., 100., 30.]);
+    assert_eq!(frame(Some(0.), Some(10.), [0.5, 0.5], true), [10., 20., 0., 10.]);
+    assert_eq!(frame(Some(100.), Some(10.), [0.5, 1.], false), [-20., 40., 100., 10.]);
+    assert_eq!(frame(None, Some(0.), [0., 0.], false), [10., 20., 40., 0.]);
+    assert_eq!(frame(Some(-8.), None, [0.5, 0.5], true), [10., 20., 0., 30.]);
+    let edge_offset = |value, anchor| held(10., 40., Some(value), anchor, true).0 - held(10., 40., Some(value), anchor, false).0;
+    assert_eq!([edge_offset(40., 0.5), edge_offset(60., 0.5), edge_offset(60., 0.)], [0., 10., 0.]);
+}

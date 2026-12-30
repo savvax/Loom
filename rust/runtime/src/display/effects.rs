@@ -737,6 +737,12 @@ impl Corners {
     }
 }
 
+#[test]
+fn proportional_corners_share_the_side_they_do_not_fit() {
+    let corners = Corners { radii: [15., 15., 0., 0.], smooth: false, proportional: true, is_stroked: true };
+    assert_eq!(corners.fitted(20., 10.), [10., 10., 0., 0.]);
+}
+
 pub(super) fn mixing(name: &str) -> Option<Mixing> {
     match name {
         "destinationOut" => return Some(Mixing::DestinationOut),

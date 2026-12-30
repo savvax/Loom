@@ -79,7 +79,7 @@ pub(crate) struct TypedCode {
     pub is_focused: bool,
 }
 
-#[derive(Clone, Default, Debug)]
+#[derive(Clone, Default)]
 pub struct CodeEntry {
     digits: Vec<Option<u8>>,
     pub focused: Option<usize>,

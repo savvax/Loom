@@ -1340,7 +1340,8 @@ public final class LoomRustSession {
 
     private func open(_ settings: Value?, _ initialState: [String: Value]) -> Bool {
         Self.lock.withLock { Self.hosts[id] = Host(session: self) }
-        let bytes = settings != nil ? document.memoized("offscreenBytes") { [UInt8](document.withoutBehaviour().encoded()) } : [UInt8](document.encoded())
+        let bytes = settings != nil ? document.memoized("offscreenBytes") { [UInt8](document.withoutBehaviour().encoded()) }
+            : (trust == .app ? document.bundledBytes : nil) ?? [UInt8](document.encoded())
         let settings = settings ?? Self.initialSurface
         let initial = runtime?.openingSlots.enumerated().map { slot, value -> Value in
             if let count = Self.streamedRows(value) { return .list([.int(slot), .null, .int(count)]) }

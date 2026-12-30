@@ -1377,3 +1377,76 @@ fn settling_takes_the_limited_time_and_returns_linearly() {
     assert_eq!(settling.share(0.5), Some(0.25));
     assert_eq!(settling.share(2.0), None);
 }
+
+#[test]
+fn sizes_corners_and_the_end_of_a_stroke_are_read_as_given() {
+    use crate::session::Input::{Double, Int, List};
+
+    let frames = read_tracks(&[
+        ("width", List(&[Int(10), Int(20)])),
+        ("height", List(&[Int(5), Int(6)])),
+        ("cornerRadius", List(&[Int(1), Int(2)])),
+        ("opacity", List(&[Int(0), Double(1.5)])),
+        ("strokeEnd", List(&[Double(-0.5), Double(0.25), Double(1.5)])),
+        ("duration", Int(1)),
+    ], &MotionLimits::TRUSTED);
+    let values = |channel| frames.tracks().find(|track| track.0 == channel).map(|track| track.1);
+    assert_eq!(values(Channel::Width).unwrap(), [10., 20.]);
+    assert_eq!(values(Channel::Height).unwrap(), [5., 6.]);
+    assert_eq!(values(Channel::CornerRadius).unwrap(), [1., 2.]);
+    assert_eq!(values(Channel::Opacity).unwrap(), [0., 1.5]);
+    assert_eq!(values(Channel::StrokeEnd).unwrap(), [0., 0.25, 1.]);
+}
+
+#[test]
+fn the_host_limits_length_repeats_delay_and_blur() {
+    use crate::session::Input::{Bool, Int, List};
+
+    let limits = MotionLimits { duration: 3., repeats: 5., blur: 20., ..MotionLimits::TRUSTED };
+    let read = |delay, repeat| {
+        read_tracks(&[
+            ("opacity", List(&[Int(0), Int(1)])),
+            ("blur", List(&[Int(0), Int(90)])),
+            ("duration", Int(4)),
+            ("repeat", repeat),
+            ("autoreverse", Bool(true)),
+            ("delay", Int(delay)),
+        ], &limits)
+    };
+    let frames = read(60, Bool(true));
+    let options = &frames.options;
+    assert_eq!((options.duration, options.repeat_count, options.delay), (3., 5., 3.));
+    assert!(options.autoreverse && options.since.is_none());
+    assert_eq!(frames.tracks().find(|track| track.0 == Channel::Blur).unwrap().1, [0., 20.]);
+    let short = read(1, Int(1));
+    assert_eq!((short.options.repeat_count, short.options.delay), (1., 1.));
+}
+
+#[test]
+fn key_times_apply_only_to_tracks_with_as_many_values() {
+    use crate::session::Input::{Double, Int, List};
+
+    let frames = read_tracks(&[
+        ("opacity", List(&[Int(0), Int(1), Int(0)])),
+        ("cornerRadius", List(&[Int(0), Int(8)])),
+        ("x", List(&[Int(0), Int(4), Int(8)])),
+        ("times", List(&[Int(0), Double(0.2), Int(1)])),
+    ], &MotionLimits::TRUSTED);
+    let keys = |channel| frames.tracks().find(|track| track.0 == channel).unwrap().2.keys();
+    assert_eq!(keys(Channel::Opacity), [0., 0.2, 1.]);
+    assert_eq!(keys(Channel::X), [0., 0.2, 1.]);
+    assert_eq!(keys(Channel::CornerRadius), [0., 1.]);
+}
+
+#[test]
+fn only_tracks_of_a_mask_cut_the_view() {
+    use crate::session::Input::{Int, List};
+
+    let read = |name| read_tracks(&[(name, List(&[Int(0), Int(40)]))], &MotionLimits::TRUSTED);
+    let masked = read("maskWidth");
+    assert_eq!(masked.last_window([100., 60.]).unwrap().frame.width, 40.);
+    assert_eq!(masked.tracks().count(), 0);
+    for name in ["x", "opacity"] {
+        assert!(read(name).last_window([100., 60.]).is_none());
+    }
+}

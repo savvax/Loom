@@ -133,7 +133,17 @@ const PRESETS: [Preset; 5] = [
 ];
 const PROPERTIES: [Property; 3] = [Property::PositionX, Property::PositionY, Property::Opacity];
 
+struct Continuation {
+    layer: LayerId,
+    property: Property,
+    start: f64,
+    shift: f64,
+    target: f64,
+    motion: loom_render::presentation::Motion,
+}
+
 struct Held {
+    continuing: Vec<Continuation>,
     timeline: Timeline,
     out: Output,
     changes: Vec<Change>,
@@ -257,6 +267,7 @@ impl Words<'_> {
 pub(crate) fn create() -> u64 {
     let handle = LAST.fetch_add(1, Ordering::Relaxed) + 1;
     let made = Held {
+        continuing: Vec::new(),
         timeline: Timeline::new(),
         out: Output::default(),
         changes: Vec::new(),
@@ -278,6 +289,27 @@ fn property(property: Property) -> u64 {
         .iter()
         .position(|&known| known == property)
         .unwrap_or(0) as u64
+}
+
+pub use loom_animation_clock::FiniteTrack;
+
+pub fn window_track(clock: u64, place: u64, axis: u8, count: usize) -> Option<FiniteTrack> {
+    held(|clocks| {
+        let timeline = &clocks.get(&clock)?.timeline;
+        if timeline.running() != count { return None; }
+        let layer = LayerId::new(place as u32, (place >> 32) as u32);
+        timeline.finite_track(layer, *PROPERTIES.get(axis as usize)?)
+    })
+}
+
+pub fn continue_window_track(clock: u64, place: u64, axis: u8, start: f64, shift: f64, target: f64, motion: loom_render::presentation::Motion) {
+    held(|clocks| {
+        let Some(clock) = clocks.get_mut(&clock) else { return };
+        let layer = LayerId::new(place as u32, (place >> 32) as u32);
+        let Some(&property) = PROPERTIES.get(axis as usize) else { return };
+        clock.continuing.retain(|c| c.layer != layer || c.property != property);
+        clock.continuing.push(Continuation { layer, property, start, shift, target, motion });
+    });
 }
 
 fn layer_word(layer: LayerId) -> u64 {
@@ -358,6 +390,7 @@ pub(crate) fn step(handle: u64, input: &[u8], output: &mut [u8]) -> bool {
                     return false;
                 }
                 held.timeline.remove(layer, &mut held.out);
+                held.continuing.retain(|c| c.layer != layer);
             }
             COMMIT => {
                 let (Some(time), Some(count)) = (words.number(), words.count(5)) else {
@@ -388,6 +421,18 @@ pub(crate) fn step(handle: u64, input: &[u8], output: &mut [u8]) -> bool {
                         held.changes.clear();
                     }
                 }
+                held.continuing.retain(|c| {
+                    let Some(track) = held.timeline.finite_track(c.layer, c.property) else { return false };
+                    if track.start != c.start { return false; }
+                    let shown = c.motion.sample(time + c.shift).position - c.target;
+                    let value = if c.property == Property::Opacity { shown.clamp(0., 1.) } else { shown };
+                    if let Some(update) = held.out.updates.iter_mut().find(|u| u.layer == c.layer && u.property == c.property) {
+                        update.value = value;
+                    } else {
+                        held.out.updates.push(loom_animation_clock::Update { layer: c.layer, property: c.property, value });
+                    }
+                    true
+                });
             }
             _ => return false,
         }
@@ -498,6 +543,22 @@ mod tests {
 
     fn card_frame(handle: u64, time: f64) -> Vec<u64> {
         step_of(handle, &[COMMIT, time.to_bits(), 0], 1, 0).unwrap()
+    }
+
+    #[test]
+    fn a_touch_reads_the_reversed_presentation_on_the_host_clock() {
+        let handle = create();
+        let layer = layer_of(handle);
+        card_fade(handle, layer, 3., 1., 0.);
+        let track = window_track(handle, layer, 2, 1).unwrap();
+        assert!(window_track(handle, layer, 2, 2).is_none());
+        let motion = loom_render::presentation::Motion::to(10., 0.4, 1., 0., track.end - 3.).unwrap();
+        continue_window_track(handle, layer, 2, track.start, 7., 0., motion);
+        let shown = card_opacity(&card_frame(handle, 3.05)).unwrap();
+        assert!((shown - motion.sample(10.05).position).abs() < 1e-8);
+        card_frame(handle, 5.);
+        assert!(window_track(handle, layer, 2, 1).is_none());
+        assert!(destroy(handle));
     }
 
     #[test]

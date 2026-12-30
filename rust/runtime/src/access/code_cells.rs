@@ -22,7 +22,7 @@ pub struct CodeCells {
     pub items: Vec<CodeCell>,
 }
 
-pub(super) fn entry(session: &Session<'_>, page: &PageLayout, instance: u32, e: u32) -> Result<CodeEntry> {
+pub(crate) fn entry(session: &Session<'_>, page: &PageLayout, instance: u32, e: u32) -> Result<CodeEntry> {
     let (text, caret) = match page.active_code(instance) {
         Some((text, caret)) => (text.to_owned(), Some(caret)),
         None => (page.content(session, instance)?.0, None),

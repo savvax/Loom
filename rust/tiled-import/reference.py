@@ -13,6 +13,8 @@ parser.add_argument("--swift-tree",type=Path,help="tree with the Swift reader (d
 parser.add_argument("--target")
 args = parser.parse_args()
 LAST_SWIFT = "5b47eb369"
+LAST_2D = "79d6e31c5"
+TWO_D = ["Sources/LoomGame/Sprites.swift", "Sources/LoomGame/Tilemap.swift"]
 FUZZ = "Tests/LoomGameTests/AdmissionFuzzTests.swift"
 
 
@@ -24,11 +26,20 @@ def history(out):
     return tree
 
 
+def last_2d(out):
+    tree = out / "history-2d"
+    tree.mkdir(exist_ok=True)
+    archive = subprocess.run(["git", "-C", Path(__file__).resolve().parents[2], "archive", LAST_2D, *TWO_D], check=True, capture_output=True).stdout
+    subprocess.run(["tar", "-x", "-C", tree], input=archive, check=True)
+    return tree
+
+
 out = args.out.resolve()
 out.mkdir(exist_ok=True,parents=True)
 repository = Path(__file__).resolve().parents[2]
 old = args.swift_tree.resolve() if args.swift_tree else history(out)
 src = repository / "Sources"
+two_d = last_2d(out)
 fuzz = (old/FUZZ).read_text()
 rng = fuzz[fuzz.index("struct GameFuzzRandom"):fuzz.index("final class GameAdmissionFuzzTests")]
 generate = fuzz[fuzz.index('        let base = """',fuzz.index("func testRandomGidStreams")):fuzz.index("            if let map = try? LoomTiled.parse(text)")]
@@ -107,7 +118,7 @@ if sys.platform!="darwin":
 for module in modules:
     files = sorted((src/module).glob("*.swift"))
     if module=="LoomGame":
-        files = [src/module/f for f in ["Sprites.swift","Tilemap.swift"]]
+        files = [two_d/name for name in TWO_D]
     obj = out/(module+(".obj" if os.name=="nt" else ".o"))
     subprocess.run([*swift,"-parse-as-library","-whole-module-optimization","-emit-object","-emit-module","-module-name",module,
                     "-emit-module-path",out/(module+".swiftmodule"),*files,"-o",obj],check=True,cwd=out)

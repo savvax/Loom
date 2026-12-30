@@ -16,6 +16,35 @@ final class RichSpanTests: XCTestCase {
         view.elements(where: { $0.kind == .text })
     }
 
+    func testBridgedLinkRunsKeepScalarBoundariesAndLiteralText() {
+        let prefix = String(repeating: "旅📚\r\n", count: 128)
+        let input = NSMutableString(string: prefix)
+        var labels: [String] = []
+        var targets: [String?] = []
+        func collect(_ text: String, _ target: String?) {
+            labels.append(text)
+            targets.append(target)
+        }
+        LoomMarkdown.forEachLinkRun(input as String, collect)
+        input.append("[\u{301}x\\\\\\]y](地\\\\\\)図)")
+        LoomMarkdown.forEachLinkRun(input as String, collect)
+        XCTAssertEqual(labels, [prefix, prefix, "\u{301}x\\]y"])
+        XCTAssertEqual(targets, [nil, nil, "地\\)図"])
+    }
+
+    func testNoLinkSeparatorPreservesTheRequestedBracketPolicy() {
+        let input = "旅[unfinished] 🥾["
+        for keep in [true, false] {
+            var runs: [String] = []
+            LoomMarkdown.forEachLinkRun(input, keepUnmatchedBrackets: keep) { text, target in
+                XCTAssertNil(target)
+                runs.append(text)
+            }
+            XCTAssertEqual(runs, keep ? [input] : ["旅", "unfinished] 🥾"])
+            LoomMarkdown.forEachLinkRun("", keepUnmatchedBrackets: keep) { _, _ in XCTFail() }
+        }
+    }
+
     func testMarkdownLinkWeightGivesLinksTheirOwnFont() throws {
         let (view, window) = try render("""
         VStack(alignment: .leading) {
@@ -44,6 +73,15 @@ final class RichSpanTests: XCTestCase {
         XCTAssertNotEqual(bold["Premium Plan"], weighted["Premium Plan"])
         XCTAssertEqual(view.textBox(t[1])?.links.count, 1)
         _ = window
+    }
+
+    func testPlainRichMarkdownPreservesUTF16RangesAndText() {
+        XCTAssertTrue(LoomRichMarkdown.parse("").runs.isEmpty)
+        for text in ["Plain label", "Cafe\u{301} 👩🏽‍💻", "line one\n行二", "left\u{0}right"] {
+            let rich = LoomRichMarkdown.parse(text)
+            XCTAssertEqual(Array(rich.string.utf8), Array(text.utf8))
+            XCTAssertEqual(rich.runs, [LoomRun(location: 0, length: text.utf16.count)])
+        }
     }
 
     func testRichMarkdownParsesCodeStrikeItalicBoldAndLinks() {
@@ -201,6 +239,14 @@ final class RichSpanTests: XCTestCase {
         XCTAssertEqual(view.textBox(t[0])?.backgrounds.isEmpty, true)
         XCTAssertEqual(view.textBox(t[1])?.key.spans, .null)
         _ = window
+    }
+
+    func testBoldMarkersKeepUnpairedTextAndSkipEmptyRuns() {
+        let result = LoomMarkdown.parse("****one **two** and **three")
+        XCTAssertEqual(result.string, "one two and three")
+        XCTAssertEqual(result.bold, [NSRange(location: 4, length: 3)])
+        XCTAssertEqual(LoomMarkdown.parse("******").string, "")
+        XCTAssertEqual(LoomMarkdown.parse("**x**", bold: false).string, "**x**")
     }
 
     func testLinkRangeSpansFormattingChangesInRegularAndHostedText() throws {

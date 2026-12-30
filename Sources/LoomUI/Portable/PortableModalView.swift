@@ -200,13 +200,8 @@ final class ModalViewSurface: ModalSurface {
     private init(_ view: LoomHostView) { self.view = view }
 
     static func of(_ view: LoomHostView, settlesAtOnce: Bool = false) -> ModalViewSurface {
-        let surface: ModalViewSurface
-        if let known = view.modalSurface as? ModalViewSurface, known.view === view {
-            surface = known
-        } else {
-            surface = ModalViewSurface(view)
-            view.modalSurface = surface
-        }
+        let surface = (view.modalSurface as? ModalViewSurface) ?? ModalViewSurface(view)
+        view.modalSurface = surface
         surface.settlesAtOnce = surface.settlesAtOnce || settlesAtOnce
         return surface
     }
@@ -278,25 +273,21 @@ final class ModalViewSurface: ModalSurface {
     }
 
     func change(to frame: CGRect, duration: Double?) {
-        guard let view, let duration, duration > 0, !settlesAtOnce else {
-            settle(at: frame, duration: duration)
-            return
+        guard let view else { return }
+        let curve = LoomCurve(kind: .timing("easeOut"), duration: duration ?? 0, delay: 0)
+        if curve.duration <= 0 || settlesAtOnce || view.frame.size == frame.size {
+            let start = view.shownFrame.origin
+            self.frame = frame
+            guard curve.duration > 0, start != frame.origin else { return view.stopSliding() }
+            return view.slide(from: CGPoint(x: start.x - frame.minX, y: start.y - frame.minY), curve, completion: nil)
         }
-        motion = LoomFrameMotion(view, from: view.frame, to: frame, curve: LoomCurve(kind: .timing("easeOut"), duration: duration, delay: 0)) { [weak self] shown, _, ended in
+        motion = LoomFrameMotion(view, from: view.frame, to: frame, curve: curve) { [weak self] shown, _, ended in
             self?.view?.frame = shown
             if ended { self?.motion = nil }
         }
         container?.isResizing = true
         motion.map(LoomHostMotion.play)
         LoomHostMotion.requestFrame()
-    }
-
-    private func settle(at frame: CGRect, duration: Double?) {
-        guard let view else { return }
-        let start = view.shownFrame.origin
-        self.frame = frame
-        guard let duration, duration > 0, start != frame.origin else { return view.stopSliding() }
-        view.slide(from: CGPoint(x: start.x - frame.minX, y: start.y - frame.minY), LoomAnimationTiming(kind: .timing("easeOut"), duration: duration, delay: 0), completion: nil)
     }
 
     private var container: LoomModalView.Container? { view as? LoomModalView.Container }

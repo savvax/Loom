@@ -13,12 +13,14 @@ use crate::{
 impl Page<'_> {
     fn find_target(&mut self, input: InputTarget<'_>) -> Result<Option<u32>> {
         self.sync_controls()?;
+        let host_holds = self.host_holds_focus() && matches!(input, InputTarget::Mounted(_));
         let targets = self.interaction.as_ref().ok_or(Error::PageFault)?.view.targets();
         let instances = self.session.instances();
         for (index, target) in targets.iter().enumerate() {
             let kind = instances.get(index).and_then(|node| Kind::from_code(node.kind));
             let takes = matches!(kind, Some(Kind::TextField | Kind::SearchField | Kind::TokenField | Kind::TimePicker | Kind::KeyEntry | Kind::CodeField));
-            let Some(e) = self.layout.element(index).filter(|_| takes && !target.control.disabled) else { continue };
+            let is_open = !target.control.disabled || host_holds && matches!(kind, Some(Kind::KeyEntry | Kind::CodeField));
+            let Some(e) = self.layout.element(index).filter(|_| takes && is_open) else { continue };
             if self.layout.is_left_out(e, true) {
                 continue;
             }

@@ -968,15 +968,11 @@ impl Presentation {
     fn element(self, snapshot: &Snapshot<'_, '_>) -> Option<u32> {
         let protection = protection::inspect(snapshot, false).ok()?;
         if protection.watched || protection.public.is_some() { return None; }
-        let instance = snapshot.layout.mounted_instance(loom_render::runtime::InstanceId(self.root))?;
-        snapshot.layout.element(instance as usize)
+        loom_render::runtime::mounted_element(snapshot, self.root)
     }
 
     fn display(self, snapshot: &Snapshot<'_, '_>) -> Option<loom_render::runtime::Display> {
-        let element = self.element(snapshot)?;
-        let mut display = loom_render::runtime::Display::default();
-        display.show_texture(snapshot.layout, element, snapshot.display.surface()?.1)?;
-        Some(display)
+        loom_render::runtime::alone(snapshot, self.element(snapshot)?)
     }
 }
 
@@ -1349,6 +1345,12 @@ impl DesktopPages {
                         page.root.scenes.parts(&snapshot, |index, id, wait| {
                             super::stage(|stage| stage.put_scene(before, handle, index, id, time, wait));
                         });
+                    });
+                }
+                if !page.is_guarded() && page.root.public.is_none() && split.holds == 0 && split.part == 0 {
+                    page.root.players.retain_loops(|id, cycle, wait| {
+                        !page.presenter.grouped_images.contains(&id)
+                            && super::stage(|stage| stage.put_loop(before, id, cycle, wait))
                     });
                 }
                 page.presented(handle);
@@ -1923,6 +1925,10 @@ impl DesktopPage {
         if turns {
             self.presenter.last = None;
         }
+        if super::stage(|s| s.navigation.active()) {
+            self.presenter.last = None;
+            self.last = None;
+        }
         if self.presenter.pose(pose, clips) || turns {
             self.last = None;
         }
@@ -1965,6 +1971,7 @@ impl DesktopPage {
                     curve: gpui::CornerCurve::Circular,
                 });
             }
+            for (at, _) in &mut stage.navigation.marks { *at += stage.frame.items.len(); }
             let mut arcs = scene.arcs().iter().peekable();
             for (at, item) in scene.items().iter().enumerate() {
                 let clip = (item.clip + by).intersect(&outer);

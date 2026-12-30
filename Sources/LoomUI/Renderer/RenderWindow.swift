@@ -132,7 +132,7 @@ public extension LoomRenderWindow {
 extension RenderWindows {
     public static func redraw(_ window: LoomHostWindow) {
         if let host = all.first(where: { $0.stage?.window === window }) {
-            loom_host_redraw_window(host.id)
+            _ = loom_host_redraw_window(host.id, .init())
         } else if (window as? LoomViewWindow)?.system != nil {
             redraw()
         }

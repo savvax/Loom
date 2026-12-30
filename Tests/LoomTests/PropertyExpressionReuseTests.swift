@@ -134,7 +134,6 @@ final class PropertyExpressionReuseTests: XCTestCase {
         }
         XCTAssertEqual(indices, [0, 1, 0, 3, 3])
         XCTAssertEqual(decoded.exprs.count, 6)
-        XCTAssertEqual(decoded.exprs.prefix(2).map { $0.fieldDeps.map(\.name) }, [["title"], ["label"]])
         let runtime = LoomTestPage(document: decoded)
         func labels() -> [String] { texts(runtime.root) }
         XCTAssertEqual(labels(), ["First", "Second", "First", "idle", "idle"])

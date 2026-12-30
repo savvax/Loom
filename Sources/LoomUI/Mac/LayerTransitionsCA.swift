@@ -1,3 +1,4 @@
+import AppKit
 import CLoomBridge
 import Foundation
 import LoomCore
@@ -43,6 +44,8 @@ final class LoomCardFlip {
         return flip
     }
 
+    private static let cardShade = NSColor(red: 0, green: 0x3a / 255.0, blue: 0x80 / 255.0, alpha: 1).cgColor
+
     private func face(_ bounds: CGRect, radius: CGFloat) -> (CALayer, CALayer) {
         let face = LoomCardFlip.makeFace()
         face.frame = bounds
@@ -52,7 +55,7 @@ final class LoomCardFlip {
         if #available(macOS 10.15, *) { face.cornerCurve = .circular }
         let shade = LoomCardFlip.makeFace()
         shade.frame = bounds
-        shade.backgroundColor = LoomColorPickerPalette.cardShade
+        shade.backgroundColor = Self.cardShade
         shade.cornerRadius = radius
         if #available(macOS 10.15, *) { shade.cornerCurve = .continuous }
         shade.opacity = 0

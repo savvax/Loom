@@ -1,4 +1,5 @@
 import XCTest
+@testable import LoomCompiler
 @testable import LoomCore
 
 final class DecodeOptimizationTests: XCTestCase {
@@ -38,7 +39,6 @@ final class DecodeOptimizationTests: XCTestCase {
         let data = document.encoded()
         let decoded = try Document(data: data)
         XCTAssertEqual(decoded, document)
-        XCTAssertEqual(decoded.exprs[0].fieldDeps, [SlotField(slot: 0, name: "ready")])
         XCTAssertEqual(decoded.encoded(), data)
 
         let prefix = header(1) + [1, 0, 0, 0, 1, 3, 2, 0]
@@ -269,89 +269,31 @@ final class DecodeOptimizationTests: XCTestCase {
         XCTAssertFalse(literals[0] === literals[1])
     }
 
-    private struct LinkedFacts: Equatable {
-        var deps: SlotSet
-        var whole: SlotSet
-        var fields: [SlotField]
-        var usesLocals: Bool
-        var refinable: Bool
-
-        init(_ expression: Expr) {
-            deps = expression.deps
-            whole = expression.wholeDeps
-            fields = expression.fieldDeps
-            usesLocals = expression.usesLocals
-            refinable = expression.refinable
+    func testDocumentsWhoseCallersMatchButCalleesDifferStayDifferent() throws {
+        func page(_ slot: Int32) -> Document {
+            Document(state: [StateSlot(name: "a", initial: 1), StateSlot(name: "b", initial: 2)],
+                     exprs: [Expr(code: [.apply(1, 0)]), Expr(code: [.slot(slot)])],
+                     nodes: [Node(kind: .text, props: [Prop(.text, .expr(0))])])
         }
-    }
-
-    private func linkedByVisitingEveryCallerInEveryPass(_ exprs: [Expr]) -> [LinkedFacts] {
-        var facts = exprs.map(LinkedFacts.init)
-        let callers = exprs.indices.filter { exprs[$0].calls }
-        let readsLaterCaller = callers.contains { i in exprs[i].callees().contains { $0.index > i && exprs[$0.index].calls } }
-        var captured: [Int: Int] = [:]
-        for _ in 0...VM.callDepthLimit {
-            var changed = false
-            for i in callers {
-                var merged = facts[i]
-                let previous = captured[i] ?? exprs[i].lowestLocal
-                var lowest = previous
-                for (f, base) in exprs[i].callees() {
-                    merged.deps.formUnion(facts[f].deps)
-                    merged.whole.formUnion(facts[f].whole)
-                    for field in facts[f].fields where !merged.fields.contains(field) { merged.fields.append(field) }
-                    if let base {
-                        let local = captured[f] ?? exprs[f].lowestLocal
-                        if local < base { lowest = min(lowest, local) }
-                    }
-                    if facts[f].refinable { merged.refinable = true }
-                }
-                if merged != facts[i] || lowest != previous { changed = true }
-                if lowest != previous { captured[i] = lowest }
-                if lowest != Int.max { merged.usesLocals = true }
-                facts[i] = merged
-            }
-            if !changed || !readsLaterCaller { break }
+        let first = try Document(data: page(0).encoded())
+        let again = try Document(data: page(0).encoded())
+        let other = try Document(data: page(1).encoded())
+        XCTAssertEqual(first, again)
+        XCTAssertEqual(first, page(0))
+        XCTAssertEqual(first.hashValue, again.hashValue)
+        XCTAssertEqual(first.exprs[0].code, other.exprs[0].code)
+        XCTAssertNotEqual(first, other)
+        XCTAssertNotEqual(page(0), page(1))
+        func nested(_ tail: String) throws -> Document {
+            try Document(data: LoomCompiler.compile("""
+            state a = "x"
+            func inner() -> string { a + "\(tail)" }
+            func outer() -> string { inner() }
+            VStack { HStack { Text(outer()) } }
+            """, trust: .app).encoded())
         }
-        return facts
-    }
-
-    func testCallersThatAreSkippedInALaterPassKeepTheSameFacts() throws {
-        var seed: UInt64 = 9
-        func below(_ limit: Int) -> Int {
-            seed = seed &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
-            return Int(seed >> 33) % limit
-        }
-        var graphs: [[[Instr]]] = [
-            (0..<40).map { [.slot(Int32($0)), .apply(Int32(($0 + 1) % 40), 0)] },
-            (0..<40).map { $0 < 39 ? [.slot(Int32($0)), .apply(Int32($0 + 1), 0)] : [.slot(39)] },
-            (0..<40).map { $0 > 0 ? [.slot(Int32($0)), .apply(Int32($0 - 1), 0)] : [.slot(0)] },
-            (0..<40).map { $0 < 39 ? [.each(.map, Int32($0 + 1), 3)] : [.local(1), .slot(70), .field("a")] },
-        ]
-        for _ in 0..<400 {
-            let count = 1 + below(24)
-            graphs.append((0..<count).map { _ in
-                (0..<below(6)).map { _ -> Instr in
-                    switch below(8) {
-                    case 0, 1: return .slot(Int32(below(4) == 0 ? 60 + below(80) : below(5)))
-                    case 2: return .field(["a", "b", "c"][below(3)])
-                    case 3: return .local(Int32(below(4)))
-                    case 4, 5, 6: return .apply(Int32(below(count)), 0)
-                    default: return .each(.map, Int32(below(count)), UInt8(below(4)))
-                    }
-                }
-            })
-        }
-        let state = (0..<140).map { StateSlot(name: "s\($0)", initial: .null) }
-        for (place, codes) in graphs.enumerated() {
-            let sources = codes.map { Expr(code: $0) }, expected = linkedByVisitingEveryCallerInEveryPass(sources)
-            let built = Document(state: state, exprs: sources, nodes: [Node(kind: .spacer)])
-            XCTAssertEqual(built.exprs.map(LinkedFacts.init), expected, "graph \(place)")
-            XCTAssertEqual(try Document(data: built.encoded()).exprs.map(LinkedFacts.init), expected, "graph \(place)")
-        }
-        let chain = Document(state: state, exprs: graphs[1].map { Expr(code: $0) }, nodes: [Node(kind: .spacer)])
-        XCTAssertTrue(chain.exprs[0].deps.contains(33))
-        XCTAssertFalse(chain.exprs[0].deps.contains(34))
+        XCTAssertEqual(try nested("1"), try nested("1"))
+        XCTAssertNotEqual(try nested("1"), try nested("2"))
     }
 
     func testTheDeepestValuesAreReadOnAThreadWithASmallStack() {

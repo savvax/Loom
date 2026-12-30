@@ -337,11 +337,13 @@ impl FieldLabel {
             _ => Ok(""),
         };
         let active = layout.active_field(layer.instance);
-        let bound = if host_field {
+        let bound = if host_field && !secure {
             String::new()
         } else if let Some(active) = active {
             let shown = active.edit.text();
             if secure { mask(shown)? } else { shown.to_owned() }
+        } else if host_field {
+            mask(&layout.content(session, layer.instance)?.0)?
         } else if secure {
             let value = props
                 .iter()

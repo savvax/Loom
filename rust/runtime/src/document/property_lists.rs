@@ -311,7 +311,7 @@ mod tests {
     }
     #[test]
     fn the_two_newest_lists_with_matching_headers_are_recalled_with_bounded_work() {
-        fn recalled(sequence: &[u8], suffix: usize) -> Vec<bool> {
+        fn recalled(nodes: usize, sequence: &[u8], suffix: usize) -> Vec<bool> {
             let mut bytes = b"LOOM\x04\0\0".to_vec();
             for &n in sequence {
                 bytes.extend([
@@ -327,7 +327,7 @@ mod tests {
                 bytes.extend(std::iter::repeat_n(1, suffix));
             }
             let mut r = reader(&bytes);
-            let mut pool = PropertyLists::new(sequence.len());
+            let mut pool = PropertyLists::new(nodes);
             let mut out = Vec::new();
             sequence
                 .iter()
@@ -341,14 +341,19 @@ mod tests {
                 .collect()
         }
         assert_eq!(
-            recalled(&[8, 10, 12, 10, 14, 10, 12], 8),
+            recalled(7, &[8, 10, 12, 10, 14, 10, 12], 8),
             [false, false, false, true, false, true, false]
         );
-        assert_eq!(recalled(&[8, 10, 8], 2000), [false, false, true]);
-        assert_eq!(recalled(&[8, 10, 8], 2100), [false, false, false]);
+        assert_eq!(recalled(3, &[8, 10, 8], 2000), [false, false, true]);
+        assert_eq!(recalled(3, &[8, 10, 8], 2100), [false, false, false]);
         assert_eq!(
-            recalled(&[8, 10, 8, 10, 8, 10], 1000),
+            recalled(6, &[8, 10, 8, 10, 8, 10], 1000),
             [false, false, true, true, true, true]
+        );
+        let sequence: Vec<u8> = (0..20).chain([19]).collect();
+        assert_eq!(
+            recalled(1, &sequence, 8),
+            [vec![false; 20], vec![true]].concat()
         );
     }
 }

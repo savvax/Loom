@@ -1516,7 +1516,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             if !takes, flags & 2 == 0 { continue }
             let source = Painter.source(e)
             guard flags & 4 == 0, let child = nested[source] ?? raised[source]?.screen ?? lifted[source],
-                  takes || !child.passesThroughNonInteractive || nested[source] !== child else { return nil }
+                  takes || !(child.passesThroughNonInteractive || child.ignoresPointer) || nested[source] !== child else { return nil }
             return (child, flags & 1 != 0)
         }
         return nil

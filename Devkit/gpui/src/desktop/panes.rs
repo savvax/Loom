@@ -414,7 +414,15 @@ pub fn loom_host_select_window(id: u32) -> u32 {
 }
 
 #[ffi_export]
-pub fn loom_host_redraw_window(id: u32) {
+pub fn loom_host_redraw_window(id: u32, track: stage::navigation::LoomPageTrack) -> bool {
+    if track.clock != 0 {
+        return CURRENT.get() == id && stage::navigation::offer(track);
+    }
+    redraw_window(id);
+    true
+}
+
+pub(super) fn redraw_window(id: u32) {
     if CURRENT.get() == id {
         window::redraw_alone();
     } else if is_open(id) {
@@ -427,7 +435,7 @@ pub fn loom_show_damage(on: bool) {
     if stage::SHOWS_DAMAGE.replace(on) != on {
         let open: Vec<_> = OPEN.with_borrow(|open| open.iter().map(|pane| pane.id).collect());
         for id in open {
-            loom_host_redraw_window(id);
+            redraw_window(id);
         }
         window::loom_host_signal();
     }
@@ -1405,11 +1413,11 @@ mod tests {
             let waiting = || KEPT.with_borrow(|kept| kept.values().any(|kept| kept.window.waits()));
             for (front, other) in [(0, 1), (1, 0)] {
                 loom_host_select_window(front);
-                loom_host_redraw_window(front);
-                loom_host_redraw_window(99);
+                redraw_window(front);
+                redraw_window(99);
                 share_requests();
                 assert!(!waiting());
-                loom_host_redraw_window(other);
+                redraw_window(other);
                 assert!(waiting());
                 KEPT.take();
                 window::loom_host_redraw();

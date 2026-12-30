@@ -59,6 +59,13 @@ final class ColorPickerTests: XCTestCase {
         try XCTUnwrap(layers(view).first { $0.bounds.size == CGSize(width: 12, height: 42) }).frame
     }
 
+    private let initialColor = LoomHSBColor(red: 36.0 / 255, green: 129.0 / 255, blue: 204.0 / 255)
+
+    private func hex(hue: Double, saturation: Double, brightness: Double) -> String {
+        let rgb = LoomHSBColor(hue: hue, saturation: saturation, brightness: brightness).rgb
+        return String(format: "#%02x%02x%02x", Int((rgb.red * 255).rounded()), Int((rgb.green * 255).rounded()), Int((rgb.blue * 255).rounded()))
+    }
+
     func testIsALayerWithTheLegacyLayout() throws {
         let (w, view) = try make()
         defer { w.close() }
@@ -73,14 +80,13 @@ final class ColorPickerTests: XCTestCase {
         let gradients = parts.compactMap { $0 as? CAGradientLayer }
         XCTAssertEqual(gradients.filter { $0.colors?.count == 7 }.count, 1)
         XCTAssertGreaterThanOrEqual(gradients.filter { ($0.colors?.count ?? 0) >= 2 }.count, 3)
-        let hsv = try XCTUnwrap(LoomHSV(hex: "#2481cc"))
         let disc = try knob(view)
-        let knobX = 350 * hsv.hue - 22.5
+        let knobX = 350 * CGFloat(initialColor.hue) - 22.5
         XCTAssertEqual(disc.frame.minX - 3, (knobX * 2).rounded(.down) / 2, accuracy: 0.001)
         XCTAssertEqual(disc.frame.width + 6, 46)
         XCTAssertNotNil(disc.contents)
         let marker = try pointer(view)
-        XCTAssertEqual(marker.minX, 42 - 6 + 266 * (1 - hsv.brightness), accuracy: 0.001)
+        XCTAssertEqual(marker.minX, 42 - 6 + 266 * (1 - CGFloat(initialColor.brightness)), accuracy: 0.001)
         XCTAssertEqual(marker.minY, 122 - 46)
         XCTAssertEqual(marker.size, CGSize(width: 12, height: 42))
         XCTAssertEqual(parts.filter { $0.bounds.size == marker.size && $0.contents != nil }.count, 2)
@@ -97,30 +103,25 @@ final class ColorPickerTests: XCTestCase {
     func testAPressOnTheBarPicksBrightnessAndKeepsTheHue() throws {
         let (w, view) = try make("#2481cc")
         defer { w.close() }
-        var before = LoomHSV(packed: 0x2481cc)
         gesture(view, [CGPoint(x: 42 + 266 * 0.75, y: 97)])
-        before.brightness = 0.25
-        XCTAssertEqual(seen(view), [before.hex, before.hex])
+        let dimmed = hex(hue: initialColor.hue, saturation: initialColor.saturation, brightness: 0.25)
+        XCTAssertEqual(seen(view), [dimmed, dimmed])
         gesture(view, [CGPoint(x: 100, y: 97), CGPoint(x: 500, y: 97)])
         XCTAssertEqual(view.runtime.value(of: "color")?.asString, "#000000")
         view.updateNow()
         gesture(view, [CGPoint(x: 42, y: 97)])
-        before.brightness = 1
-        XCTAssertEqual(seen(view).last, before.hex)
+        XCTAssertEqual(seen(view).last, hex(hue: initialColor.hue, saturation: initialColor.saturation, brightness: 1))
     }
 
     func testAGestureStaysOnThePartItStartedOn() throws {
         let (w, view) = try make("#2481cc")
         defer { w.close() }
-        var before = LoomHSV(packed: 0x2481cc)
         gesture(view, [CGPoint(x: 100, y: 97), CGPoint(x: 150, y: 10)])
-        before.brightness = 1 - (150 - 42) / 266
-        XCTAssertEqual(seen(view).last, before.hex)
+        XCTAssertEqual(seen(view).last, hex(hue: initialColor.hue, saturation: initialColor.saturation, brightness: 1 - (150 - 42) / 266))
         view.updateNow()
         let marker = try pointer(view)
         gesture(view, [CGPoint(x: marker.midX, y: marker.minY + 2), CGPoint(x: 42, y: 30)])
-        before.brightness = 1
-        XCTAssertEqual(seen(view).last, before.hex)
+        XCTAssertEqual(seen(view).last, hex(hue: initialColor.hue, saturation: initialColor.saturation, brightness: 1))
         gesture(view, [CGPoint(x: 70, y: 30), CGPoint(x: 140, y: 100)])
         XCTAssertEqual(seen(view).last, "#ffffff")
     }
@@ -129,7 +130,7 @@ final class ColorPickerTests: XCTestCase {
         let (w, view) = try make("#2481cc")
         defer { w.close() }
         gesture(view, [CGPoint(x: 100, y: 30), CGPoint(x: -40, y: -10)])
-        XCTAssertEqual(seen(view).last, LoomHSV(hue: 1 / 350, saturation: 1, brightness: 0.8).hex)
+        XCTAssertEqual(seen(view).last, hex(hue: 1 / 350, saturation: 1, brightness: 0.8))
         view.updateNow()
         let before = try knob(view).frame
         gesture(view, [CGPoint(x: 100, y: 30), CGPoint(x: 900, y: 300)])
@@ -140,7 +141,7 @@ final class ColorPickerTests: XCTestCase {
         XCTAssertEqual(after.minY - 3, 82 - 45)
         XCTAssertNotEqual(before, after)
         gesture(view, [CGPoint(x: 0, y: 30)], release: false)
-        XCTAssertEqual(seen(view).last, LoomHSV(hue: 0, saturation: 1 - 30 / 82, brightness: 0.8).hex)
+        XCTAssertEqual(seen(view).last, hex(hue: 0, saturation: 1 - 30 / 82, brightness: 0.8))
         view.mouseUp(with: mouse(.leftMouseUp, view, CGPoint(x: 0, y: 30)))
     }
 
@@ -149,7 +150,7 @@ final class ColorPickerTests: XCTestCase {
         defer { w.close() }
         let points = [CGPoint(x: 60, y: 20), CGPoint(x: 120, y: 40), CGPoint(x: 210, y: 55)]
         gesture(view, [points[0]] + points)
-        let expected = points.map { LoomHSV(hue: $0.x / 350, saturation: 1 - $0.y / 82, brightness: 0.8).hex }
+        let expected = points.map { hex(hue: Double($0.x) / 350, saturation: 1 - Double($0.y) / 82, brightness: 0.8) }
         XCTAssertEqual(seen(view), expected + [expected[2]])
         XCTAssertEqual(view.runtime.value(of: "color")?.asString, expected.last)
     }
@@ -279,7 +280,7 @@ final class ColorPickerTests: XCTestCase {
         view.updateNow()
         gesture(view, [CGPoint(x: 30, y: 30)])
         XCTAssertEqual(view.runtime.value(of: "taps")?.asInt, 0)
-        XCTAssertEqual(view.runtime.value(of: "color")?.asString, LoomHSV(hue: 30.0 / 350, saturation: 1 - 30.0 / 82, brightness: try XCTUnwrap(LoomHSV(hex: "#2481cc")).brightness).hex)
+        XCTAssertEqual(view.runtime.value(of: "color")?.asString, hex(hue: 30.0 / 350, saturation: 1 - 30.0 / 82, brightness: initialColor.brightness))
         window.close()
     }
 
@@ -312,10 +313,9 @@ final class ColorPickerTests: XCTestCase {
         for h in stride(from: 0.0, through: 1.0, by: 0.07) {
             for s in stride(from: 0.0, through: 1.0, by: 0.13) {
                 for v in stride(from: 0.0, through: 1.0, by: 0.11) {
-                    let hsv = LoomHSV(hue: h, saturation: s, brightness: v)
                     let c = NSColor(hue: h, saturation: s, brightness: v, alpha: 1).usingColorSpace(.deviceRGB)!
                     let expected = String(format: "#%02x%02x%02x", Int((c.redComponent * 255).rounded()), Int((c.greenComponent * 255).rounded()), Int((c.blueComponent * 255).rounded()))
-                    XCTAssertEqual(hsv.hex, expected)
+                    XCTAssertEqual(hex(hue: h, saturation: s, brightness: v), expected)
                 }
             }
         }

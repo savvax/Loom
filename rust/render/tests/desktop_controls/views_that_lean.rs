@@ -19,7 +19,7 @@ fn card(face: &str, tile: &str) -> Screen {
 }
 
 fn point(view: &mut Screen, point: Point) {
-    view.changes(Touch::Hover { point, leave_local: None, content_changed: false });
+    view.changes_after(Touch::Hover { point, leave_local: None, content_changed: false });
 }
 
 fn target(view: &Screen) -> [f64; 3] {

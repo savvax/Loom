@@ -9,6 +9,10 @@ pub fn double_text(d: f64) -> String {
     description(d)
 }
 
+pub(crate) fn may_be_tied(shortest: &str) -> bool {
+    shortest.len() > 16 && shortest.ends_with(['1', '3', '5', '7', '9'])
+}
+
 pub(crate) fn description(d: f64) -> String {
     if d.is_nan() {
         return "nan".into();

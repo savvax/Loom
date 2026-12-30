@@ -5,7 +5,7 @@ use crate::{
         characters::Characters,
         hit::HitWalk,
         input_keys::navigation,
-        key_entry::{Action, Entry, Style, desktop_key, markers},
+        key_entry::{Action, Entry, Style, binding, desktop_key, markers},
         typing::{Outcome, Press, Report, Typed},
     },
     layout::{page::TextHost, tree::Kind},
@@ -14,6 +14,8 @@ use crate::{
 };
 
 const TEXT: u16 = 0;
+const ON_TAP: u16 = 35;
+const ON_CHANGE: u16 = 36;
 const MARKERS: u16 = 66;
 
 impl Page<'_> {
@@ -30,6 +32,15 @@ impl Page<'_> {
         self.session.instances().get(instance as usize).is_some_and(|node| node.kind == Kind::KeyEntry as u8)
     }
 
+    pub(super) fn host_holds_focus(&self) -> bool {
+        cfg!(target_os = "macos") && !self.surface.renders_frames
+    }
+
+    fn acts(&self, instance: u32, property: u16) -> bool {
+        let props = self.session.instances().get(instance as usize).and_then(|node| node.properties.slice(self.session.properties()));
+        props.is_some_and(|props| props.iter().any(|p| p.key == property && p.action.is_some()))
+    }
+
     pub fn perform_entry_reports(&mut self, outcome: &Outcome<'_>, surface: Surface, host: &mut (impl TextHost + AccessHost)) -> Result<()> {
         let entries = outcome.reports.iter().filter_map(|(at, report)| {
             let item = self.session.instances().get(*at)?;
@@ -40,11 +51,18 @@ impl Page<'_> {
             for (owner, report) in entries {
                 let Some(at) = page.layout.mounted_instance(owner) else { continue };
                 match report {
+                    Report::Entry(_) if page.host_holds_focus() && !page.acts(at, ON_CHANGE) => {
+                        let instances = page.session.instances();
+                        let mut around = std::iter::successors(instances[at as usize].parent, |&up| instances[up as usize].parent);
+                        if let Some(around) = around.find(|&up| page.acts(up, ON_TAP)) {
+                            page.run_field(around, &[(ON_TAP, crate::session::Input::Null)], None, surface, host)?;
+                        }
+                    }
                     Report::Entry(action) => {
-                        action.with_record(|record| page.run_field(at, &[(36, record)], None, surface, host)).transpose()?;
+                        action.with_record(|record| page.run_field(at, &[(ON_CHANGE, record)], None, surface, host)).transpose()?;
                     }
                     Report::Submit(text) => {
-                        page.run_field(at, &[(35, crate::session::Input::Text(text))], None, surface, host)?;
+                        page.run_field(at, &[(ON_TAP, crate::session::Input::Text(text))], None, surface, host)?;
                     }
                     _ => {}
                 }
@@ -99,8 +117,9 @@ impl Page<'_> {
             Typed::Text(text) | Typed::Replace { text, marked: None, .. } => Action::Text("insert", text),
             Typed::Paste(text) => Action::Text("paste", text),
             Typed::Key { code, letter, flags } => match navigation(code).or(letter) {
-                Some("c") => return Ok(Outcome { copied: self.entry(instance, rules)?.0.copied(), ..Outcome::default() }),
+                Some("c" | "copy:") => return Ok(Outcome { copied: self.entry(instance, rules)?.0.copied(), ..Outcome::default() }),
                 Some("a" | "x") if letter == Some("a") => Action::Command("selectAll", false),
+                Some(name) if name.ends_with(':') => binding(name),
                 Some(name) => desktop_key(name, flags),
                 None => Action::Ignored,
             },
@@ -123,6 +142,13 @@ impl Page<'_> {
         let copied = (action == Action::Command("cut", false)).then(|| entry.copied()).flatten();
         let reports = vec![(place, Report::Entry(action))];
         Ok(Outcome { handled: true, copied, reports, ..Outcome::default() })
+    }
+
+    pub fn entry_allows(&mut self, command: &str, rules: &impl Characters) -> Result<Option<bool>> {
+        self.sync_controls()?;
+        let Some(instance) = self.focus().filter(|&instance| self.is_entry(instance)) else { return Ok(None) };
+        let (entry, busy) = self.entry(instance, rules)?;
+        Ok(Some(entry.validates(command, busy, || true)))
     }
 
     fn entry(&self, instance: u32, rules: &impl Characters) -> Result<(Entry, bool)> {

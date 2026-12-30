@@ -137,12 +137,12 @@ impl KnownOrders {
 
 #[derive(Clone, Copy)]
 struct FieldSlot {
-    keys_start: u32,
+    keys: TableRange,
     pos: u32,
 }
 
 const EMPTY_FIELD_SLOT: FieldSlot = FieldSlot {
-    keys_start: u32::MAX,
+    keys: TableRange { start: u32::MAX, count: 0 },
     pos: u32::MAX,
 };
 
@@ -1893,10 +1893,9 @@ impl Arena {
                 constants.string(field_id).ok_or(Error::InvalidReference)?;
                 return Ok(Value::Null);
             }
-            let tag = keys_range.start;
             let idx = field_id.0 as usize;
             if let Some(slots) = self.field_cache.get_mut(idx) {
-                if slots[0].keys_start == tag {
+                if slots[0].keys == keys_range {
                     let pos = slots[0].pos;
                     if pos == u32::MAX {
                         return Ok(Value::Null);
@@ -1908,7 +1907,7 @@ impl Arena {
                         .ok_or(Error::InvalidReference);
                 }
                 for way in 1..FIELD_CACHE_WAYS {
-                    if slots[way].keys_start == tag {
+                    if slots[way].keys == keys_range {
                         let hit = slots[way];
                         slots.swap(0, way);
                         let pos = hit.pos;
@@ -1958,7 +1957,7 @@ impl Arena {
         let slots = &mut self.field_cache[idx];
         slots.copy_within(0..FIELD_CACHE_WAYS - 1, 1);
         slots[0] = FieldSlot {
-            keys_start: keys_range.start,
+            keys: keys_range,
             pos: stored_pos,
         };
         Ok(out)
@@ -2053,14 +2052,13 @@ impl Arena {
             constants.string(field_id).ok_or(Error::InvalidReference)?;
             return Ok(u32::MAX);
         }
-        let tag = keys_range.start;
         let idx = field_id.0 as usize;
         if let Some(slots) = self.field_cache.get_mut(idx) {
-            if slots[0].keys_start == tag {
+            if slots[0].keys == keys_range {
                 return Ok(slots[0].pos);
             }
             for way in 1..FIELD_CACHE_WAYS {
-                if slots[way].keys_start == tag {
+                if slots[way].keys == keys_range {
                     let hit = slots[way];
                     slots.swap(0, way);
                     return Ok(hit.pos);
@@ -2084,7 +2082,7 @@ impl Arena {
         let slots = &mut self.field_cache[idx];
         slots.copy_within(0..FIELD_CACHE_WAYS - 1, 1);
         slots[0] = FieldSlot {
-            keys_start: tag,
+            keys: keys_range,
             pos: stored_pos,
         };
         Ok(stored_pos)
@@ -2699,6 +2697,34 @@ mod tests {
             a.lookup_record_field(&c, DYNAMIC | 999, id_a),
             Err(Error::InvalidReference)
         );
+    }
+
+    #[test]
+    fn field_cache_tells_apart_records_whose_keys_start_at_the_same_place() {
+        let c = Constants::from_strings(vec!["alpha", "beta", "gamma"]);
+        let [alpha, beta, gamma] = [0, 1, 2].map(StringId);
+        for long_first in [false, true] {
+            let mut a = Arena::default();
+            let mark = a.mark();
+            a.record_ordered(&c, &[gamma], &[Value::Int(1)]).unwrap();
+            a.rewind(mark);
+            let long = a.record_ordered(&c, &[alpha, beta], &[Value::Int(2), Value::Int(3)]).unwrap();
+            let short = a.record_ordered(&c, &[alpha], &[Value::Int(4)]).unwrap();
+            a.list(&[Value::Int(5)]).unwrap();
+            let (Value::Record(long), Value::Record(short)) = (long, short) else { panic!() };
+            let mut expected = [(long, Value::Int(3), 1), (short, Value::Null, u32::MAX)];
+            if !long_first {
+                expected.reverse();
+            }
+            for (record, value, _) in expected {
+                assert_eq!(a.lookup_record_field(&c, record, beta).unwrap(), value);
+            }
+            a.field_cache.clear();
+            for (record, _, position) in expected {
+                let (keys, _) = a.dynamic_record_parts(record).unwrap();
+                assert_eq!(a.resolve_field_pos(&c, keys, beta).unwrap(), position);
+            }
+        }
     }
 
     #[test]

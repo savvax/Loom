@@ -62,6 +62,11 @@ fn testUnrepresentableInverseTranslationKeepsItsInfinity() {
     assert_eq!(Affine([0., 0.125, 2., 4., f64::MAX * 0.75, f64::MAX * 0.25]).inverted().0[4], f64::INFINITY)
 }
 #[test]
+fn a_matrix_moves_halfway() {
+    assert_eq!(I.interpolated(I.translated(10., 4., 0.), 0.5), I.translated(5., 2., 0.));
+}
+
+#[test]
 fn testSingularMatrixStillReturnsItself() {
     let a = Affine([2., 4., 1., 2., 5., 6.]);
     assert_eq!(a.inverted(), a)

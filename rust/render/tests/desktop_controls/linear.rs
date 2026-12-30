@@ -125,14 +125,14 @@ impl Screen {
         shown.display.drawing().unwrap().scrubber_frame(element, DOT)
     }
 
-    fn check(&mut self, time: f64, width: f64, moves: bool) {
+    fn check_bar(&mut self, time: f64, width: f64, moves: bool) {
         self.frame_at(time);
         let shown = self.progress();
         assert!(near(shown, width, 1.), "{shown} is not {width} at {time}");
         assert_eq!(self.wait(), moves.then_some(FRAME), "at {time}");
     }
 
-    fn changes(&self) -> Vec<f64> {
+    fn bar_changes(&self) -> Vec<f64> {
         self.events.iter().map(|event| event.strip_prefix("change ").unwrap().parse().unwrap()).collect()
     }
 
@@ -211,7 +211,7 @@ fn right_to_left_the_bar_is_mirrored() {
     plain.pixels.chunks_mut(200).for_each(<[_]>::reverse);
     assert_eq!(screen.picture(), plain);
     screen.click(50., 20.);
-    assert_eq!(screen.changes(), [0.75]);
+    assert_eq!(screen.bar_changes(), [0.75]);
 }
 
 #[test]
@@ -287,23 +287,23 @@ fn a_drag_holds_a_playing_bar_under_the_pointer_until_the_release() {
     screen.frame();
     assert_eq!(screen.progress(), 75.);
     assert_eq!(screen.wait(), None);
-    assert!(screen.changes().is_empty());
+    assert!(screen.bar_changes().is_empty());
     screen.up(125., 20.);
     screen.frame();
-    assert_eq!(screen.changes(), [0.75]);
+    assert_eq!(screen.bar_changes(), [0.75]);
     assert_eq!(screen.progress(), 0.);
 }
 
 #[test]
 fn the_bar_of_the_storage_page_glides_to_its_new_length() {
     let mut screen = glides();
-    screen.check(0.5, 40., false);
+    screen.check_bar(0.5, 40., false);
     screen.set_at(1., "progress", Input::Double(0.8));
-    screen.check(1., 40., true);
-    screen.check(1.1, 100., true);
-    screen.check(1.119, 111., true);
+    screen.check_bar(1., 40., true);
+    screen.check_bar(1.1, 100., true);
+    screen.check_bar(1.119, 111., true);
     assert_eq!(screen.progress(), 111.);
-    screen.check(1.3, 160., false);
+    screen.check_bar(1.3, 160., false);
     assert_eq!(screen.progress(), 160.);
 }
 
@@ -312,11 +312,11 @@ fn a_change_in_the_middle_starts_from_the_shown_length() {
     let mut screen = glides();
     screen.set_at(1., "progress", Input::Double(0.8));
     screen.frame_at(1.);
-    screen.check(1.05, 70., true);
+    screen.check_bar(1.05, 70., true);
     screen.set_at(1.1, "progress", Input::Double(0.2));
-    screen.check(1.1, 100., true);
-    screen.check(1.2, 70., true);
-    screen.check(1.4, 40., false);
+    screen.check_bar(1.1, 100., true);
+    screen.check_bar(1.2, 70., true);
+    screen.check_bar(1.4, 40., false);
 }
 
 #[test]
@@ -325,10 +325,10 @@ fn a_bar_that_also_gets_another_width_glides_once_to_its_final_length() {
     let both = [Event::Set(screen.slot("progress"), Input::Double(0.8)), Event::Set(screen.slot("width"), Input::Int(100))];
     screen.surface.now = 1.;
     screen.page.step(&both, &[], screen.surface, &mut Host).unwrap();
-    screen.check(1., 40., true);
-    screen.check(1.1, 60., true);
+    screen.check_bar(1., 40., true);
+    screen.check_bar(1.1, 60., true);
     assert_eq!(screen.bar().container.width, 100.);
-    screen.check(1.3, 80., false);
+    screen.check_bar(1.3, 80., false);
     assert_eq!(screen.bar().container.width, 100.);
 }
 
@@ -338,11 +338,11 @@ fn an_animated_update_moves_a_bar_without_an_animation_of_its_own() {
     let events = [Event::Animate(Curve::named("linear", 0.2, 0.)), Event::Set(screen.slot("progress"), Input::Double(0.8))];
     screen.surface.now = 1.;
     screen.page.step(&events, &[], screen.surface, &mut Host).unwrap();
-    screen.check(1., 40., true);
-    screen.check(1.1, 100., true);
-    screen.check(1.3, 160., false);
+    screen.check_bar(1., 40., true);
+    screen.check_bar(1.1, 100., true);
+    screen.check_bar(1.3, 160., false);
     screen.set_at(2., "progress", Input::Double(0.5));
-    screen.check(2., 100., false);
+    screen.check_bar(2., 100., false);
 }
 
 #[test]
@@ -351,7 +351,7 @@ fn reduce_motion_a_picture_and_a_new_window_size_place_the_bar_at_once() {
     for room in [Surface { reduces_motion: true, ..room }, Surface { rests: true, ..room }] {
         let mut screen = storage(TALL, LINEAR, room);
         screen.set_at(1., "progress", Input::Double(0.8));
-        screen.check(1., 160., false);
+        screen.check_bar(1., 160., false);
     }
     let mut resized = storage(".fillWidth().frame(height: 4)", LINEAR, room);
     resized.surface.viewport.width = 100.;
@@ -368,9 +368,9 @@ fn a_bar_that_was_away_does_not_glide_when_it_comes_back() {
     let back = [Event::Set(screen.slot("gone"), Input::Bool(false)), Event::Set(screen.slot("progress"), Input::Double(0.8))];
     screen.surface.now = 2.;
     screen.page.step(&back, &[], screen.surface, &mut Host).unwrap();
-    screen.check(2., 160., false);
+    screen.check_bar(2., 160., false);
     screen.set_at(3., "progress", Input::Double(0.2));
-    screen.check(3., 160., true);
+    screen.check_bar(3., 160., true);
 }
 
 #[test]
@@ -378,24 +378,24 @@ fn a_pressed_bar_follows_the_pointer_without_a_glide() {
     let mut screen = open(&bar(r#"["live": false]"#, LINEAR));
     screen.set_at(1., "at", Input::Double(0.75));
     screen.frame_at(1.);
-    screen.check(1.1, 100., true);
+    screen.check_bar(1.1, 100., true);
     screen.down(40., 20.);
-    screen.check(1.1, 40., false);
+    screen.check_bar(1.1, 40., false);
     screen.drag_to(180., 20.);
-    screen.check(1.15, 180., false);
+    screen.check_bar(1.15, 180., false);
     screen.up(180., 20.);
-    screen.check(1.2, 180., false);
-    assert_eq!(screen.changes(), [0.9]);
+    screen.check_bar(1.2, 180., false);
+    assert_eq!(screen.bar_changes(), [0.9]);
 }
 
 #[test]
 fn a_released_bar_whose_value_stays_goes_back_at_once() {
     let mut screen = open(&format!(r#"Slider(0.25, min: 0, max: 1, lineWidth: 4).linear(["live": false]){LINEAR}"#));
     screen.down(180., 20.);
-    screen.check(1., 180., false);
+    screen.check_bar(1., 180., false);
     screen.up(180., 20.);
-    screen.check(1.01, 50., false);
-    assert_eq!(screen.changes(), [0.9]);
+    screen.check_bar(1.01, 50., false);
+    assert_eq!(screen.bar_changes(), [0.9]);
 }
 
 #[test]
@@ -406,9 +406,9 @@ fn a_bar_that_stops_playing_glides_from_the_place_it_reached() {
     screen.frame_at(1.);
     assert_eq!(screen.width_at(41.), 80.);
     screen.set("clock", Input::Null);
-    screen.check(41., 80., true);
-    screen.check(41.1, 65., true);
-    screen.check(41.3, 50., false);
+    screen.check_bar(41., 80., true);
+    screen.check_bar(41.1, 65., true);
+    screen.check_bar(41.3, 50., false);
 }
 
 #[test]
@@ -422,7 +422,7 @@ fn a_gliding_bar_out_of_sight_asks_for_no_frames() {
     }
     screen.now = 1.15;
     screen.scroll_to(60.);
-    screen.check(1.15, 130., true);
+    screen.check_bar(1.15, 130., true);
 }
 
 #[test]
@@ -433,7 +433,7 @@ fn arrow_keys_move_a_focused_bar() {
         screen.key(key);
         screen.frame();
     }
-    assert_eq!(screen.changes(), [0.5, 0.75, 0.5]);
+    assert_eq!(screen.bar_changes(), [0.5, 0.75, 0.5]);
     assert_eq!(screen.progress(), 100.);
 }
 

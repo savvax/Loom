@@ -11,24 +11,6 @@ final class ClickTests: ScreenTestCase {
     private func down(_ screen: Screen, _ p: CGPoint, clicks: Int = 1, modifiers: UInt32 = 0) { screen.down(p, button: 0, clicks: clicks, modifiers: modifiers) }
     private func up(_ screen: Screen, _ p: CGPoint, clicks: Int = 1, modifiers: UInt32 = 0) { screen.up(p, button: 0, clicks: clicks, modifiers: modifiers) }
 
-    func testSegmentsDisabledDuringAPressKeepTheirSelection() throws {
-        let screen = try open("""
-        state locked = false
-        state tab = 0
-        Segments(titles: ["First", "Second"], binding: $tab).frame(width: 200, height: 100).disabled(locked).onChange { emit("tab", newValue) }
-        """), second = CGPoint(x: 150, y: 50)
-        down(screen, second)
-        screen.change(0) { $0.set("locked", .bool(true)) }
-        screen.frame(size, scale: 1, time: 1)
-        up(screen, second)
-        XCTAssertEqual(events, [])
-        screen.change(0) { $0.set("locked", .bool(false)) }
-        screen.frame(size, scale: 1, time: 2)
-        down(screen, second)
-        up(screen, second)
-        XCTAssertEqual(events, ["tab 1"])
-    }
-
     func testAClickOnSelectableTextDoesNotTapItsRow() throws {
         prepareDesktopText()
         for modifier in ["", ".tapOnPress()"] {
@@ -130,14 +112,6 @@ final class ClickTests: ScreenTestCase {
         down(screen, p)
         up(screen, p)
         return (events, screen.painter.field != nil || screen.painter.timeEntry != nil || screen.isRustTyping)
-    }
-
-    func testAViewAboveNativesTakesThePressFromTheControlUnderIt() throws {
-        for (control, x) in controls + [("TextField(\"Name\")", 60)] {
-            let result = try click(covering(control, button + ".aboveNatives()"), x: x)
-            XCTAssertEqual(result.events, ["button"], control)
-            XCTAssertFalse(result.isFocused, control)
-        }
     }
 
     func testOtherViewsLeaveThePressToTheControlUnderThem() throws {

@@ -61,7 +61,7 @@ fn viewport(size: Size) -> Surface {
 }
 
 #[test]
-fn resizing_drops_stale_measurements_until_a_neighbour_is_kept() {
+fn resizing_preserves_deferred_measurements_until_a_neighbour_is_kept() {
     let bytes = document("Pager(selection: 0) { Rect(); Rect(); Rect() }");
     for rtl in [false, true] {
         let mut session = Session::open(decode(&bytes, DecodeProfile::Bundled).unwrap(), Trust::App).unwrap();
@@ -79,19 +79,23 @@ fn resizing_drops_stale_measurements_until_a_neighbour_is_kept() {
         let tree = &mut layout.layout.tree;
         assert_eq!(tree.n(shown).frame.width, 160.);
         assert!(tree.n(shown).has(bit::MEASURED));
+        assert_eq!(tree.n(shown).proposal, smaller);
         assert!(!tree.n(shown).has(bit::DEFERRED));
         assert_eq!(tree.n(next).frame.width, 200.);
         assert!(tree.n(next).has(bit::DEFERRED));
-        assert!(!tree.n(next).has(bit::MEASURED));
+        assert!(tree.n(next).has(bit::MEASURED));
+        assert_eq!(tree.n(next).proposal, VIEWPORT);
         tree.own_scroll(pager).pager_keep = 1;
         tree.invalidate(pager);
         session.show(&mut layout, &mut Host, smaller).unwrap();
         let tree = &layout.layout.tree;
         assert_eq!(tree.n(next).frame.width, 160.);
         assert!(tree.n(next).has(bit::MEASURED));
+        assert_eq!(tree.n(next).proposal, smaller);
         assert!(!tree.n(next).has(bit::DEFERRED));
         assert!(tree.n(last).has(bit::DEFERRED));
-        assert!(!tree.n(last).has(bit::MEASURED));
+        assert!(tree.n(last).has(bit::MEASURED));
+        assert_eq!(tree.n(last).proposal, VIEWPORT);
     }
 }
 

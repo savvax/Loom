@@ -1,6 +1,6 @@
 use loom_animation_clock::{
     Change, Completion, Curve, Easing, FrameClockRegistry, FramePacer, Frames, Key, Keyframe, Kind, LayerId, LayerState, Output, Preset, Property,
-    Reason, ResidualMotion, ScalarTrack, Segment, StrokeKeyframes, Timeline, Timing, Values, bezier, residual_spring,
+    Reason, ResidualMotion, ScalarTrack, Segment, StrokeKeyframes, Timeline, Timing, Update, Values, bezier, residual_spring,
 };
 use std::sync::Arc;
 
@@ -873,4 +873,334 @@ fn repeating_track_wraps_only_at_the_boundary() {
     assert!(track.sample(boundary.next_down()).unwrap() > 0.99);
     assert_eq!(track.sample(boundary), Some(0.));
     assert!(track.sample(boundary.next_up()).unwrap() < 0.01);
+}
+
+fn set(layer: LayerId, property: Property, destination: f64, timing: Option<Timing>, token: u64) -> Change {
+    Change { layer, property, destination, timing, frames: None, token: Some(token) }
+}
+
+fn ended(token: u64) -> Completion {
+    Completion { token, finished: true }
+}
+
+fn cancelled(token: u64) -> Completion {
+    Completion { token, finished: false }
+}
+
+#[test]
+fn springs_settle_and_move_as_in_core_animation() {
+    for (mass, stiffness, damping, duration) in [
+        (1., 100., 10., 1.4727003346780927),
+        (1., 157.9, 25.13, 0.9062537844901495),
+        (3., 1000., 500., 0.6),
+        (1., 100., 1., 13.91321015404625),
+        (1., 100., 20., 1.),
+        (1., 100., 40., 1.),
+        (2., 50., 5., 5.709949219777522),
+        (1., 1000., 5., 2.7936290965492487),
+        (1., 1., 2., 9.3),
+        (1., 157.9, 20., 0.7746818360646033),
+        (10000., 1., 1., 138254.8576536679),
+        (1., 100., 0., 3.4028234663852886e38),
+    ] {
+        let own = Timing::settling_duration(mass, stiffness, damping);
+        assert!(near(own / duration, 1., 1e-9), "{mass} {stiffness} {damping}: {own}");
+    }
+    let spring = |mass, stiffness, damping, spring_duration| {
+        let mut timing = Timing::new(Kind::Spring { mass, stiffness, damping, spring_duration }, 0.5, 0.);
+        timing.duration = timing.playing_duration();
+        timing
+    };
+    for (timing, expected) in [
+        (spring(3., 1000., 500., 0.), 54.47784066200256),
+        (spring(1., 100., 10., 0.), 34.02998447418213),
+    ] {
+        let mut timeline = Timeline::new();
+        let layer = timeline.make_layer(LayerState::default());
+        let mut out = Output::default();
+        timeline.commit(0., &[move_to(layer, 100., timing, 1)], &mut out);
+        timeline.advance(0.1, &mut out);
+        let shown = x(&timeline, layer).unwrap();
+        assert!(near(shown, expected, 1e-3), "{shown} {expected}");
+    }
+    assert_eq!(spring(1., 1., 1., 3.).duration, 0.5);
+}
+
+#[test]
+fn every_part_of_a_property_moves_halfway() {
+    for (from, to, half) in [
+        (0., 3., 1.5), (1., 2., 1.5), (0., 2., 1.), (4., 0., 2.), (2., 4., 3.), (0., 6., 3.), (0., 4., 2.),
+        (-10., 10., 0.), (0., 8., 4.), (0., 10., 5.), (0., 1., 0.5), (1., 1., 1.),
+    ] {
+        let mut timeline = Timeline::new();
+        let layer = timeline.make_layer(LayerState { position_x: from, position_y: from, ..LayerState::default() });
+        let mut out = Output::default();
+        let changes = [Property::PositionX, Property::PositionY].map(|property| set(layer, property, to, Some(linear(1.)), 1));
+        timeline.commit(0., &changes, &mut out);
+        timeline.advance(0.5, &mut out);
+        for property in [Property::PositionX, Property::PositionY] {
+            assert_eq!(timeline.presentation(layer, property), Some(half), "{from} {to}");
+        }
+    }
+}
+
+#[test]
+fn an_interrupted_spring_goes_on_from_where_it_is() {
+    let spring = Timing::spring(0.4, 0.3, 0.);
+    let mut timeline = Timeline::new();
+    let layer = timeline.make_layer(LayerState::default());
+    let mut out = Output::default();
+    timeline.commit(0., &[move_to(layer, 100., spring, 1)], &mut out);
+    timeline.advance(0.1, &mut out);
+    let before = x(&timeline, layer).unwrap();
+    assert!((10. ..=95.).contains(&before), "{before}");
+    timeline.commit(0.1, &[move_to(layer, 0., spring, 2)], &mut out);
+    assert_eq!(x(&timeline, layer), Some(before));
+    timeline.advance(0.101, &mut out);
+    assert!(near(x(&timeline, layer).unwrap(), before, 0.5));
+    timeline.advance(60., &mut out);
+    assert_eq!(out.completions, [cancelled(1), ended(2)]);
+    assert!(!timeline.has_animations());
+}
+
+#[test]
+fn completions_come_once_with_the_right_flag() {
+    let mut timeline = Timeline::new();
+    let [a, c] = [0; 2].map(|_| timeline.make_layer(LayerState { opacity: 0., ..LayerState::default() }));
+    let mut out = Output::default();
+    let fade = |layer, to, token| set(layer, Property::Opacity, to, Some(linear(1.)), token);
+    timeline.commit(0., &[fade(a, 1., 1)], &mut out);
+    timeline.commit(0., &[fade(c, 1., 2)], &mut out);
+    timeline.commit(0.5, &[fade(c, 1., 3)], &mut out);
+    assert_eq!(out.completions, [cancelled(2)]);
+    timeline.advance(1., &mut out);
+    timeline.advance(1., &mut out);
+    assert_eq!(out.completions, [cancelled(2), ended(1)]);
+    timeline.remove(c, &mut out);
+    timeline.remove(c, &mut out);
+    assert_eq!(out.completions, [cancelled(2), ended(1), cancelled(3)]);
+    timeline.advance(5., &mut out);
+    assert_eq!(timeline.presentation(a, Property::Opacity), Some(1.));
+    assert!(!timeline.has_animations());
+    timeline.remove(a, &mut out);
+    assert_eq!(out.completions.len(), 3);
+    assert_eq!(timeline.presentation(a, Property::Opacity), None);
+}
+
+#[test]
+fn a_late_move_shows_its_first_value_until_it_begins() {
+    let mut timeline = Timeline::new();
+    let layer = timeline.make_layer(LayerState { position_x: 2., ..LayerState::default() });
+    let mut out = Output::default();
+    let late = Timing::new(Kind::Timing(Preset::Linear), 1., 0.5);
+    timeline.commit(10., &[move_to(layer, 4., late, 1)], &mut out);
+    for (now, shown) in [(10., 2.), (10.5, 2.), (11., 3.), (11.4, 3.8)] {
+        timeline.advance(now, &mut out);
+        assert!(near(x(&timeline, layer).unwrap(), shown, 1e-9), "{now}");
+        assert!(timeline.has_animations() && out.completions.is_empty(), "{now}");
+    }
+    timeline.advance(11.5, &mut out);
+    assert_eq!(out.completions, [ended(1)]);
+    assert!(!timeline.has_animations());
+}
+
+#[test]
+fn what_cannot_be_played_ends_at_once() {
+    let mut timeline = Timeline::new();
+    let layer = timeline.make_layer(LayerState { opacity: 0., ..LayerState::default() });
+    let mut out = Output::default();
+    let fade = |to, timing| set(layer, Property::Opacity, to, Some(timing), 1);
+    timeline.commit(0., &[fade(0.5, linear(0.))], &mut out);
+    assert_eq!(out.completions, [ended(1)]);
+    timeline.advance(1., &mut out);
+    assert_eq!(timeline.presentation(layer, Property::Opacity), Some(0.5));
+    out.clear();
+    let massless = Kind::Spring { mass: 0., stiffness: 1., damping: 1., spring_duration: 0. };
+    let broken = [
+        (f64::NAN, linear(1.)),
+        (f64::INFINITY, linear(1.)),
+        (1., linear(f64::NAN)),
+        (1., linear(f64::INFINITY)),
+        (1., Timing::new(Kind::Bezier(2., 0., 0., 1.), 1., 0.)),
+        (1., Timing::new(massless, 1., 0.)),
+        (1., Timing::spring(f64::NAN, 0., 0.)),
+    ];
+    for (to, timing) in broken {
+        timeline.commit(1., &[fade(to, timing)], &mut out);
+    }
+    assert_eq!(out.completions, [cancelled(1); 7]);
+    assert!(out.updates.is_empty() && !timeline.has_animations());
+    assert_eq!(timeline.model(layer, Property::Opacity), Some(0.5));
+}
+
+#[test]
+fn extreme_times_stay_within_the_values() {
+    let extremes = [1e-310, f64::from_bits(1), 1., 1e300, f64::MAX];
+    for duration in extremes {
+        for keyframes in [vec![], vec![Keyframe { time: 0.5, value: 1. }]] {
+            for hold in [false, true] {
+                let segments = hold.then(|| vec![Segment::Hold; keyframes.len() + 1]);
+                let mut timeline = Timeline::new();
+                let layer = timeline.make_layer(LayerState::default());
+                let mut out = Output::default();
+                let frames = Some(Arc::new(Frames { keyframes: keyframes.clone(), segments }));
+                timeline.commit(0., &[Change { frames, ..move_to(layer, 2., linear(duration), 1) }], &mut out);
+                for now in [0., 0.5, 1e9, f64::MAX] {
+                    timeline.advance(now, &mut out);
+                    let shown = x(&timeline, layer).unwrap();
+                    assert!((0. ..=2.).contains(&shown), "{duration} {now} {shown}");
+                }
+                assert_eq!(out.completions, [ended(1)], "{duration}");
+                assert_eq!(x(&timeline, layer), Some(2.), "{duration}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_frame_shows_its_values_before_it_reports_every_end() {
+    let mut timeline = Timeline::new();
+    let layer = timeline.make_layer(LayerState::default());
+    let mut out = Output::default();
+    let update = |property, value| Update { layer, property, value };
+    timeline.commit(0., &[set(layer, Property::PositionX, 1., None, 1), set(layer, Property::Opacity, 0., None, 2)], &mut out);
+    assert_eq!(out.updates, [update(Property::PositionX, 1.), update(Property::Opacity, 0.)]);
+    assert_eq!(out.completions, [ended(1), ended(2)]);
+    for (now, to) in [(1., 2.), (2., 3.)] {
+        out.clear();
+        timeline.commit(now, &[set(layer, Property::PositionX, to, None, 3)], &mut out);
+        assert_eq!(out.updates, [update(Property::PositionX, to)]);
+        assert_eq!(out.completions, [ended(3)]);
+    }
+    assert_eq!(timeline.model(layer, Property::PositionX), Some(3.));
+}
+
+#[test]
+fn a_removed_layer_cancels_each_move_once_and_refuses_later_ones() {
+    let mut timeline = Timeline::new();
+    let [old, fresh] = [0; 2].map(|_| timeline.make_layer(LayerState::default()));
+    let mut out = Output::default();
+    let moves = [Property::PositionX, Property::PositionY].map(|property| set(old, property, 10., Some(linear(1.)), 1 + property as u64));
+    timeline.commit(0., &moves, &mut out);
+    assert!(out.updates.is_empty());
+    timeline.remove(old, &mut out);
+    timeline.remove(old, &mut out);
+    assert!(!timeline.is_attached(old) && !timeline.has_animations());
+    timeline.commit(1., &[set(old, Property::PositionX, 99., None, 3)], &mut out);
+    assert_eq!(out.completions, [cancelled(1), cancelled(2), cancelled(3)]);
+    timeline.commit(1., &[set(fresh, Property::PositionX, 20., None, 4)], &mut out);
+    timeline.advance(2., &mut out);
+    assert_eq!(out.updates, [Update { layer: fresh, property: Property::PositionX, value: 20. }]);
+    assert_eq!(x(&timeline, fresh), Some(20.));
+    assert_eq!(x(&timeline, old), None);
+}
+
+#[test]
+fn a_new_target_waits_for_its_own_end_when_the_old_one_is_cancelled() {
+    let mut timeline = Timeline::new();
+    let layer = timeline.make_layer(LayerState::default());
+    let mut out = Output::default();
+    timeline.commit(0., &[move_to(layer, 10., linear(1.), 1)], &mut out);
+    timeline.commit(0.5, &[move_to(layer, 20., linear(1.), 2), set(layer, Property::Opacity, 1., None, 3)], &mut out);
+    assert_eq!(out.completions, [cancelled(1), ended(3)]);
+    assert_eq!(timeline.model(layer, Property::PositionX), Some(20.));
+    assert_eq!(x(&timeline, layer), Some(5.));
+    timeline.advance(1.5, &mut out);
+    assert_eq!(out.completions, [cancelled(1), ended(3), ended(2)]);
+    assert_eq!(x(&timeline, layer), Some(20.));
+    assert!(!timeline.has_animations());
+}
+
+#[test]
+fn unchanged_and_refused_writes_report_once_each() {
+    let mut timeline = Timeline::new();
+    let layer = timeline.make_layer(LayerState::default());
+    let mut out = Output::default();
+    for index in 0..=10_000 {
+        let valid = index % 2 == 0;
+        timeline.commit(if valid { 0. } else { f64::NAN }, &[set(layer, Property::Opacity, 1., None, index)], &mut out);
+        assert_eq!(out.completions.last(), Some(&Completion { token: index, finished: valid }));
+    }
+    assert_eq!(out.completions.len(), 10_001);
+    assert!(out.updates.is_empty());
+}
+
+#[test]
+fn a_dropped_layer_gives_its_place_to_the_next_one() {
+    let mut timeline = Timeline::new();
+    let mut out = Output::default();
+    for step in 0..100 {
+        let layer = timeline.make_layer(LayerState::default());
+        assert_eq!(layer.index(), 0, "{step}");
+        timeline.commit(f64::from(step), &[set(layer, Property::Opacity, 0.5, None, 1)], &mut out);
+        timeline.remove(layer, &mut out);
+    }
+    let layers: Vec<_> = (0..2000).map(|_| timeline.make_layer(LayerState::default())).collect();
+    let changes: Vec<_> = layers.iter().map(|&layer| set(layer, Property::Opacity, 0.5, None, 1)).collect();
+    timeline.commit(100., &changes, &mut out);
+    for layer in layers {
+        timeline.remove(layer, &mut out);
+    }
+    let next = timeline.make_layer(LayerState::default());
+    timeline.commit(101., &[set(next, Property::Opacity, 0.5, None, 1)], &mut out);
+    assert!(next.index() < 2000);
+}
+
+#[test]
+fn a_removed_layer_stays_silent_after_its_place_is_taken() {
+    let mut timeline = Timeline::new();
+    let old = timeline.make_layer(LayerState::default());
+    let mut out = Output::default();
+    timeline.commit(0., &[set(old, Property::PositionY, 10., Some(linear(1.)), 1)], &mut out);
+    timeline.remove(old, &mut out);
+    assert!(!timeline.is_attached(old) && !timeline.has_animations());
+    assert_eq!(out.completions, [cancelled(1)]);
+    let fresh = timeline.make_layer(LayerState::default());
+    assert_ne!(old, fresh);
+    out.clear();
+    timeline.commit(0., &[set(fresh, Property::PositionY, 5., Some(linear(1.)), 2), set(old, Property::PositionY, 99., None, 3)], &mut out);
+    timeline.remove(old, &mut out);
+    assert_eq!(out.completions, [cancelled(3)]);
+    timeline.advance(2., &mut out);
+    assert_eq!(out.completions, [cancelled(3), ended(2)]);
+    assert_eq!(timeline.presentation(old, Property::PositionY), None);
+    assert!(timeline.is_attached(fresh));
+    assert_eq!(out.updates, [Update { layer: fresh, property: Property::PositionY, value: 5. }]);
+}
+
+#[test]
+fn a_move_that_starts_at_the_end_of_another_goes_on_from_there() {
+    let mut timeline = Timeline::new();
+    let layer = timeline.make_layer(LayerState::default());
+    let mut out = Output::default();
+    let shown = |value| Update { layer, property: Property::PositionX, value };
+    timeline.commit(0., &[move_to(layer, 4., linear(1.), 1)], &mut out);
+    timeline.advance(1., &mut out);
+    assert_eq!((&out.updates[..], &out.completions[..]), (&[shown(4.)][..], &[ended(1)][..]));
+    timeline.commit(1., &[move_to(layer, 8., linear(1.), 2)], &mut out);
+    assert_eq!(timeline.model(layer, Property::PositionX), Some(8.));
+    assert_eq!(x(&timeline, layer), Some(4.));
+    assert!(timeline.has_animations());
+    timeline.advance(2., &mut out);
+    assert_eq!((&out.updates[..], &out.completions[..]), (&[shown(4.), shown(8.)][..], &[ended(1), ended(2)][..]));
+    assert!(!timeline.has_animations());
+}
+
+#[test]
+fn a_layer_without_a_place_is_refused_and_changes_nothing() {
+    let mut owner = Timeline::new();
+    let mut foreign = Timeline::new();
+    let layer = owner.make_layer(LayerState::default());
+    let mut out = Output::default();
+    owner.commit(0., &[set(layer, Property::Opacity, 0., Some(linear(1.)), 1)], &mut out);
+    let mut refused = Output::default();
+    foreign.commit(0., &[set(LayerId::new(u32::MAX, u32::MAX), Property::Opacity, 0.25, None, 2)], &mut refused);
+    foreign.remove(LayerId::new(u32::MAX, u32::MAX), &mut refused);
+    assert_eq!(refused.completions, [cancelled(2)]);
+    assert!(refused.updates.is_empty());
+    assert!(owner.is_attached(layer));
+    assert_eq!(owner.model(layer, Property::Opacity), Some(0.));
+    assert_eq!(owner.presentation(layer, Property::Opacity), Some(1.));
+    owner.advance(1., &mut out);
+    assert_eq!(owner.presentation(layer, Property::Opacity), Some(0.));
 }

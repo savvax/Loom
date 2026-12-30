@@ -148,10 +148,279 @@ pub(super) fn draw(color: Hsv, bounds: Frame, pen: &mut Pen<'_>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::controls::Point;
+    use crate::controls::pickers::{ColorPart, hex};
+
+    const PICKER_FRAME: Frame = Frame {
+        x: 0.,
+        y: 0.,
+        width: 350.,
+        height: 122.,
+    };
+
+    #[test]
+    fn picker_rgb_round_trips_and_formats_color() {
+        for rgb in (0..=0xffffff).step_by(4099) {
+            assert_eq!(packed(unpacked(rgb)), rgb);
+            assert_eq!(read(std::str::from_utf8(&hex(rgb)).unwrap()), Some(rgb));
+        }
+        for (hue, saturation, brightness, expected) in [
+            (0., 0., 0., b"#000000"),
+            (0., 0., 1., b"#ffffff"),
+            (0., 1., 1., b"#ff0000"),
+            (1., 1., 1., b"#ff0000"),
+            (1. / 3., 1., 1., b"#00ff00"),
+            (2. / 3., 1., 1., b"#0000ff"),
+            (0.5, 0.5, 0.8, b"#66cccc"),
+        ] {
+            assert_eq!(
+                &hex(packed(Hsv {
+                    hue,
+                    saturation,
+                    brightness
+                })),
+                expected
+            );
+        }
+        assert_eq!(&hex(packed(unpacked(0x00000a))), b"#00000a");
+        for byte in 0..=255 {
+            let expected = format!("#{byte:02x}{byte:02x}{byte:02x}");
+            assert_eq!(
+                &hex(packed(unpacked(byte * 0x10101)))[..],
+                expected.as_bytes()
+            );
+        }
+    }
+
+    #[test]
+    fn picker_hsv_samples_match_the_channel_formula() {
+        for h in 0..=14 {
+            for s in 0..=7 {
+                for v in 0..=9 {
+                    let hue = f64::from(h) * 0.07;
+                    let saturation = f64::from(s) * 0.13;
+                    let brightness = f64::from(v) * 0.11;
+                    let expected = [5., 3., 1.].into_iter().fold(0, |rgb, n| {
+                        let k = (n + hue * 6.) % 6.;
+                        let channel = brightness * (1. - saturation * k.min(4. - k).clamp(0., 1.));
+                        rgb << 8 | (channel * 255.).round() as u32
+                    });
+                    assert_eq!(
+                        packed(Hsv {
+                            hue,
+                            saturation,
+                            brightness
+                        }),
+                        expected
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn picker_rejects_bad_colors_and_applies_host_changes_during_drag() {
+        assert_eq!(
+            ["#2481cc", "2481CC", "#2481ccff"].map(read),
+            [Some(0x2481cc); 3]
+        );
+        let invalid = [
+            "",
+            "#",
+            "#12345",
+            "+12345",
+            "#zzzzzz",
+            "red",
+            "\u{ff11}23456",
+        ];
+        assert_eq!(invalid.map(read), [None; 7]);
+        let mut picker = Picker::default();
+        picker.show(read("#ff0000"));
+        let spot = Point { x: 175., y: 41. };
+        assert_eq!(
+            picker.touch(PICKER_FRAME, ColorTouch::Press(spot)),
+            Some(0x80ffff)
+        );
+        assert_eq!(packed(picker.show(read("#ffff00"))), 0xffff00);
+        assert_eq!(
+            picker.touch(PICKER_FRAME, ColorTouch::Drag(spot)),
+            Some(0x80ffff)
+        );
+    }
+
+    #[test]
+    fn picker_preserves_the_part_for_each_copied_gesture() {
+        let geometry = ColorGeometry::new(350., 122.);
+        let at = Point { x: 42., y: 82. };
+        assert_eq!(geometry.part(at, Frame::default()), ColorPart::Brightness);
+        assert_eq!(
+            geometry.part(Point { x: 308., y: 82. }, Frame::default()),
+            ColorPart::Plane
+        );
+        let mut first = ColorPicker::default();
+        assert!(first.show_rgb(0xff0000, &RGB));
+        assert!(!first.show_rgb(0xff0000, &RGB));
+        assert_eq!(
+            geometry.pick(ColorPart::Brightness, at, first.color),
+            first.color
+        );
+        assert_eq!(first.press(at, &geometry, None, &RGB), 0xff0000);
+        let (shown, part) = first.tracking();
+        let mut second = ColorPicker::restore(first.color, shown, part);
+        first.cancel();
+        assert_eq!(first.release(&RGB), None);
+        assert_eq!(
+            second.drag(Point { x: 175., y: 0. }, &geometry, &RGB),
+            Some(0x800000)
+        );
+        assert_eq!(second.release(&RGB), Some(0x800000));
+        assert_eq!(packed(first.color), 0xff0000);
+
+        assert_eq!(
+            first.press(Point { x: 175., y: 97. }, &geometry, None, &RGB),
+            0x800000
+        );
+        assert_eq!(
+            first.drag(Point { x: 241.5, y: 10. }, &geometry, &RGB),
+            Some(0x400000)
+        );
+        assert_eq!(
+            first.color,
+            Hsv {
+                hue: 0.,
+                saturation: 1.,
+                brightness: 0.25
+            }
+        );
+        assert_eq!(first.release(&RGB), Some(0x400000));
+        assert_eq!(
+            first.press(Point { x: 241.5, y: 77. }, &geometry, None, &RGB),
+            0x400000
+        );
+        assert_eq!(
+            first.drag(Point { x: 42., y: 40. }, &geometry, &RGB),
+            Some(0xff0000)
+        );
+        first.press(Point { x: 70., y: 41. }, &geometry, None, &RGB);
+        first.drag(Point { x: 140., y: 97. }, &geometry, &RGB);
+        assert_eq!(
+            first.color,
+            Hsv {
+                hue: 0.4,
+                saturation: 0.,
+                brightness: 1.
+            }
+        );
+    }
+
+    #[test]
+    fn picker_uses_the_shown_pointer_and_ignores_parts_without_space() {
+        let mut picker = Picker::default();
+        let bounds = Frame {
+            width: 60.,
+            ..PICKER_FRAME
+        };
+        assert_eq!(ColorGeometry::new(60., 122.).bar.width, 0.);
+        let initial = picker.show(read("#2481cc"));
+        picker.touch(bounds, ColorTouch::Press(Point { x: 30., y: 90. }));
+        assert_eq!(
+            picker.state.color,
+            Hsv {
+                hue: 0.5,
+                saturation: 0.,
+                ..initial
+            }
+        );
+
+        let mut picker = Picker::default();
+        picker.show(read("#2481cc"));
+        for bounds in [
+            Frame {
+                height: 40.,
+                ..PICKER_FRAME
+            },
+            Frame::default(),
+        ] {
+            assert_eq!(
+                picker.touch(bounds, ColorTouch::Press(Point::default())),
+                Some(0x2481cc)
+            );
+            assert_eq!(picker.state.color, initial);
+        }
+        let geometry = ColorGeometry::new(350., 122.);
+        let shown = geometry.pointer(1.);
+        let spot = Point {
+            x: shown.x + shown.width / 2.,
+            y: shown.y + 2.,
+        };
+        let mut state = ColorPicker::default();
+        state.show_rgb(0x800000, &RGB);
+        assert_eq!(state.press(spot, &geometry, Some(shown), &RGB), 0xff0000);
+        let mut state = ColorPicker::default();
+        state.show_rgb(0x800000, &RGB);
+        state.press(spot, &geometry, None, &RGB);
+        assert_eq!(state.color.brightness, 128. / 255.);
+        assert!(state.color.saturation < 0.1);
+    }
+
+    #[test]
+    fn picker_cancels_and_preserves_exact_hue_when_clamped_or_echoed() {
+        let mut picker = Picker::default();
+        picker.show(read("#ff0000"));
+        let press = |x, y| ColorTouch::Press(Point { x, y });
+        let drag = |x, y| ColorTouch::Drag(Point { x, y });
+        assert_eq!(picker.touch(PICKER_FRAME, drag(70., 0.)), None);
+        assert_eq!(picker.touch(PICKER_FRAME, ColorTouch::Release), None);
+        assert_eq!(picker.touch(PICKER_FRAME, press(175., 41.)), Some(0x80ffff));
+        assert_eq!(picker.touch(PICKER_FRAME, drag(175., 41.)), None);
+        assert_eq!(
+            picker.touch(PICKER_FRAME, ColorTouch::Release),
+            Some(0x80ffff)
+        );
+        assert_eq!(picker.touch(PICKER_FRAME, ColorTouch::Release), None);
+        picker.touch(PICKER_FRAME, press(175., 41.));
+        picker.touch(PICKER_FRAME, ColorTouch::Cancel);
+        assert_eq!(picker.touch(PICKER_FRAME, drag(70., 0.)), None);
+        assert_eq!(picker.touch(PICKER_FRAME, ColorTouch::Release), None);
+
+        let start = picker.show(read("#2481cc"));
+        picker.touch(PICKER_FRAME, press(100., 97.));
+        assert_eq!(picker.touch(PICKER_FRAME, drag(500., 97.)), Some(0));
+        let black = Hsv {
+            brightness: 0.,
+            ..start
+        };
+        assert_eq!(picker.state.color, black);
+        assert_eq!(picker.show(read("#000000")), black);
+        assert_eq!(picker.show(None), black);
+        assert_eq!(picker.show(read("not a colour")), black);
+        assert_eq!(picker.touch(PICKER_FRAME, ColorTouch::Release), Some(0));
+        assert_eq!(
+            picker.show(read("#ffffff")),
+            Hsv {
+                hue: 0.,
+                saturation: 0.,
+                brightness: 1.
+            }
+        );
+
+        picker.show(read("#2481cc"));
+        picker.touch(PICKER_FRAME, press(0., 30.));
+        assert_eq!(picker.state.color.hue, 0.);
+        picker.touch(PICKER_FRAME, drag(-900., -900.));
+        assert_eq!(
+            (picker.state.color.hue, picker.state.color.saturation),
+            (1. / 350., 1.)
+        );
+        picker.touch(PICKER_FRAME, drag(f64::INFINITY, 900.));
+        assert_eq!(
+            (picker.state.color.hue, picker.state.color.saturation),
+            (1., 0.)
+        );
+    }
 
     #[test]
     fn color_picker_keeps_the_chosen_part_and_exact_hsv_between_reports() {
-        use crate::controls::Point;
         let mut picker = Picker::default();
         let bounds = Frame { width: 350., height: 122., ..Frame::default() };
         let press = |x, y| ColorTouch::Press(Point { x, y });
@@ -188,7 +457,6 @@ mod tests {
 
     #[test]
     fn color_picker_ignores_unchanged_input_and_repaints_a_shared_color() {
-        use crate::controls::Point;
         let bounds = Frame { width: 350., height: 122., ..Frame::default() };
         let (mut first, mut second) = (Picker::default(), Picker::default());
         let initial = read("#2481cc");

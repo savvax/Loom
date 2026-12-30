@@ -312,3 +312,146 @@ impl Dependencies {
         self.consumers[id].reads = updated;
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::Value;
+    use std::collections::BTreeSet;
+
+    fn slots(values: &[u32]) -> Vec<SlotId> {
+        values.iter().copied().map(SlotId).collect()
+    }
+
+    fn reading(values: &[u32]) -> Dependencies {
+        let mut dependencies = Dependencies::default();
+        dependencies.add(
+            0,
+            0,
+            PropertyValue::Constant(Value::Null),
+            &mut slots(values),
+        );
+        dependencies
+    }
+
+    fn assert_pair(left: &[u32], right: &[u32]) {
+        let expected = left.iter().any(|slot| right.contains(slot));
+        for (reads, changed) in [(left, right), (right, left)] {
+            let dependencies = reading(reads);
+            let changed = slots(changed);
+            assert_eq!(
+                !dependencies.affected_by(&changed).is_empty(),
+                expected,
+                "{left:?} {right:?}"
+            );
+            let consumers = &dependencies.consumers;
+            assert_eq!(
+                consumers.iter().any(|c| c.reads_any(&changed)),
+                expected,
+                "{left:?} {right:?}"
+            );
+        }
+        let union: BTreeSet<u32> = left.iter().chain(right).copied().collect();
+        let both = reading(&[left, right].concat());
+        assert_eq!(both.len(), usize::from(!union.is_empty()));
+        for consumer in &both.consumers {
+            assert!(
+                consumer
+                    .slots()
+                    .iter()
+                    .map(|slot| slot.0)
+                    .eq(union.iter().copied())
+            );
+            let mut backwards: Vec<_> = union.iter().rev().copied().map(SlotId).collect();
+            assert!(consumer.updated_reads(&mut backwards).is_none());
+        }
+        for slot in union
+            .iter()
+            .copied()
+            .chain([0, 63, 64, 65, 127, 128, 4095, 4096])
+        {
+            assert_eq!(
+                !both.affected_by(&[SlotId(slot)]).is_empty(),
+                union.contains(&slot)
+            );
+        }
+    }
+
+    #[test]
+    fn sparse_slots_of_a_large_state_meet_only_themselves() {
+        let groups: [&[u32]; 8] = [
+            &[],
+            &[0],
+            &[63, 64],
+            &[127],
+            &[64, 190, 4095],
+            &[2047, 3002],
+            &[2048, 4094],
+            &[63, 127, 4095],
+        ];
+        for left in groups {
+            for right in groups {
+                assert_pair(left, right);
+            }
+        }
+        for (left, right) in [
+            (&[64, 127][..], &[128, 191][..]),
+            (&[128], &[64, 192]),
+            (&[64, 192], &[192]),
+            (&[192], &[64, 192, 4095]),
+            (&[4095], &[4094]),
+            (&[4095], &[64, 4095]),
+            (&[], &[4095]),
+            (&[64, 4095], &[2048]),
+            (&[4095], &[64, 2048]),
+            (&[64, 4095], &[3]),
+            (&[300, 900], &[100]),
+            (&[4095, 64, 130, 2048, 7, 2111], &[4095]),
+            (&[4095], &[4031]),
+            (&[64], &[128]),
+        ] {
+            assert_pair(left, right);
+        }
+    }
+
+    #[test]
+    fn random_slots_of_a_large_state_match_a_reference_set() {
+        let mut state = 0x0510_75e7_u64;
+        let mut next = || {
+            state = state.wrapping_add(0x9e37_79b9_7f4a_7c15);
+            let z = (state ^ (state >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+            let z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+            z ^ (z >> 31)
+        };
+        let shapes = [
+            (0, 64),
+            (0, 201),
+            (64, 64),
+            (3000, 1096),
+            (4032, 64),
+            (0, 4096),
+        ];
+        let mut met = 0;
+        for _ in 0..2000 {
+            let mut random = || {
+                let (start, count) = shapes[(next() % shapes.len() as u64) as usize];
+                (0..next() % 5)
+                    .map(|_| start + (next() % count) as u32)
+                    .collect::<Vec<_>>()
+            };
+            let left = [random(), random()].concat();
+            let right = random();
+            assert_pair(&left, &right);
+            met += usize::from(left.iter().any(|slot| right.contains(slot)));
+            for _ in 0..left.len() + right.len() + redraws(&left, &right) {
+                next();
+            }
+        }
+        assert!(met > 0);
+    }
+
+    fn redraws(left: &[u32], right: &[u32]) -> usize {
+        let union: BTreeSet<_> = left.iter().chain(right).collect();
+        3 * union.len() - usize::from(!union.is_empty())
+    }
+}

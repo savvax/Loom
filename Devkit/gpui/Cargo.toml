@@ -77,6 +77,7 @@ objc2-quartz-core = { version = "0.3", default-features = false, features = ["st
 tiny-skia-path = "0.12"
 
 [dev-dependencies]
+loom-animation-clock = { path = "../../rust/animation-clock" }
 gpui_renderer_cpu = { git = "https://github.com/TelegramMessenger/gpui", rev = "c6f931bb883ef322298628c2870fe50f75e1fe10", features = ["headless-renderer"] }
 loom-compiler = { path = "../../rust/compiler" }
 loom-wire-bytes = { path = "../../rust/wire-bytes" }
@@ -85,8 +86,10 @@ naga = { version = "31.0.1", features = ["wgsl-in"] }
 [lib]
 crate-type = ["staticlib", "rlib"]
 
+[target.'cfg(any(target_os = "linux", target_os = "macos"))'.dev-dependencies]
+gpui_renderer_wgpu = { git = "https://github.com/TelegramMessenger/gpui", rev = "c6f931bb883ef322298628c2870fe50f75e1fe10", features = ["headless-renderer"] }
+
 [target.'cfg(target_os = "linux")'.dev-dependencies]
-gpui_renderer_wgpu = { git = "https://github.com/TelegramMessenger/gpui", rev = "c6f931bb883ef322298628c2870fe50f75e1fe10" }
 x11rb = { version = "0.13", features = ["xtest"] }
 
 [target.'cfg(target_os = "windows")'.dev-dependencies]

@@ -362,7 +362,6 @@ final class ExpressionLanguageTests: XCTestCase {
 
     func testMalformedCallsInBinariesAreRejectedOrHarmless() throws {
         var doc = Document(state: [StateSlot(name: "x", initial: 1)], exprs: [Expr(code: [.slot(0), .apply(0, 1)])], nodes: [Node(kind: .text, props: [Prop(.text, .expr(0))])])
-        XCTAssertTrue(doc.exprs[0].deps.contains(0))
         let rt = LoomRustSession(document: try Document(data: doc.encoded()))
         XCTAssertEqual(rt.root.style.text, "")
         doc.exprs = [Expr(code: [.apply(7, 0)])]

@@ -437,6 +437,10 @@ impl Stand {
     }
 
     fn of(draw: extern "C" fn(f32, f32, f32, f64), scale: f32) -> Self {
+        Self::using(draw, scale, gpui_platform::current_headless_renderer)
+    }
+
+    fn using(draw: extern "C" fn(f32, f32, f32, f64), scale: f32, renderer: fn() -> gpui::Result<Option<Box<dyn gpui::PlatformHeadlessRenderer>>>) -> Self {
         forget();
         surface::recycle();
         TEXTS.take().into_values().for_each(|id| text::loom_text_free(id));
@@ -444,7 +448,7 @@ impl Stand {
         install_hooks(draw, mouse, scroll, key);
         let system = gpui_platform::current_text_system();
         text::install_platform(system.clone());
-        let cx = TestAppContext::builder().with_text_system(system).with_renderer_factory(gpui_platform::current_headless_renderer).build();
+        let cx = TestAppContext::builder().with_text_system(system).with_renderer_factory(renderer).build();
         let window: AnyWindowHandle = cx.open_headless_window(size(px(120.), px(90.)), screen).unwrap().into();
         cx.platform().window(window).unwrap().simulate_scale_factor_change(scale);
         let mut stand = Self { cx, window };
@@ -1746,7 +1750,7 @@ fn a_switch_marks_both_windows_at_once_then_what_changes_and_takes_every_mark_aw
     let turn = |on: bool| move || panes::loom_show_damage(on);
     let show = |parts: &[Part]| {
         PARTS.set(parts.to_vec());
-        panes::loom_host_redraw_window(1);
+        panes::redraw_window(1);
     };
     let (window, part) = (Some(([0, 0, 240, 180], RED)), Some(([56, 56, 68, 92], GREEN)));
     let marks = |shots: &[Vec<u8>; 2], other: usize| [marked(&shots[0], &plain[0], 240), marked(&shots[1], &plain[other], 240)];
@@ -2649,6 +2653,91 @@ impl Drop for PageStand {
     }
 }
 
+const LOOP: &str = "4c4f4f4d0600060005656d6f6a6904746578740d6672616d65733a6b3a6c6f6f7001780723666630303030010201020000000000010300037d000601080005030504190003201200050500000000070000";
+
+fn emoji_tick(stand: &mut PageStand, tick: u32) {
+    let time = 10. + f64::from(tick) / 90.;
+    let before = TEST_TIME.replace(Some(time)).unwrap();
+    stand.0.cx.advance_clock(Duration::from_secs_f64(time - before + 0.002));
+    stand.0.cx.run_until_parked();
+    stand.0.tick(RequestFrameOptions { bypass_inactive_throttling: true, ..Default::default() });
+}
+
+fn emoji_page() -> PageStand {
+    let open = |document: &str, scale, flags| {
+        let int = [vec![3], vec![0; 8]].concat();
+        let sizes = [200., 16., 18.].map(|n: f64| [vec![4], n.to_le_bytes().to_vec()].concat()).concat();
+        let text = [vec![6, 1, 0, 0, 0, 6, 8, 0, 0, 0], int.clone(), int.clone(), vec![5, 1, 0, 0, 0, b'x'], int, sizes, vec![2]].concat();
+        super::tests::open_configured_page(document, 2, &super::tests::measured_config(scale, flags, text))
+    };
+    let mut stand = PageStand::new(Page { document: LOOP, open, ..PAGE }, 1.);
+    media::frame_pictures::loom_frames_never_key(SPINS.get().unwrap().0, true);
+    stand.0.repaint();
+    for _ in 0..3 {
+        media::frame_pictures::answer_two_frames();
+        stand.0.repaint();
+    }
+    stand
+}
+
+#[test]
+fn an_offscreen_page_with_an_animated_emoji_leaves_the_window_asleep() {
+    let _guard = exclusive();
+    let mut stand = emoji_page();
+    assert!(loom_host_page_pace().is_finite() || next_look().is_some() || next_turn().is_some());
+    stand.change(|page| page.at[0] = -240.);
+    stand.0.repaint();
+    let start = stand.0.painted();
+    for tick in 1..=90 { emoji_tick(&mut stand, tick); }
+    media::frame_pictures::loom_frames_never_key(SPINS.get().unwrap().0, false);
+    assert_eq!(stand.0.painted(), start);
+}
+
+#[test]
+fn a_resident_emoji_loop_repaints_only_its_picture() {
+    let _guard = exclusive();
+    let mut stand = emoji_page();
+    let before = stand.0.pixels();
+    let start = stand.0.painted();
+    let mut changed = 0;
+    for tick in 1..=90 {
+        emoji_tick(&mut stand, tick);
+        if tick == 12 {
+            let after = stand.0.pixels();
+            changed = before.chunks_exact(4).zip(after.chunks_exact(4)).filter(|(old, new)| old != new).count();
+        }
+    }
+    media::frame_pictures::loom_frames_never_key(SPINS.get().unwrap().0, false);
+    assert!((1..=400).contains(&changed), "{changed} pixels, {:?} to {:?}", start, stand.0.painted());
+    assert_eq!(stand.0.painted(), (start.0, start.1 + 10));
+}
+
+#[test]
+fn a_fling_next_to_an_emoji_keeps_both_clocks_on_the_screen() {
+    use loom_render::{motion::Edges, presentation::{FlingCurve, Motion}};
+    let _guard = exclusive();
+    let mut stand = emoji_page();
+    let start = stand.0.painted();
+    let edges = Edges { furthest: 300., length: 90., bounces_at_start: false, bounces_at_end: false };
+    let motion = Motion::fling(10., 0., 550., edges, 1., FlingCurve::Android).unwrap();
+    assert!(release_scroll(ScrollBand {
+        generation: 7, items: 1..2, viewport: rect(0., 0., 120., 90.), prepared: 0. ..=300., origin: 0., motion,
+    }));
+    stand.0.cx.update_window(stand.0.window, |_, window, cx| settle(window, cx)).unwrap();
+    let mut colors = Vec::new();
+    for tick in 1..=36 {
+        emoji_tick(&mut stand, tick);
+        assert_eq!(scroll_sample(7), Some(motion.sample(10. + f64::from(tick) / 90.)));
+        if tick % 9 == 3 {
+            let image = stand.0.pixels();
+            colors.push(image.chunks_exact(4).filter(|p| p[1] == 255 && p[0] == 0 && p[2] == 0).count());
+        }
+    }
+    media::frame_pictures::loom_frames_never_key(SPINS.get().unwrap().0, false);
+    assert!(colors.windows(2).all(|pair| pair[0] != pair[1]), "{colors:?}");
+    assert_eq!(stand.0.painted().0, start.0);
+}
+
 fn page_without_turns(page: Page, scale: f32, time: f64) -> Vec<u8> {
     REFUSES.set(true);
     let mut stand = PageStand::new(page, scale);
@@ -3322,6 +3411,26 @@ fn a_fast_fling_prepares_only_new_lines() {
 }
 
 #[test]
+fn a_fling_prepares_the_next_line_before_it_enters_and_keeps_the_visible_ones() {
+    use loom_render::{motion::Edges, presentation::{FlingCurve, Motion}};
+    let _guard = exclusive();
+    let edges = Edges { furthest: 200., length: 66., bounces_at_start: true, bounces_at_end: true };
+    let motion = Motion::fling(10., 0., 400., edges, 2., FlingCurve::Android).unwrap();
+    PARTS.set((0..16).map(|i| Part::Text(i % 6, [3., 15. + i as f32 * 18., 1.], 1., 0)).collect());
+    let mut stand = Stand::new(Content::Parts, 2.);
+    assert!(release_scroll(ScrollBand {
+        generation: 5, items: 2..18, viewport: rect(0., 0., 120., 66.), prepared: 0. ..=200., origin: 0., motion,
+    }));
+    stand.cx.update_window(stand.window, |_, window, cx| settle(window, cx)).unwrap();
+    let start = text::prepared_lines();
+    stand.pass(10.01);
+    let warm = text::prepared_lines();
+    assert!(warm - start >= 6);
+    stand.pass(10.04);
+    assert!(text::prepared_lines() - warm <= 1);
+}
+
+#[test]
 fn one_release_presents_the_same_pixels_without_staging_another_page() {
     use loom_render::{motion::Edges, presentation::{FlingCurve, Motion}};
     let _guard = exclusive();
@@ -3384,3 +3493,5 @@ fn a_line_beyond_the_scroll_clip_is_ready_before_it_appears() {
     assert!(shown == whole(&visible, 2.));
     assert_eq!(built, 0);
 }
+
+mod navigation_tests;

@@ -29,7 +29,7 @@ pub use sprites::{
 pub use tiles::{
     Ascii, CodeTable, Colliders, Collision, FLIP_DIAGONAL, FLIP_HORIZONTAL, FLIP_VERTICAL, GID_MASK, MAX_LAYERS,
     MAX_OBJECTS, MAX_SIDE, MAX_TILESETS, MapObject, Polygons, TileInfo, TileLayer, TileRect, Tilemap, Tileset, Trigger,
-    ascii, decode_gids, decode_gids_into, encode_gids,
+    ascii, decode_gids, encode_gids,
 };
 
 pub type Cell = [i32; 2];

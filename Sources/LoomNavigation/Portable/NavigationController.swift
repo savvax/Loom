@@ -15,7 +15,13 @@ public final class LoomNavigationController<Screen: AnyObject> {
         set { active.locked = newValue }
     }
     private let swipe = LoomSwipeBack()
-    private var interaction: (active: LoomPage<LoomHost>, previous: LoomPage<LoomHost>)?
+    private var interaction: (active: LoomPage<LoomHost>, previous: LoomPage<LoomHost>)? {
+        didSet {
+            #if LOOM_PORTABLE
+            stage.drag = nil
+            #endif
+        }
+    }
     public var onDisplay: ((Screen) -> Void)?
 
     private var focus = ScreenFocus()
@@ -119,23 +125,18 @@ public final class LoomNavigationController<Screen: AnyObject> {
                                         geometry: LoomStageGeometry, duration: TimeInterval, interactiveX: CGFloat?,
                                         updateHeaders: () -> Void, departed: @escaping () -> Void, arrived: @escaping () -> Void,
                                         cleanup: @escaping () -> Void) {
+        #if LOOM_PORTABLE
+        if outgoing?.view.stageView?.isSliding == true { LoomHostMotion.advance(to: LoomHostMotion.now()) }
+        #endif
         let turn = begin(screen)
-        let commit = {
-            self.show(turn)
-            self.onDisplay?(screen)
-        }
+        let commit = { self.show(turn); self.onDisplay?(screen) }
         let finish = { [weak self] in
             defer { cleanup() }
             guard let self, self.status(turn).current else { return }
             arrived()
             self.unlock(after: turn)
         }
-        defer {
-            if interaction != nil {
-                interaction = nil
-                swipe.removeUnderlays()
-            }
-        }
+        defer { if interaction != nil { interaction = nil; swipe.removeUnderlays() } }
         guard let outgoing else {
             stage.attach(page.view)
             commit()
@@ -148,10 +149,8 @@ public final class LoomNavigationController<Screen: AnyObject> {
                                       outgoingX: stage.logicalX(of: outgoing.view), interactiveX: interactiveX)
         stage.transition(isPush: push, incoming: page, outgoing: outgoing, plan: plan, motion: geometry.motion(base: duration),
                          interactive: interactiveX != nil, commit: commit, updateHeaders: updateHeaders,
-                         outgoingFinished: { [weak self] _ in
-                             guard let self, self.status(turn).left else { return }
-                             departed()
-                         }, incomingFinished: { _ in finish() })
+                         outgoingFinished: { [weak self] _ in if self?.status(turn).left == true { departed() } },
+                         incomingFinished: { _ in finish() })
     }
 
     public func rememberFocus(for screen: Screen, in page: LoomHost, window: LoomHostWindow) {

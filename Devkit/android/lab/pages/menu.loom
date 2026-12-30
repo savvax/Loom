@@ -1,0 +1,7 @@
+ZStack {
+    VStack(spacing: 0, alignment: .leading) {
+        for action, i in ["Mark as Read", "Pin", "Mute", "Archive", "Delete"] key i {
+            Text(action).font(size: 15).color(i == 4 ? "red" : "text").frame(height: 42).padding(h: 16)
+        }
+    }.frame(width: 206).padding(v: 6).glass(radius: 20, tint: .card, tintAlpha: 0.65, shadow: true, border: true).id("menu")
+}.fillWidth().fillHeight()

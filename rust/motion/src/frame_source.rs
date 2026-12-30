@@ -169,6 +169,10 @@ pub fn frame_key(name: &str) -> Option<&str> {
     parts.all(is_option).then_some(key)
 }
 
+fn stride(rate: u32, source: &MediaSource<'_>) -> usize {
+    rate.div_ceil(source.rate().map_or(SHOWN_RATE, |rate| rate.clamp(1, SHOWN_RATE))).max(1) as usize
+}
+
 fn end_frame(source: &MediaSource<'_>, (first, last): (usize, usize)) -> usize {
     if source.has("end=first") { first } else { last }
 }
@@ -260,7 +264,7 @@ impl<P> FrameStore<P> {
             pictures.identical_frames &= pictures.total == info.frames;
             (pictures.loops, pictures.total) = (pictures.loops || source.repeats(), info.frames);
             let holds = self.is_reduced && source.repeats();
-            let every = info.rate.div_ceil(source.rate().map_or(SHOWN_RATE, |rate| rate.clamp(1, SHOWN_RATE))).max(1) as usize;
+            let every = stride(info.rate, &source);
             let waits = !self.clocks.contains_key(&id) && !pictures.frames.contains_key(&first);
             let (wanted, plays) = if waits {
                 let resting = source.resting(range);
@@ -660,6 +664,25 @@ impl<P> FrameStore<P> {
         }
     }
 
+    pub fn loop_frame(&self, owner: u64, element: u64, now: f64) -> Option<(&P, f64)> {
+        let item = self.elements.get(&(owner, element))?;
+        let ClockId::Shared(name) = &item.clock else { return None };
+        let pictures = self.pictures.get(&item.frame)?;
+        let info = self.info(&item.frame.key)?;
+        if pictures.frames.len() != info.frames || pictures.identical_frames { return None; }
+        let source = MediaSource::read(name)?;
+        let (first, last) = source.range(info.frames)?;
+        let every = stride(info.rate, &source);
+        let clock = self.clocks.get(&item.clock)?;
+        if clock.shown.as_ref().is_none_or(|shown| !shown.moves) { return None; }
+        let length = last - first + 1;
+        let rate = f64::from(info.rate);
+        let position = (clock.clock.elapsed(now) * rate + 1e-9).rem_euclid(length as f64);
+        let at = position as usize / every * every;
+        let wait = ((at + every).min(length) as f64 - position) / rate;
+        Some((self.picture(&item.frame, first + at)?, wait))
+    }
+
     pub fn pixels(&self, owner: u64, element: u64) -> Option<&P> {
         let element = self.elements.get(&(owner, element))?;
         let (frame, index) = element.picture.as_ref()?;
@@ -758,6 +781,26 @@ mod tests {
         assert_eq!(host.see(0.003, &many), vec![Some(0); 500]);
         assert_eq!(host.store.bytes(), 4 * 256);
         assert_eq!(host.store.pixels(0, 499).map(|pixels| pixels.bytes[0]), Some(0));
+    }
+
+    #[test]
+    fn resident_frames_use_the_playing_clock_without_asking_for_more() {
+        let mut host = Host::started(3, 10, LOOP);
+        host.see(1., &[(1, LOOP)]);
+        assert!(host.store.loop_frame(0, 1, 1.).is_none());
+        assert!(host.answer());
+        assert_eq!(host.see(1., &[(1, LOOP)]), [Some(0)]);
+        for tick in 0..90 {
+            let now = 1. + f64::from(tick) / 90.;
+            let (picture, wait) = host.store.loop_frame(0, 1, now).unwrap();
+            assert_eq!(picture.bytes[0], (tick / 9 % 3) as u8);
+            assert!((wait - f64::from(9 - tick % 9) / 90.).abs() < 1e-8);
+        }
+        assert!(host.store.take_ask().is_none());
+        host.draw(2., false, false, &[(1, LOOP)]);
+        assert!(host.store.loop_frame(0, 1, 2.).is_none());
+        host.see(3., &[]);
+        assert!(host.store.loop_frame(0, 1, 3.).is_none());
     }
 
     #[test]

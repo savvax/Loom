@@ -87,24 +87,24 @@ final class ShakeTests: DesktopTextTestCase {
             TextField("Name").id("name")
         }
         """)
-        func shake(_ ids: String..., silent: Bool = false) -> Field? {
+        func shake(_ ids: String..., silent: Bool = false) -> Range<Int>? {
             for id in ids { screen.wantShake(id, whole: false, silent: silent) }
             screen.frame(size, scale: 1, time: 1)
-            return screen.painter.field
+            return screen.fieldSelection
         }
         ["new", "again", "name"].forEach { screen.setText($0, "9999") }
         XCTAssertNil(shake("new", silent: true))
         XCTAssertNil(shake("name"))
         for (first, last) in [("new", "again"), ("again", "new")] {
-            let field = shake(first, last)
-            XCTAssertEqual(field?.element?.style.secretField, last)
-            XCTAssertEqual(field?.edit.selection, 0..<4)
+            let selection = shake(first, last)
+            XCTAssertEqual(screen.painter.field?.element?.style.secretField, last)
+            XCTAssertEqual(selection, 0..<4)
         }
         XCTAssertTrue(screen.focus(on: "name"))
-        XCTAssertEqual(shake("name", silent: true)?.edit.selection, 4..<4)
-        XCTAssertEqual(shake("closed", "name")?.edit.selection, 0..<4)
+        XCTAssertEqual(shake("name", silent: true), 4..<4)
+        XCTAssertEqual(shake("closed", "name"), 0..<4)
         beeps = 0
-        XCTAssertEqual(shake("name", "name")?.edit.selection, 0..<4)
+        XCTAssertEqual(shake("name", "name"), 0..<4)
         XCTAssertEqual(beeps, 1)
     }
 }

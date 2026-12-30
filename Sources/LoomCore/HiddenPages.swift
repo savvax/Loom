@@ -16,15 +16,6 @@ extension Element {
         return true
     }
 
-    public var hiddenPage: Element? {
-        var node = self
-        while let parent = node.layoutParent {
-            if parent.isPager, !parent.measuresPages, !parent.showsPage(node) { return node }
-            node = parent
-        }
-        return nil
-    }
-
     var isConcealed: Bool {
         var node: Element? = self
         while let current = node {

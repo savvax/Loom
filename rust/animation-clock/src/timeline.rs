@@ -211,7 +211,34 @@ fn finish(token: Option<u64>, finished: bool, out: &mut Output) {
     }
 }
 
+#[derive(Clone, Copy, Debug)]
+pub struct FiniteTrack {
+    pub start: f64,
+    pub end: f64,
+    from: f64,
+    pub to: f64,
+    property: Property,
+    timing: Playback,
+}
+
+impl FiniteTrack {
+    pub fn value(&self, time: f64) -> f64 {
+        if time >= self.end { return self.to; }
+        let fraction = self.timing.progress(time - self.start);
+        let value = self.from * (1. - fraction) + self.to * fraction;
+        if value.is_finite() { self.property.constrained(value) } else { self.from }
+    }
+}
+
 impl Timeline {
+    pub fn finite_track(&self, layer: LayerId, property: Property) -> Option<FiniteTrack> {
+        let index = self.resolve(layer)?;
+        let track = self.tracks.iter().find(|t| t.layer as usize == index && t.property == property)?;
+        track.frames.is_none().then_some(FiniteTrack {
+            start: track.start, end: track.end, from: track.from, to: track.to, property, timing: track.timing,
+        })
+    }
+
     pub fn new() -> Self {
         Self::default()
     }

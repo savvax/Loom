@@ -1,15 +1,6 @@
 import Foundation
 
 public struct LoomKeyEntry: Equatable {
-    public enum Action: Equatable {
-        case submit
-        case moveFocus(forward: Bool)
-        case selectAll
-        case pass
-        case command(String, shift: Bool)
-        case ignore
-    }
-
     public let text: String
     public let selection: Range<Int>
 
@@ -46,29 +37,6 @@ public struct LoomKeyEntry: Equatable {
         let from = text.distance(from: text.startIndex, to: start.samePosition(in: text) ?? text.startIndex)
         let to = text.distance(from: text.startIndex, to: end.samePosition(in: text) ?? text.endIndex)
         return from..<max(from, to)
-    }
-
-    public static func action(for binding: String) -> Action {
-        let base = binding.replacingOccurrences(of: "AndModifySelection:", with: ":")
-        func command(_ name: String) -> Action { .command(name, shift: base != binding) }
-        switch base {
-        case "insertNewline:", "insertLineBreak:", "insertNewlineIgnoringFieldEditor:": return .submit
-        case "insertTab:", "insertTabIgnoringFieldEditor:": return .moveFocus(forward: true)
-        case "insertBacktab:": return .moveFocus(forward: false)
-        case "selectAll:": return .selectAll
-        case "cancelOperation:": return .pass
-        case "deleteBackward:", "deleteBackwardByDecomposingPreviousCharacter:": return command("deleteBackward")
-        case "deleteForward:": return command("deleteForward")
-        case "deleteWordBackward:", "deleteToBeginningOfLine:", "deleteToBeginningOfParagraph:": return command("deleteToStart")
-        case "deleteWordForward:", "deleteToEndOfLine:", "deleteToEndOfParagraph:": return command("deleteToEnd")
-        case "moveLeft:", "moveBackward:": return command("left")
-        case "moveRight:", "moveForward:": return command("right")
-        case "moveUp:", "moveWordLeft:", "moveWordBackward:", "moveToBeginningOfLine:", "moveToLeftEndOfLine:", "moveToBeginningOfParagraph:",
-             "moveParagraphBackward:", "moveToBeginningOfDocument:", "scrollToBeginningOfDocument:": return command("home")
-        case "moveDown:", "moveWordRight:", "moveWordForward:", "moveToEndOfLine:", "moveToRightEndOfLine:", "moveToEndOfParagraph:",
-             "moveParagraphForward:", "moveToEndOfDocument:", "scrollToEndOfDocument:": return command("end")
-        default: return .ignore
-        }
     }
 
     public static func command(_ name: String, shift: Bool = false) -> Value { ["kind": "command", "name": .string(name), "shift": .bool(shift)] }

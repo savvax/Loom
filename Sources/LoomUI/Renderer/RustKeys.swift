@@ -60,6 +60,7 @@ extension Screen {
         takeRustKeys(except: self)
         Self.rustTypingScreen = self
         guard sendRust([[.int(16), target, .int(found)]]) else { if last !== self { Self.rustTypingScreen = nil }; return false }
+        release(except: self)
         sendRust([[.int(19)]])
         return true
     }
@@ -88,14 +89,13 @@ extension Screen {
             case let .element(_, beep), let .whole(_, beep):
                 shake(item.whole)
                 if beep { Self.beep() }
-            case let .input(found, silent) where !silent && !found.style.disabled && Field.secret(found):
-                painter.shakes.begin(found, at: clock.now)
-                _ = focus(found, selectAll: true)
-                Self.beep()
             case let .input(found, silent):
-                shake(false)
+                let secret = Field.secret(found)
+                if secret && !silent && !found.style.disabled { painter.shakes.begin(found, at: clock.now) }
+                else { shake(false) }
                 guard !silent else { continue }
-                if rustFieldElement === found, let id = Self.rustField.identity?.asList?[1] { findRustField(id, 1) }
+                if !found.style.disabled, secret || painter.field?.element === found { _ = focus(found, selectAll: true) }
+                else if rustFieldElement === found, let id = Self.rustField.identity?.asList?[1] { findRustField(id, 1) }
                 Self.beep()
             }
         }

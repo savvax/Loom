@@ -25,10 +25,12 @@ public struct DecodeLimits {
     public var maxShapes = Int(DecodeLimits.defaults.shapes)
     public var vectors = VectorLimits.app
     var checksVectors = true
+    fileprivate var retainsBinary = false
     public init() {}
 
     public static let bundled: DecodeLimits = {
         var limits = DecodeLimits()
+        limits.retainsBinary = true
         limits.maxDepth = Int(defaults.bundled)
         return limits
     }()
@@ -639,7 +641,7 @@ extension Document {
             var invalidJump = false
             for pc in 0..<n { code.append(try Self.decodeInstr(&r, at: pc, of: n, &invalidJump, stateCount: stateCount, functionCount: functions.count, exprCount: exprCount)) }
             guard !invalidJump else { throw r.fail("bad jump target") }
-            exprs.append(Expr(unlinked: code))
+            exprs.append(Expr(code: code))
         }
 
         let actionCount = try r.uint(max: limits.maxExprs)
@@ -749,8 +751,8 @@ extension Document {
         if result != 0 {
             throw DecodeError(message: result < 0 ? "tree too deep" : "node graph is not a tree", offset: Int(abs(result) - 1))
         }
-        Expr.link(&exprs, execution: false)
-        self.init(title: title, state: state, linked: exprs, actions: actions, nodes: nodes, root: root, functions: functions, handlers: handlers, sources: sources, meta: meta, vectors: vectors)
+        self.init(title: title, state: state, linked: exprs, actions: actions, nodes: nodes, root: root, functions: functions, handlers: handlers, sources: sources, meta: meta, vectors: vectors,
+                  bundledBytes: limits.retainsBinary && r.bytes.count <= 1 << 20 ? r.bytes : nil)
     }
 
     static func validName(_ name: String, limit: Int, dot: Bool) -> Bool {

@@ -1,6 +1,5 @@
 import XCTest
 import LoomCore
-import LoomGame
 @testable import LoomCompiler
 
 final class CompilerDocAndSyntaxTests: XCTestCase {
@@ -257,8 +256,8 @@ final class CompilerDocAndSyntaxTests: XCTestCase {
         XCTAssertEqual(try [map.integer("tw"), map.integer("th"), tileset.integer("tw"), tileset.integer("th")], [1024, 1024, 1024, 1024])
         XCTAssertEqual(try [tileset.integer("margin"), tileset.integer("spacing"), tileset.integer("cols")], [1024, 1024, 4096])
         let layer = try XCTUnwrap(map.list("layers") { try LoomRecordFields($0) }.first)
-        let count = try map.integer("w") * map.integer("h")
-        XCTAssertEqual(try XCTUnwrap(LoomTilemap.canonicalGids(layer.text("gids"), count: count)), [5])
+        XCTAssertEqual(try [map.integer("w"), map.integer("h")], [1, 1])
+        XCTAssertEqual(try layer.text("gids"), "AQU=")
         XCTAssertEqual(tileset["tiles"]?.asList?.first?.asList?[3].asList?.count, 8)
 
         for (oversized, message) in [

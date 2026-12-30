@@ -4544,6 +4544,29 @@ fn anchor_render(page: u64, time: usize, moves: &[(usize, f64, f64)]) {
     assert!(super::page_presented(page, revision));
 }
 
+#[test]
+fn placed_frames_withhold_a_deferred_pager_measurement_until_the_neighbour_is_kept() {
+    use super::{Input::{Int, Text}, queries::query};
+    let page = motion_tests::test_page("Pager(selection: 0) { Rect(); Rect() }");
+    let (node, kind) = super::with_page_snapshot(page, |s| {
+        let next = &s.session.instances()[2];
+        (next.node.0.to_le_bytes(), next.kind)
+    }).unwrap();
+    let measured = |width, resize| {
+        let surface = list(&[int(width), int(100), int(1), int(1), int(1), int(0), vec![0], int(1)]);
+        let options = list(&[vec![1], vec![if resize { 2 } else { 1 }], vec![1], int(250), int(16384), int(64), vec![1], list(&[])]);
+        ask(page, &[text("place"), surface, options, list(&[]), list(&[]), vec![1], int(0), vec![0]]).unwrap();
+        let frames = query(page, &[Text("placedFrames")]).unwrap();
+        let next = frames.windows(6).find(|bytes| bytes[..4] == node && bytes[4] == kind).unwrap();
+        next[5] & 16 != 0
+    };
+    assert!(measured(200, false));
+    assert!(!measured(160, true));
+    assert_eq!(query(page, &[Text("keepPage"), Int(0), Int(1)]), Some(vec![1]));
+    assert!(measured(160, true));
+    assert!(crate::free(page));
+}
+
 fn anchor_place(page: u64, time: usize, frame_query: Option<&str>) {
     let surface = anchor_surface(time);
     let prior = super::with_page_snapshot(page, |s| s.session.instances().iter().enumerate()

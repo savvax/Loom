@@ -7,7 +7,6 @@ mod border;
 mod time_picker;
 mod charts;
 mod code_editor;
-mod color_picker;
 mod compiler;
 mod counter_roll;
 mod editor_history;
@@ -47,7 +46,6 @@ mod text_tools;
 mod wire_bytes;
 mod svg;
 mod vectors;
-mod tile_gids;
 mod tab_lens;
 mod terrain_particles;
 
@@ -223,6 +221,7 @@ pub use picture::with_decoded_picture;
 
 mod picture_layer;
 mod clock;
+pub use clock::{FiniteTrack, continue_window_track, window_track};
 mod scroll;
 mod menu;
 mod menu_stack;

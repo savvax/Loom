@@ -94,34 +94,6 @@ final class CoreEfficiencyTests: XCTestCase {
         XCTAssertTrue(decoded.nodes.contains { $0.props.contains { $0.value == .constant(.string("éAB")) } })
     }
 
-    func testSlotSetSubtractingLeavesNoEmptyWords() {
-        XCTAssertTrue(SlotSet(70).subtracting(SlotSet(70)).isEmpty)
-        XCTAssertEqual(SlotSet(70).subtracting(SlotSet(70)), SlotSet())
-        var both = SlotSet(70)
-        both.insert(200)
-        XCTAssertEqual(both.subtracting(SlotSet(70)), SlotSet(200))
-        XCTAssertEqual(both.subtracting(SlotSet(200)), SlotSet(70))
-    }
-
-    func testSlotSetIsOnly() {
-        XCTAssertTrue(SlotSet(3).isOnly(3))
-        XCTAssertFalse(SlotSet(3).isOnly(4))
-        XCTAssertFalse(SlotSet().isOnly(0))
-        var two = SlotSet(3)
-        two.insert(70)
-        XCTAssertFalse(two.isOnly(3))
-        XCTAssertFalse(two.isOnly(70))
-        XCTAssertTrue(SlotSet(70).isOnly(70))
-        XCTAssertTrue(SlotSet(200).isOnly(200))
-        XCTAssertFalse(SlotSet(200).isOnly(136))
-        var padded = SlotSet(5)
-        padded.formUnion(SlotSet(130))
-        XCTAssertFalse(padded.isOnly(5))
-        for s in [0, 1, 63, 64, 127, 128, 191, 300] {
-            XCTAssertEqual(SlotSet(s).isOnly(s), SlotSet(s).slots == [s])
-        }
-    }
-
     func testColourParsingKeepsItsResults() {
         XCTAssertEqual(ColorRef(string: "accent"), .token("accent"))
         XCTAssertEqual(ColorRef(string: "#ff0000"), .rgba(0xff0000ff))

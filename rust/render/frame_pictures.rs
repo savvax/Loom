@@ -41,6 +41,7 @@ pub fn arrived() -> u64 {
 }
 
 fn now() -> f64 {
+    if cfg!(test) { return crate::desktop::window::now(); }
     static START: OnceLock<Instant> = OnceLock::new();
     START.get_or_init(Instant::now).elapsed().as_secs_f64()
 }
@@ -73,6 +74,26 @@ pub fn show(owner: u64, element: u64, name: &str, width: u32, height: u32) -> (H
         };
         (image, shown)
     })
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct ResidentLoop {
+    owner: u64,
+    element: u64,
+    start: f64,
+}
+
+impl ResidentLoop {
+    pub fn new(owner: u64, element: u64) -> Self {
+        Self { owner, element, start: now() }
+    }
+
+    pub fn sample(self, elapsed: f64) -> Option<(u32, f64)> {
+        STORE.with_borrow(|store| {
+            let (picture, wait) = store.loop_frame(self.owner, self.element, self.start + elapsed)?;
+            Some((picture.0.id, wait))
+        })
+    }
 }
 
 pub fn end(owner: u64) {
@@ -185,4 +206,25 @@ pub fn loom_frames_deliver(request: u64, row_bytes: u32, bytes: c_slice::Ref<'_,
 pub fn loom_frames_failed(request: u64) {
     STORE.with_borrow_mut(|store| store.frames_failed(request));
     answered();
+}
+
+#[cfg(test)]
+pub fn answer_two_frames() {
+    loop {
+        let mut key = [0u8; 16];
+        let ask = loom_frames_take_ask(key.as_mut_slice().into());
+        match ask.kind {
+            1 => loom_frames_opened(key[..ask.key_length as usize].into(), 16, 16, 2, 10, false),
+            2 => {
+                let mut pixels = Vec::new();
+                for at in 0..ask.count {
+                    let colour = if (ask.first + at * ask.step) % 2 == 0 { [0, 255, 0, 255] } else { [255, 0, 0, 255] };
+                    pixels.extend(colour.repeat(ask.width as usize * ask.height as usize));
+                }
+                assert!(loom_frames_deliver(ask.request, ask.width * 4, pixels.as_slice().into()));
+            }
+            0 => return,
+            _ => {}
+        }
+    }
 }

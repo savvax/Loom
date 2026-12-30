@@ -726,6 +726,20 @@ impl Codegen<'_> {
             "parseDouble" => optional(named("double")),
             "dateDayRange" => optional(list(named("date"))),
             "indexOf" if !user => named("int"),
+            "luma" | "log" => optional(named("double")),
+            "oklch" | "oklchToRGB" | "placeDisc" | "imageSize" => optional(list(named("double"))),
+            "bitAnd" | "bitOr" | "bitXor" | "shiftLeft" | "shiftRight" | "wrapMul" | "hash32" => optional(named("int")),
+            "darker" | "lighter" | "mix" | "mixColors" | "percentEncode" | "fromCodepoints" | "shortTime" | "datePattern"
+            | "formatPercent" | "currencyName" | "formatUnits" | "formatCompactNumber" | "formatDatePattern" => {
+                optional(named("string"))
+            }
+            "capitalize" | "emojiStripSkinTone" | "emojiWithSkinTone" | "emojiNormalize" | "keyLabel" => named("string"),
+            "splitWhitespace" => list(named("string")),
+            "codepoints" => list(named("int")),
+            "textRuns" => optional(list(named("record"))),
+            "dateParts" => optional(named("record")),
+            "symbolAvailable" => named("bool"),
+            "uses12HourClock" => optional(named("bool")),
             "removeAt" | "$removeAt" | "#moveAt" => arguments.first().map_or(LoomType::Unknown, infer),
             "filter" | "sort" | "sortBy" | "reverse" | "slice" | "unique" => {
                 let ty = arguments.first().map_or(LoomType::Unknown, infer);

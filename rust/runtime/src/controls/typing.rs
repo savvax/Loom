@@ -283,6 +283,7 @@ pub enum Report<'a> {
     Time(TimeValue),
     Entry(Action<'a>),
     Submit(String),
+    Finished(String),
     Remove,
     Code(String, &'static str),
 }

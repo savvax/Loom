@@ -1,8 +1,42 @@
 import AppKit
+import LoomCoreAnimationCA
 import XCTest
 @testable import LoomCompiler
 @testable import LoomCore
 @testable import LoomUI
+
+func fieldPasteboard(_ test: XCTestCase) -> NSPasteboard {
+    let board = NSPasteboard.withUniqueName()
+    let previous = LoomHostPasteboard.board
+    LoomHostPasteboard.board = board
+    test.addTeardownBlock {
+        LoomHostPasteboard.board = previous
+        board.releaseGlobally()
+    }
+    return board
+}
+
+final class PasteboardReads: NSObject, NSPasteboardItemDataProvider {
+    var count = 0
+
+    func pasteboard(_ pasteboard: NSPasteboard?, item: NSPasteboardItem, provideDataForType type: NSPasteboard.PasteboardType) {
+        count += 1
+        item.setString("7", forType: type)
+    }
+}
+
+final class ImagesAskedWhileDrawing: LoomImageSource {
+    var asked: () -> Void = {}
+
+    func handles(_ name: String) -> Bool { true }
+
+    func loadImage(_ name: String, size: CGSize, scale: CGFloat, update: @escaping (CGImage?, Bool) -> Void) -> LoomImageRequest? {
+        let now = asked
+        asked = {}
+        now()
+        return nil
+    }
+}
 
 final class KeyEntryTests: XCTestCase {
     func make(text: String = "12.5", selection: [Int] = [4, 4], locked: Bool = false) throws -> (NSWindow, LoomView) {
@@ -124,12 +158,7 @@ final class KeyEntryTests: XCTestCase {
         let (window, view) = try make(text: "1234.5", selection: [1, 3])
         let field = try entry(view)
         window.makeFirstResponder(field.responder)
-        let pasteboard = NSPasteboard.general
-        let saved = pasteboard.string(forType: .string)
-        defer {
-            pasteboard.clearContents()
-            if let saved { pasteboard.setString(saved, forType: .string) }
-        }
+        let pasteboard = fieldPasteboard(self)
         field.responder.copy(nil)
         XCTAssertEqual(pasteboard.string(forType: .string), "23")
         pasteboard.clearContents()
@@ -138,6 +167,70 @@ final class KeyEntryTests: XCTestCase {
         field.responder.cut(nil)
         XCTAssertEqual(pasteboard.string(forType: .string), "23")
         XCTAssertEqual(log(view), ["paste:7,25", "cut"])
+        XCTAssertEqual(pasteboard.pasteboardItems?.map(\.types), [[.string]])
+    }
+
+    func testTheMenuOffersPasteOnlyWithTextOnThePasteboard() throws {
+        let (window, view) = try make(text: "12345", selection: [1, 3])
+        let field = try entry(view)
+        let pasteboard = fieldPasteboard(self)
+        defer { window.close() }
+        func enabled(_ action: Selector) -> Bool { field.responder.validateMenuItem(NSMenuItem(title: "", action: action, keyEquivalent: "")) }
+        window.makeFirstResponder(field.responder)
+        pasteboard.clearContents()
+        XCTAssertFalse(enabled(#selector(LoomKeyEntryResponder.paste(_:))))
+        pasteboard.setData(Data([1]), forType: .png)
+        XCTAssertFalse(enabled(#selector(LoomKeyEntryResponder.paste(_:))))
+        pasteboard.clearContents()
+        pasteboard.setString("7", forType: .string)
+        XCTAssertTrue(enabled(#selector(LoomKeyEntryResponder.paste(_:))))
+        XCTAssertTrue(enabled(#selector(LoomKeyEntryResponder.copy(_:))))
+        XCTAssertTrue(enabled(#selector(LoomKeyEntryResponder.cut(_:))))
+        XCTAssertTrue(enabled(#selector(NSResponder.selectAll(_:))))
+        XCTAssertEqual(log(view), [])
+    }
+
+    func testARemovedEntryKeepsNoTextAndGivesUpTheKeyboard() throws {
+        let doc = try LoomCompiler.compile("""
+        state shown = true
+        state edits = []
+        VStack { if shown { KeyEntry(text: "12345", selection: [1, 3]).frame(width: 100, height: 30).id("entry").onChange { edits = edits + [newValue] } } }
+        """)
+        let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 300, height: 100))
+        let window = makeWindow(view)
+        defer { window.close() }
+        view.updateNow()
+        let field = try entry(view)
+        window.makeFirstResponder(field.responder)
+        XCTAssertEqual(field.selectedText, "23")
+        view.runtime.set("shown", .bool(false))
+        view.updateNow()
+        XCTAssertEqual([field.text, field.selectedText], ["", ""])
+        XCTAssertFalse(window.firstResponder === field.responder)
+        XCTAssertEqual(edits(view).map(describe), ["focus", "blur"])
+    }
+
+    func testAHiddenEntryReportsThatItLeftInTheSameUpdate() throws {
+        for part in ["hidden(away)", "opacity(away ? 0 : 1)"] {
+            let doc = try LoomCompiler.compile("""
+            state away = false
+            state edits = []
+            VStack { VStack { KeyEntry(text: "12345", selection: [1, 3]).frame(width: 100, height: 30).id("entry").onChange { edits = edits + [newValue] } }.\(part) }
+            """)
+            let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 300, height: 100))
+            let window = makeWindow(view)
+            defer { window.close() }
+            view.updateNow()
+            let field = try entry(view)
+            window.makeFirstResponder(field.responder)
+            view.runtime.set("away", .bool(true))
+            view.updateNow()
+            XCTAssertFalse(window.firstResponder === field.responder, part)
+            XCTAssertEqual(field.text, "", part)
+            XCTAssertEqual(edits(view).map(describe), ["focus", "blur"], part)
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.1))
+            XCTAssertEqual(edits(view).map(describe), ["focus", "blur"], part)
+        }
     }
 
     func testClicksReportThePointAndWhetherTheEntryWasFocused() throws {
@@ -168,6 +261,175 @@ final class KeyEntryTests: XCTestCase {
         field.accessibilityEntry.setAccessibilityValue("5")
         XCTAssertFalse(field.accessibilityEntry.accessibilityPerformConfirm())
         XCTAssertEqual(log(view), [])
+    }
+
+    func testTheClipboardIsReadOnlyByAnAllowedPasteOrItsMenuItem() throws {
+        let pasteboard = fieldPasteboard(self)
+        for (state, pastes) in [("locked", true), ("busy", true), ("locked", false), ("busy", false)] {
+            let doc = try LoomCompiler.compile("""
+            state locked = false
+            state busy = false
+            state edits = []
+            VStack { KeyEntry(text: "12345", selection: [1, 3]).disabled(locked).frame(width: 100, height: 30).id("entry").onChange { edits = edits + [newValue] } }.busy(busy)
+            """)
+            let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 300, height: 100))
+            let window = makeWindow(view)
+            defer { window.close() }
+            view.updateNow()
+            let field = try entry(view), reads = PasteboardReads(), item = NSPasteboardItem()
+            item.setDataProvider(reads, forTypes: [.string])
+            pasteboard.clearContents()
+            pasteboard.writeObjects([item])
+            func read() -> Bool {
+                if pastes { field.responder.paste(nil); return !log(view).isEmpty }
+                return field.responder.validateMenuItem(NSMenuItem(title: "", action: #selector(LoomKeyEntryResponder.paste(_:)), keyEquivalent: ""))
+            }
+            window.makeFirstResponder(field.responder)
+            field.responder.selectAll(nil)
+            for action in [#selector(LoomKeyEntryResponder.copy(_:)), #selector(LoomKeyEntryResponder.cut(_:)), #selector(NSResponder.selectAll(_:))] {
+                XCTAssertTrue(field.responder.validateMenuItem(NSMenuItem(title: "", action: action, keyEquivalent: "")))
+            }
+            view.runtime.set("edits", .list([]))
+            view.runtime.set(state, .bool(true))
+            view.updateNow()
+            XCTAssertFalse(read(), state)
+            XCTAssertEqual(reads.count, 0, state)
+            view.runtime.set(state, .bool(false))
+            view.updateNow()
+            XCTAssertTrue(read(), state)
+            XCTAssertEqual(reads.count, 1, state)
+        }
+    }
+
+    func testAWindowFreedWithAFocusedFieldLeavesItOnce() throws {
+        for handler in ["", ".onChange { edits = edits + [newValue] }"] {
+            for change in ["", "count"] {
+                let view = LoomView(document: try LoomCompiler.compile("""
+                state edits = []
+                state count = 0
+                VStack { Text("\\(count)"); KeyEntry(text: "1", selection: [1, 1]).frame(width: 100, height: 30).id("entry")\(handler) }
+                """), frame: NSRect(x: 0, y: 0, width: 300, height: 100))
+                weak var freed: NSWindow?
+                try autoreleasepool {
+                    let window = NSWindow(contentRect: view.frame, styleMask: .titled, backing: .buffered, defer: true)
+                    window.isReleasedWhenClosed = false
+                    window.contentView?.addSubview(view)
+                    freed = window
+                    view.updateNow()
+                    let field = try entry(view)
+                    XCTAssertTrue(window.makeFirstResponder(field.responder))
+                    if !change.isEmpty { view.runtime.set(change, .int(1)) }
+                }
+                XCTAssertNil(freed)
+                XCTAssertNil(view.window)
+                view.updateNow()
+                XCTAssertEqual(edits(view).map(describe), handler.isEmpty ? [] : ["focus", "blur"])
+            }
+        }
+    }
+
+    func testKeysThatComeWhileThePageDrawsArriveInOrder() throws {
+        for focusesBefore in [true, false] {
+            let images = ImagesAskedWhileDrawing()
+            let view = LoomView(document: try LoomCompiler.compile("""
+            state edits = []
+            state pictured = false
+            VStack { KeyEntry(text: "1", selection: [1, 1]).frame(width: 100, height: 30).id("entry").onChange { edits = edits + [newValue] }; if pictured { Image("peer:1").frame(width: 20, height: 20) } }
+            """), frame: NSRect(x: 0, y: 0, width: 300, height: 100), images: images)
+            let window = makeWindow(view)
+            defer { window.close() }
+            view.updateNow()
+            let field = try entry(view)
+            if focusesBefore {
+                window.makeFirstResponder(field.responder)
+                field.responder.insertText("1")
+            }
+            var early: [String]?
+            images.asked = {
+                window.makeFirstResponder(field.responder)
+                field.responder.insertText("2")
+                field.responder.insertText("3")
+                early = self.edits(view).map(self.describe)
+            }
+            view.runtime.set("pictured", .bool(true))
+            view.updateNow()
+            view.rustPage?.flushPendingSync()
+            let before = focusesBefore ? ["focus", "insert:1"] : []
+            XCTAssertEqual(early, before)
+            field.responder.insertText("4")
+            XCTAssertEqual(edits(view).map(describe), before + (focusesBefore ? [] : ["focus"]) + ["insert:2", "insert:3", "insert:4"])
+        }
+    }
+
+    func testAKeyAfterThePageLostItsFocusTakesItBack() throws {
+        let (window, view) = try make()
+        let field = try entry(view)
+        window.makeFirstResponder(field.responder)
+        for text in ["1", "2"] {
+            view.rustPage?.type([.int(16), .int(-1)])
+            field.responder.insertText(text)
+        }
+        XCTAssertEqual(edits(view).map(describe), ["focus", "blur", "focus", "insert:1", "blur", "focus", "insert:2"])
+    }
+
+    func testPastingWithoutTextOnThePasteboardSendsNothing() throws {
+        let (window, view) = try make()
+        let field = try entry(view)
+        let pasteboard = fieldPasteboard(self)
+        window.makeFirstResponder(field.responder)
+        pasteboard.clearContents()
+        field.responder.paste(nil)
+        field.responder.insertText("")
+        XCTAssertEqual(log(view), [])
+    }
+
+    func testAnEntryLockedOrBusyBeforeItsFocusCanBeCopiedAndLeftWithTab() throws {
+        let pasteboard = fieldPasteboard(self)
+        for (own, modifiers) in [(".disabled(true)", ""), ("", ".busy(true)")] {
+            for (flags, next) in [(NSEvent.ModifierFlags(), "after"), (.shift, "before")] {
+                let doc = try LoomCompiler.compile("""
+                state edits = []
+                VStack {
+                    Button("Before") { }.id("before")
+                    VStack { KeyEntry(text: "12345", selection: [1, 3])\(own).frame(width: 100, height: 30).id("entry").onChange { edits = edits + [newValue] } }\(modifiers)
+                    Button("After") { }.id("after")
+                }
+                """)
+                let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 300, height: 200))
+                let window = makeWindow(view)
+                defer { window.close() }
+                view.updateNow()
+                let field = try entry(view)
+                XCTAssertTrue(window.makeFirstResponder(field.responder), own + modifiers)
+                XCTAssertTrue(field.responder.validateMenuItem(NSMenuItem(title: "", action: #selector(LoomKeyEntryResponder.copy(_:)), keyEquivalent: "")), own + modifiers)
+                XCTAssertTrue(field.responder.validateMenuItem(NSMenuItem(title: "", action: nil, keyEquivalent: "")), own + modifiers)
+                XCTAssertTrue(field.responder.validateMenuItem(NSMenuItem(title: "", action: Selector(("undo:")), keyEquivalent: "")), own + modifiers)
+                pasteboard.clearContents()
+                field.responder.copy(nil)
+                XCTAssertEqual(pasteboard.string(forType: .string), "23", own + modifiers)
+                field.responder.cut(nil)
+                XCTAssertEqual(edits(view).map(describe), ["focus"], own + modifiers)
+                key(48, field, "\t", flags)
+                XCTAssertEqual(edits(view).map(describe), ["focus", "blur"], own + modifiers)
+                XCTAssertEqual(view.focused?.style.id, next, own + modifiers)
+            }
+        }
+    }
+
+    func testVoiceOverReadsRangesInUTF16AndNoEmptyLabels() throws {
+        let (_, view) = try make(text: "1🇫🇷5", selection: [1, 2])
+        let spoken = try entry(view).accessibilityEntry
+        XCTAssertEqual(spoken.accessibilityVisibleCharacterRange(), NSRange(location: 0, length: 6))
+        XCTAssertEqual(spoken.accessibilitySelectedTextRange(), NSRange(location: 1, length: 4))
+        XCTAssertEqual(spoken.accessibilityString(for: NSRange(location: 5, length: 40)), "5")
+        XCTAssertEqual(spoken.accessibilityString(for: NSRange(location: 1, length: 4)), "🇫🇷")
+        XCTAssertEqual(spoken.accessibilityString(for: NSRange(location: 40, length: 2)), "")
+        let plain = LoomView(document: try LoomCompiler.compile("VStack { KeyEntry(text: \"1\", selection: [1, 1]).frame(width: 100, height: 30).id(\"entry\") }"), frame: NSRect(x: 0, y: 0, width: 300, height: 100))
+        let window = makeWindow(plain)
+        defer { window.close() }
+        plain.updateNow()
+        XCTAssertNil(try entry(plain).accessibilityEntry.accessibilityLabel())
+        XCTAssertNil(try entry(plain).accessibilityEntry.accessibilityValueDescription())
     }
 
     func testVoiceOverCannotEditOrSubmitABusyEntry() throws {

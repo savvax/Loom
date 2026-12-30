@@ -64,7 +64,7 @@ impl Group {
 }
 
 pub fn prepare(mut prepare: impl FnMut(EffectShader, EffectEntryPoints)) {
-    for fragment in ["keep_frag", "clear_frag", "mask_frag", "over_frag", "cross_frag", "erase_frag", "outside_frag"] {
+    for fragment in ["page_frag", "keep_frag", "clear_frag", "mask_frag", "over_frag", "cross_frag", "erase_frag", "outside_frag"] {
         prepare(SHADER, EffectEntryPoints::Draw { vertex: "group_vert", fragment });
     }
     prepare(MIX, EffectEntryPoints::Draw { vertex: "blend_vert", fragment: "mix_frag" });
@@ -179,6 +179,39 @@ fn draw((shader, vertex): (EffectShader, &'static str), fragment: &'static str, 
         vertices: 0..3,
         area,
     }
+}
+
+fn full([w, h]: [u32; 2]) -> Bounds<ScaledPixels> {
+    Bounds::new(Default::default(), gpui::size(ScaledPixels::from(w as f32), ScaledPixels::from(h as f32)))
+}
+
+fn clear(area: Bounds<ScaledPixels>) -> EffectStep {
+    draw((SHADER, "group_vert"), "clear_frag", Vec::new(), EffectTarget::Frame, Some(area))
+}
+
+pub fn erase(size: [u32; 2], window: &mut Window) {
+    let bounds = full(size);
+    window.paint_backdrop_effect(Rc::new(BackdropEffect { bounds, textures: Vec::new(), steps: vec![clear(bounds)] }));
+}
+
+pub fn capture(image: Rc<EffectImage>, window: &mut Window) {
+    let bounds = full(image.texture.size);
+    let [w, h] = image.texture.size.map(|v| v as f32);
+    let params = vec![0., 0., w, h, 1., 0., 0., 0.];
+    let bindings = vec![EffectBinding::Frame, EffectBinding::Uniform(params.into()), EffectBinding::Image(image)];
+    let copy = draw((SHADER, "group_vert"), "keep_frag", bindings, EffectTarget::Kept, None);
+    window.paint_backdrop_effect(Rc::new(BackdropEffect { bounds, textures: Vec::new(), steps: vec![copy, clear(bounds)] }));
+}
+
+pub fn show(image: Rc<EffectImage>, [x, y]: [f32; 2], opacity: f32, bounds: Bounds<ScaledPixels>, window: &mut Window) {
+    if bounds.is_empty() || opacity <= 0. { return; }
+    let params = vec![x, y, 0., 0., opacity, 0., 0., 0.];
+    let pass = EffectStep::Draw {
+        shader: SHADER, vertex: "group_vert", fragment: "page_frag",
+        bindings: vec![EffectBinding::Image(image), EffectBinding::Uniform(params.into())],
+        target: EffectTarget::Frame, blend: EffectBlend::SourceOver, vertices: 0..3, area: Some(bounds),
+    };
+    window.paint_backdrop_effect(Rc::new(BackdropEffect { bounds, textures: Vec::new(), steps: vec![pass] }));
 }
 
 fn soften(sigma: f32, area: Bounds<ScaledPixels>, kept: Rc<EffectImage>) -> (Vec<EffectTexture>, Vec<EffectStep>) {

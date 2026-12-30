@@ -82,6 +82,7 @@ pub fn binding(name: &str) -> Action<'static> {
         "insertTab" | "insertTabIgnoringFieldEditor" => MoveFocus(true),
         "insertBacktab" => MoveFocus(false),
         "selectAll" => Command("selectAll", false),
+        "cut" => Command("cut", false),
         "cancelOperation" => Pass,
         "deleteBackward" | "deleteBackwardByDecomposingPreviousCharacter" => {
             command("deleteBackward")

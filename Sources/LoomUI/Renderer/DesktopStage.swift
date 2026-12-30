@@ -1046,6 +1046,8 @@ public final class DesktopStage: LoomWindowSystem {
 
         var all: [Placed] { mask == nil ? [self] : members.flatMap(\.all) }
 
+        func fills(_ size: CGSize) -> Bool { frame == CGRect(origin: .zero, size: size) && scale == CGSize(width: 1, height: 1) && opacity == 1 }
+
         var inset: CGPoint { inset(of: frame) }
 
         func inset(of rect: CGRect) -> CGPoint {
@@ -1138,6 +1140,8 @@ public final class DesktopStage: LoomWindowSystem {
     private weak var pressedPane: PaintedPane?
     private weak var pointed: LoomHostView?
     private var order: [LoomView] = []
+    private var pageClock: UInt64 = 0
+    private var tracks: [LoomPageTrack] = []
     private var picturePass = NSObject()
     private var inPlace: [ObjectIdentifier: [(element: Element, view: ObjectIdentifier, parts: [Placed])]] = [:]
     private struct LayerFields: Equatable {
@@ -1379,6 +1383,8 @@ public final class DesktopStage: LoomWindowSystem {
             resizeEnd?.cancel()
             if !isHeld { afterPause { $0.endResize($0.lateEnd) } }
         }
+        window.insetShift = arranged && !LoomStandardLibrary.reduceMotion ? screen.painter.below - window.coveredHeight : 0
+        defer { window.insetShift = 0 }
         window.root.frame = content
         guard let window = window as? LoomPresentedWindow else { return }
         arranged ? window.resizedBySystem() : window.settle()
@@ -1439,7 +1445,19 @@ public final class DesktopStage: LoomWindowSystem {
         screen.isShielded = isExcluded
         (inPlace, picturePass) = ([:], NSObject())
         screen.painter.below = window.coveredHeight
-        collect(window.root, at: .zero, clip: CGRect(origin: .zero, size: size), opacity: 1, into: &placed)
+        let viewport = CGRect(origin: .zero, size: size)
+        pageClock = input.reducesMotion || !screen.drawsRustPage ? 0 : LoomHostMotion.pageClock
+        tracks.removeAll(keepingCapacity: true)
+        collect(window.root, at: .zero, clip: viewport, opacity: 1, into: &placed)
+        let carries = !tracks.isEmpty && !placed.contains(where: { $0.pane != nil }) && tracks.allSatisfy { track in
+            var request = track
+            (request.views, request.tracks) = (placed.count, tracks.count)
+            return loom_host_redraw_window(RenderWindows.current.id, request)
+        }
+        if !tracks.isEmpty && !carries {
+            (pageClock, placed, inPlace, tracks) = (0, [], [:], [])
+            collect(window.root, at: .zero, clip: viewport, opacity: 1, into: &placed)
+        }
         let all = placed.contains { $0.mask != nil } ? placed.flatMap(\.all) : placed
         place(all, scale: CGFloat(scale))
         let before = hosted
@@ -1482,7 +1500,7 @@ public final class DesktopStage: LoomWindowSystem {
             if LoomSwiftTrial.rustOnly {
                 for (element, _, parts) in layers {
                     let name = Painter.source(element), key = id + ".layer." + name
-                    if let child = parts.first?.document { surface.inLayers[name] = show(child, as: key); continue }
+                    if let part = parts.first, let child = part.document, part.fills(element.frame.size) { surface.inLayers[name] = show(child, as: part.id); continue }
                     guard let slot = before[key] ?? (try? Screen(document: screen.runtime.document, title: "", size: element.frame.size, state: [:])) else { continue }
                     if before[key] == nil { (slot.embedded, slot.paintsBackground, slot.passesThroughNonInteractive) = (screen.embedded, false, true) }
                     slot.images.host = screen.images.host
@@ -1579,7 +1597,11 @@ public final class DesktopStage: LoomWindowSystem {
         let next = Value.list(placed.map(record))
         if let page = placed.lazy.compactMap(\.document).first?.surface as? Screen, page.background.a == 1 { screen.background = page.background }
         (pictures, turn, records, slots) = (drawn, turn + 1, nextRecords, nextSlots)
-        loaded = loaded.filter { turn - $0.value.turn < Self.keptTurns }
+        loaded = loaded.filter { _, entry in
+            let age = turn - entry.turn
+            if age == Self.keptTurns - 1 { loom_host_page_registered_image_changed() }
+            return age < Self.keptTurns
+        }
         for (id, child) in before where hosted[id] !== child {
             screen.nested[id] = nil
             child.images.letGoUnlessDrawn()
@@ -1587,7 +1609,7 @@ public final class DesktopStage: LoomWindowSystem {
         screen.updateLayers(next, replacing: shown)
         shown = next
         resumeHandOver()
-        if window.isOccluded != true, LoomHostMotion.isRunning(in: window) { loom_host_redraw() }
+        if !carries, window.isOccluded != true, LoomHostMotion.isRunning(in: window) { loom_host_redraw() }
     }
 
     private func place(_ all: [Placed], scale: CGFloat) {
@@ -1688,11 +1710,44 @@ public final class DesktopStage: LoomWindowSystem {
     private static func scaled(_ rect: CGRect, _ scale: CGSize) -> CGRect { rect.isNull ? rect : CGRect(x: rect.minX * scale.width, y: rect.minY * scale.height, width: rect.width * scale.width, height: rect.height * scale.height) }
 
     private func collect(_ view: LoomHostView, at origin: CGPoint, scale outer: CGSize = CGSize(width: 1, height: 1), clip: CGRect, rounding: Rounding = Rounding(), opacity: Double, into placed: inout [Placed]) {
-        let frame = Self.scaled(view.shownFrame, outer).offsetBy(dx: origin.x, dy: origin.y), opacity = opacity * (view.isAppearing ? max(view.shownOpacity, 0.0019) : view.shownOpacity)
+        let eligible = pageClock != 0 && outer == CGSize(width: 1, height: 1) && !view.isHidden
+        let id = ObjectIdentifier(view), drag = eligible && view.superview is LoomNavigationStage && screen.scrollingByTouch && !LoomHostMotion.isRunning ? (view.superview as? LoomNavigationStage)?.drag : nil
+        let finger = drag?.active == id || drag?.previous == id
+        let offer = eligible && view.hasMotion && view.pose?() == nil
+            && (!view.isGrowing || view.masksToBounds && view.shownCornerRadius == 0 && view.playedFrame.width == view.frame.width && !(view is LoomView))
+        let (slide, fade, height, change) = offer ? view.windowTracks : (nil, nil, nil, 0)
+        var shown = offer ? view.frame : view.shownFrame
+        if change > 0 { shown.size.height += change }
+        let offset = slide == nil ? .zero : view.slid ?? .zero
+        if offset.x != 0 { shown.origin.x = min(max(shown.minX, clip.minX - origin.x), max(clip.minX, clip.maxX - shown.width) - origin.x) }
+        if offset.y != 0 { shown.origin.y = min(max(shown.minY, clip.minY - origin.y), max(clip.minY, clip.maxY - shown.height) - origin.y) }
+        if finger || (slide != nil && view.pageTrack != nil) { shown.origin.x = 0 }
+        let frame = Self.scaled(shown, outer).offsetBy(dx: origin.x, dy: origin.y), first = placed.count
+        defer {
+            func add(_ layer: UInt64, _ property: UInt8, _ target: Double = 0, _ base: Double = 0) {
+                var track = LoomPageTrack()
+                (track.clock, track.layer, track.view, track.time, track.property) = (pageClock, layer, UInt64(UInt(bitPattern: id)), LoomHostMotion.latest, property)
+                (track.left, track.top, track.width, track.height, track.first, track.end) = (clip.minX, clip.minY, clip.width, clip.height, first, placed.count)
+                (track.target, track.base, track.gripLeft) = (target, base, frame.minX)
+                if property == 1, let modal = view.superview as? LoomModalView, modal.containerView === view, modal.style.sheet == .bottom { track.gripWidth = frame.width }
+                if finger, let drag {
+                    (track.active, track.full, track.rtl, track.inverted) = (drag.active == id, drag.full, LoomNavigationStage.rightToLeft, LoomSwipeInput.isInverted)
+                    (track.extent, track.distance, track.speed, track.depth, track.active_x, track.previous_x) = (drag.width, drag.distance, window.router.swipeSpeed, drag.depth, drag.rest, drag.start)
+                    let rest = track.active ? drag.rest : drag.previousRest
+                    track.target = LoomNavigationStage.pageX(rest, width: view.frame.width, in: drag.width)
+                }
+                tracks.append(track)
+            }
+            if finger { add(0, 0) }
+            if let height { add(height, 3, view.frame.height, frame.minY) }
+            if let slide, offset.x != 0 { add(slide, 0, view.frame.minX, shown.minX) }
+            if let slide, offset.y != 0 { add(slide, 1, origin.y + view.frame.minY, frame.minY) }
+            if let fade { add(fade, 2) }
+        }
+        let opacity = opacity * (fade != nil || drag?.active == id ? 1 : view.isAppearing ? max(view.shownOpacity, 0.0019) : view.shownOpacity)
         let grown = view.shownScale, scale = CGSize(width: outer.width * grown.width, height: outer.height * grown.height)
         guard !view.isHidden, opacity > 0 else { return }
         let content = view.shownContent.map { Self.scaled($0, scale).offsetBy(dx: frame.minX, dy: frame.minY) }, whole = content ?? frame, ground = content == nil ? nil : frame
-        let first = placed.count
         defer { if let mask = view.shownMask { Self.cover(from: first, of: &placed, with: mask, on: view, at: frame.origin, scale: scale) } }
         let document = view as? LoomView, below = document?.drawsBelow ?? 0, clip = clip.lowered(by: below)
         if document == nil { view.layoutIfNeeded() }
@@ -1955,13 +2010,14 @@ public final class DesktopStage: LoomWindowSystem {
         let lent = loaded.filter { $0.value.source === source && $0.value.identity == identity && $0.value.shown != nil }.max { rank($0) < rank($1) }
         requests += 1
         let entry = Loaded(source, name: name, size: size, scale: scale, identity: identity, number: requests, lent: lent?.value)
-        entry.turn = turn
-        loaded[asked] = entry
+        (entry.turn, loaded[asked]) = (turn, entry)
+        var loading = true
+        defer { loading = false }
         entry.request = source.loadImage(name, size: size, scale: scale, options: options) { [weak entry] image, animated in
             let show = {
                 guard let entry else { return }
                 entry.show(image, animated: animated)
-                loom_host_redraw()
+                if !loading { loom_host_page_registered_image_changed(); loom_host_redraw() }
             }
             if Thread.isMainThread { show() } else { DispatchQueue.main.async(execute: show) }
         }
@@ -2327,6 +2383,7 @@ public final class DesktopStage: LoomWindowSystem {
     }
 
     public func takesMouse(_ kind: UInt32, _ p: CGPoint, button: UInt32, clicks: UInt32 = 1, modifiers: UInt32 = 0) -> Bool {
+        if kind == 1 && !tracks.isEmpty { LoomHostMotion.advance(to: LoomHostMotion.now()) }
         moves += kind == 1 ? 1 : 0
         if kind == 1 { LoomPresentedWindow.presenter?.becameKey(window) }
         if let pane = pressedPane, !pane.isReachable { pressedPane = nil }
@@ -2492,6 +2549,10 @@ public final class DesktopStage: LoomWindowSystem {
         (scrolling, gesture) = (false, [])
         cancelRest()
         let swiping = window.router.isSwiping, event = wheel(phase, window.mouseLocationOutsideOfEventStream, dx: 0, dy: 0)
+        if swiping {
+            let sample = loom_host_scroll_modifiers()
+            if sample.tracked { window.router.resumeSwipe?(sample.distance, sample.velocity, event.timestamp - sample.age) }
+        }
         _ = offered.isEmpty || isStepTaken ? window.send(event) : window.announce(event)
         for item in offered { item.view?.endWheel(event, hearsFallback: item.hearsFallback) }
         (step, isStepTaken, offered) = (nil, false, [])

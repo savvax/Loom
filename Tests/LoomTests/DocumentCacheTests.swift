@@ -78,11 +78,9 @@ final class DocumentCacheTests: DocumentCacheTestCase {
         let reference = run(LoomRustSession(document: doc, trust: .app), steps)
         LoomDocumentCache.isEnabled = true
         let warm = LoomRustSession(document: doc, trust: .app)
-        let first = run(warm, steps)
+        XCTAssertEqual(run(warm, steps), reference)
         let adopting = LoomRustSession(document: doc, trust: .app)
-        let second = run(adopting, steps)
-        XCTAssertEqual(first, reference)
-        XCTAssertEqual(second, reference)
+        XCTAssertEqual(run(adopting, steps), reference)
         XCTAssertEqual(adopting.slots, warm.slots)
         for trust in [LoomTrust.untrusted, .user] {
             LoomDocumentCache.isEnabled = false
@@ -99,16 +97,19 @@ final class DocumentCacheTests: DocumentCacheTestCase {
         let a = try document()
         let b = try document()
         _ = LoomRustSession(document: a, trust: .app).flush()
-        let other = LoomRustSession(document: b, trust: .app)
-        _ = other.flush()
+        _ = LoomRustSession(document: b, trust: .app).flush()
         XCTAssertEqual(LoomDocumentCache.statistics.documents, 2)
     }
 
     func testAChangedDocumentIsANewEntry() throws {
-        let doc = try document()
+        let original = try document()
+        XCTAssertNil(original.bundledBytes)
+        let doc = try Document(data: original.encoded(), limits: .bundled)
+        XCTAssertEqual(doc.bundledBytes, Array(original.encoded()))
         _ = LoomRustSession(document: doc, trust: .app).flush()
         var edited = doc
         edited.exprs = try document(DocumentCacheTests.source.replacingOccurrences(of: "item.v * k + 1", with: "item.v * k + 2")).exprs
+        XCTAssertNil(edited.bundledBytes)
         let reloaded = LoomRustSession(document: edited, trust: .app)
         _ = reloaded.flush()
         var texts: [String] = []
@@ -144,8 +145,7 @@ final class DocumentCacheTests: DocumentCacheTestCase {
         for limit in [0, 256] {
             LoomDocumentCache.purge()
             LoomDocumentCache.byteLimit = limit
-            let runtime = LoomRustSession(document: doc, trust: .app)
-            _ = runtime.flush()
+            _ = LoomRustSession(document: doc, trust: .app).flush()
             XCTAssertLessThanOrEqual(LoomDocumentCache.statistics.bytes, limit)
         }
     }

@@ -30,6 +30,8 @@ pub struct MediaPlayers {
     now: f64,
     is_active: bool,
     moves: bool,
+    loops: Vec<(u32, frame_pictures::ResidentLoop)>,
+    retained: bool,
     generation: u64,
     owner: u64,
     pub never_key: bool,
@@ -96,6 +98,8 @@ impl MediaPlayers {
         (self.now, self.is_active, self.moves) = (now, is_active, false);
         self.arrived = frame_pictures::arrived();
         self.shown.clear();
+        self.loops.clear();
+        self.retained = false;
         if self.owner != 0 {
             frame_pictures::begin(self.owner, is_active || self.never_key);
         }
@@ -114,7 +118,13 @@ impl MediaPlayers {
             self.generation = self.generation.wrapping_add(1);
         }
         self.shown.insert(element);
-        self.moves |= shown.moves && (emits || !shown.identical_frames);
+        if shown.moves && (emits || !shown.identical_frames) {
+            if !emits && image.id != 0 {
+                self.loops.push((image.id, frame_pictures::ResidentLoop::new(self.owner, element)));
+            } else {
+                self.moves = true;
+            }
+        }
         image
     }
 
@@ -195,12 +205,18 @@ impl MediaPlayers {
         self.generation
     }
 
+    pub(crate) fn retain_loops(&mut self, mut play: impl FnMut(u32, frame_pictures::ResidentLoop, f64) -> bool) {
+        self.retained = !self.moves && self.loops.iter().all(|&(id, cycle)| {
+            cycle.sample(0.).is_some_and(|(current, wait)| current == id && play(id, cycle, wait))
+        });
+    }
+
     pub fn moves(&self) -> bool {
-        self.moves
+        self.moves || !self.loops.is_empty() && !self.retained
     }
 
     pub fn waits(&self, is_active: bool) -> bool {
-        !self.moves
+        !self.moves && self.loops.is_empty()
             && (self.frames.is_empty() || self.arrived == frame_pictures::arrived() && self.is_active == is_active)
             && (self.players.is_empty() || self.is_active == is_active)
             && self.players.values().all(|p| {

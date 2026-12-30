@@ -4,63 +4,6 @@ import LoomCompiler
 import XCTest
 
 final class HoverTests: ScreenTestCase {
-    func testLeavingTheWindowReportsTheLastPoint() throws {
-        let screen = try open("""
-        Rect().frame(width: 100, height: 100).margin(leading: 10, top: 20).onHover { emit("hover", hovering, x, y) }
-        """)
-        screen.move(CGPoint(x: 15, y: 25), held: false)
-        screen.move(CGPoint(x: 30, y: 50), held: false)
-        screen.exit()
-        XCTAssertEqual(events, ["hover true 5 5", "hover true 20 30", "hover false 20 30"])
-    }
-
-    func testAPressAndARepaintDoNotRepeatTheSamePoint() throws {
-        let screen = try open("""
-        state wide = 60
-        Rect().frame(width: 100, height: 100).onHover { emit("hover", hovering, x, y) }.onTap { wide = 80 }
-        """)
-        let point = CGPoint(x: 15, y: 25)
-        screen.move(point, held: false)
-        screen.click(point)
-        screen.hoverAfterScroll(point)
-        XCTAssertEqual(events, ["hover true 15 25"])
-        screen.hoverAfterScroll(CGPoint(x: 16, y: 25))
-        XCTAssertEqual(events, ["hover true 15 25", "hover true 16 25"])
-    }
-
-    func testMovingOffAViewReportsThePointInThatView() throws {
-        let screen = try open("""
-        VStack(spacing: 0) {
-            Rect().frame(width: 200, height: 40)
-            HStack(spacing: 0) {
-                Rect().frame(width: 100, height: 160).onHover { emit("left", hovering, x, y) }
-                Rect().frame(width: 100, height: 160).onHover { emit("right", hovering, x, y) }
-            }
-        }
-        """)
-        screen.move(CGPoint(x: 90, y: 50), held: false)
-        screen.move(CGPoint(x: 120, y: 60), held: false)
-        screen.move(CGPoint(x: 130, y: 10), held: false)
-        XCTAssertEqual(events, ["left true 90 10", "left false 120 20", "right true 20 20", "right false 30 -30"])
-    }
-
-    func testARemovedViewReportsTheLastPointItSaw() throws {
-        let screen = try open("""
-        state shown = true
-        VStack(spacing: 0) {
-            Rect().frame(width: 200, height: 40)
-            VStack(spacing: 0) {
-                if shown { Rect().frame(width: 200, height: 160).onHover { emit("hover", hovering, x, y) } }
-            }
-        }
-        """)
-        screen.move(CGPoint(x: 20, y: 70), held: false)
-        screen.change(0) { $0.set("shown", .bool(false)) }
-        screen.frame(size, scale: 1, time: 1)
-        screen.move(CGPoint(x: 25, y: 80), held: false)
-        XCTAssertEqual(events, ["hover true 20 30", "hover false 20 30"])
-    }
-
     private func embed(_ source: String = #"Rect().fillWidth().fillHeight().onHover { emit("child", hovering, x, y) }"#, in window: Screen) throws {
         let child = try open(source)
         window.embedded = { $0 == "screen:child" ? child : nil }
@@ -137,29 +80,6 @@ final class HoverTests: ScreenTestCase {
         XCTAssertEqual(events, handoff + ["window false 20 30"])
     }
 
-    func testRemovingAHoveredSubtreeExitsAtTheLastLocalPoint() throws {
-        let screen = try open("""
-        state shown = true
-        ZStack(alignment: .topLeading) {
-            if shown {
-                ZStack(alignment: .topLeading) {
-                    Rect().frame(width: 50, height: 50).offset(x: 10, y: 15)
-                        .onHover { emit("pad", hovering, x, y) }.id("pad")
-                }.frame(width: 80, height: 80).offset(x: 30, y: 35)
-            }
-        }.fillWidth().fillHeight()
-        """)
-        let p = CGPoint(x: 60, y: 80)
-        screen.move(p, held: false)
-        screen.show(["shown": .bool(false)])
-        screen.frame(size, scale: 1, time: 1)
-
-        XCTAssertNil(screen.hit(p) { $0.style.id == "pad" })
-        XCTAssertEqual(events, ["pad true 20 30", "pad false 20 30"])
-        screen.exit()
-        XCTAssertEqual(events.count, 2)
-    }
-
     func testEmbeddedScreenTransitionsUseTheCurrentPoint() throws {
         let window = try open("""
         VStack(spacing: 0) {
@@ -221,20 +141,6 @@ final class HoverTests: ScreenTestCase {
         window.click(point)
         window.exit()
         XCTAssertEqual(events, ["child true 10 20", "child false 10 20"])
-    }
-
-    func testHidingAnAncestorExitsOnlyOnce() throws {
-        let screen = try open("""
-        state gone = false
-        VStack {
-            Rect().frame(width: 200, height: 200).onHover { emit("pad", hovering, x, y) }
-        }.hidden(gone)
-        """)
-        screen.move(CGPoint(x: 20, y: 30), held: false)
-        screen.show(["gone": .bool(true)])
-        screen.frame(size, scale: 1, time: 1)
-        screen.frame(size, scale: 1, time: 2)
-        XCTAssertEqual(events, ["pad true 20 30", "pad false 20 30"])
     }
 
     func testVisiblePageDoesNotRepeatHoverWhileSettling() throws {

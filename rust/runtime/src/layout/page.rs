@@ -2234,6 +2234,12 @@ impl PageLayout {
         }
     }
 
+    pub(crate) fn forget_code(&mut self, id: InstanceId) {
+        self.codes.retain(|code| code.identity != id);
+        self.drafts.retain(|draft| !matches!(draft.field, DraftField::Private(field, _) if field == id));
+        self.redraw();
+    }
+
     fn release(&mut self) {
         if self.removed.is_empty() {
             return;
@@ -2242,11 +2248,11 @@ impl PageLayout {
             if let DraftField::Private(id, _) = draft.field
                 && self.removed.iter().any(|&e| self.bound[e as usize].identity == id)
             {
-                self.codes.retain(|code| code.identity != id);
                 return false;
             }
             true
         });
+        self.codes.retain(|code| !self.removed.iter().any(|&e| self.bound[e as usize].identity == code.identity));
         let has_effects = !self.effects.is_empty();
         let has_row_flights = !self.row_flights.is_empty();
         let has_segment_widths = !self.segment_widths.is_empty();
@@ -3515,6 +3521,35 @@ mod tests {
         page.paints[root as usize].opacity = 0.5;
         page.refresh(&session, 0).unwrap();
         assert!(page.movers.motions.contains_key(&root));
+    }
+
+    #[test]
+    fn a_code_leaves_with_its_field_and_can_be_forgotten_before() {
+        use crate::controls::code_entry::{CodeEntry, TypedCode};
+        let hex = include_str!("../../tests/fixtures/scene-naps-lent.txt").trim();
+        let bytes: Vec<_> = (0..hex.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
+            .collect();
+        let session = Session::open(decode(&bytes, DecodeProfile::Bundled).unwrap(), Trust::App).unwrap();
+        for removes in [true, false] {
+            let mut page = PageLayout::default();
+            page.sync(&session).unwrap();
+            let (gone, kept) = (page.identity(page.elements[1]), page.identity(page.elements[2]));
+            for identity in [gone, kept] {
+                page.codes.push(TypedCode { identity, entry: CodeEntry::default(), is_draft: true, is_focused: false });
+                page.drafts.push(Draft { field: DraftField::Private(identity, "pin".to_owned()), text: "12".to_owned() });
+            }
+            if removes {
+                page.removed.push(page.elements[1]);
+                page.release();
+            } else {
+                page.forget_code(gone);
+            }
+            assert!(page.codes.iter().map(|code| code.identity).eq([kept]));
+            assert!(page.drafts.iter().all(|draft| draft.field == DraftField::Private(kept, "pin".to_owned())));
+            assert_eq!(page.drafts.len(), 1);
+        }
     }
 
     #[test]

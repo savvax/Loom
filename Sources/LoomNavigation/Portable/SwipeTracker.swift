@@ -52,7 +52,11 @@ public struct LoomSwipeTracker: Equatable {
     public mutating func track(fingerDelta: CGFloat, at time: TimeInterval) {
         guard phase == .began || phase == .changed else { return }
         let step = loom_swipe_track(sample, fingerDelta, time)
-        (distance, velocity, lastTime, phase) = (step.distance, step.velocity, step.time, .changed)
+        resume(step.distance, velocity: step.velocity, time: step.time)
+    }
+
+    package mutating func resume(_ position: CGFloat, velocity: CGFloat, time: TimeInterval) {
+        (distance, self.velocity, lastTime, phase) = (position, velocity, time, .changed)
     }
 
     public mutating func settle(at available: CGFloat) {

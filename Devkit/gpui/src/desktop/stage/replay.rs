@@ -84,7 +84,7 @@ fn moves(item: &Item) -> bool {
     }
 }
 
-fn translate_glass(effect: &gpui::BackdropEffect, by: Point<gpui::ScaledPixels>) -> Option<gpui::BackdropEffect> {
+pub(super) fn translate_glass(effect: &gpui::BackdropEffect, by: Point<gpui::ScaledPixels>) -> Option<gpui::BackdropEffect> {
     use gpui::{EffectBinding, EffectStep, EffectTarget};
 
     const CAPTURE_ORIGIN: usize = 9;

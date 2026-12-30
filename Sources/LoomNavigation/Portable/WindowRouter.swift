@@ -45,7 +45,9 @@ public final class LoomWindowRouter {
     private var responders: [Handler<(ignored: Set<UInt16>, target: () -> LoomFocusTarget?, lastField: LoomFocusReturn?)>] = []
     private var copies: [Handler<() -> Void>] = []
     private var order = 0
-    private var swipe: Swipe?
+    package var resumeSwipe: ((CGFloat, CGFloat, TimeInterval) -> Void)?
+    package var swipeSpeed: CGFloat = 0
+    private var swipe: Swipe? { didSet { if swipe == nil { resumeSwipe = nil; swipeSpeed = 0 } } }
     private let endsSwipeWithOwner: Bool
     public private(set) var isSwipeBlocked = false
     public var isSwiping: Bool { swipe?.owner != nil }

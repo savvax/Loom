@@ -153,6 +153,7 @@ public final class LoomAnimationTimeline {
     deinit { _ = loom_clock_timeline_free(clock.handle) }
 
     public var hasAnimations: Bool { clock.running > 0 }
+    package var clockHandle: UInt64 { clock.handle }
     package var placesMade: Int { clock.held.count }
 
     public func makeLayer(_ state: LoomLayerState = .init()) -> LoomAnimationLayer {

@@ -17,6 +17,8 @@ pub(super) enum Draw {
     #[cfg(feature = "desktop")]
     Scene(SceneStep),
     #[cfg(feature = "desktop")]
+    Loop(crate::desktop::media::frame_pictures::ResidentLoop, crate::desktop::media::Draw),
+    #[cfg(feature = "desktop")]
     Quad(TimedQuad),
     #[cfg(feature = "desktop")]
     Spin(super::soft::Spin),
@@ -170,6 +172,10 @@ impl Stage {
         }
     }
 
+    pub(super) fn put_loop(&mut self, start: usize, texture: u32, cycle: crate::desktop::media::frame_pictures::ResidentLoop, wait: f64) -> bool {
+        self.play_image(start, texture, wait, |draw| Draw::Loop(cycle, draw)) != 0
+    }
+
     pub(super) fn put_scene(&mut self, start: usize, handle: u64, index: usize, texture: u32, time: f64, wait: f64) {
         if crate::desktop::window::plays_scenes() {
             self.play_image(start, texture, wait, |draw| Draw::Scene(SceneStep { handle, index, time, draw }));
@@ -187,7 +193,10 @@ impl Stage {
         });
         let Some((at, draw, clip)) = hits.find(|(at, _, _)| !self.parts.drawn.iter().any(|part| part.items.contains(at))) else { return 0 };
         let part = step(draw.clone());
-        if matches!(part, Draw::Picture(..)) && (draw.opacity != 1. || hits.next().is_some()
+        let unique = matches!(part, Draw::Picture(..));
+        #[cfg(feature = "desktop")]
+        let unique = unique || matches!(part, Draw::Loop(..));
+        if unique && (draw.opacity != 1. || hits.next().is_some()
             || layer::drawn(&self.frame.items[at]).is_some_and(|area| self.layers.reads_item(at, &area))) {
             return 0;
         }
@@ -248,7 +257,7 @@ pub(super) struct Part {
     pub(super) items: Range<usize>,
     shown: Option<Scene>,
     wait: f64,
-    due: f64,
+    pub(super) due: f64,
     follows: bool,
 }
 
@@ -340,6 +349,8 @@ impl Part {
             Draw::Arc(arc) => arc.reach(stage)?,
             Draw::Picture(_, draw, _) => draw.bounds.intersect(&draw.image),
             #[cfg(feature = "desktop")]
+            Draw::Loop(_, draw) => draw.bounds.intersect(&draw.image),
+            #[cfg(feature = "desktop")]
             Draw::Scene(step) => step.draw.bounds.intersect(&step.draw.image),
             #[cfg(feature = "desktop")]
             Draw::Quad(step) => step.bounds,
@@ -355,6 +366,12 @@ impl Part {
     pub(super) fn scroll_limit(&self) -> Option<f64> {
         let Draw::Quad(step) = &self.draw else { return None };
         step.scroll_limit()
+    }
+
+    pub(super) fn is_loop(&self) -> bool {
+        #[cfg(feature = "desktop")]
+        if matches!(self.draw, Draw::Loop(..)) { return true; }
+        false
     }
 
     pub(super) fn scroll_offset(&self) -> Option<f64> {
@@ -411,6 +428,15 @@ impl Part {
                 s.frame.items.push(item);
                 loom_render::drawing::Endless::EVERY
             }),
+            #[cfg(feature = "desktop")]
+            Draw::Loop(cycle, draw) => {
+                if let Some((id, wait)) = cycle.sample(time - staged_at())
+                    && let Some(data) = crate::desktop::media::still(id)
+                {
+                    super::image(crate::desktop::media::Draw { data, ..draw.clone() });
+                    wait
+                } else { -1. }
+            }
             #[cfg(feature = "desktop")]
             Draw::Scene(step) => {
                 if let Some((draw, wait)) = step.next(time - staged_at()) {
@@ -473,12 +499,13 @@ impl Scene {
     }
 
     pub fn next_look(&self) -> Option<f64> {
-        if self.scrolling() { Some(self.time) } else { self.next_part(true) }
+        if self.scrolling() || self.advancing() { Some(self.time) } else { self.next_part(true) }
     }
 
     pub fn step(&self, time: f64) -> Option<Self> {
         let mut scene = self.clone();
         scene.time = time;
+        scene.reuse_layers(self.time)?;
         if let Some(scroll) = &mut scene.scroll { scroll.advance(time)?; }
         scene.parts.iter_mut().filter(|part| part.due <= time && !self.is_behind(&part.items)).all(|part| part.play(time)).then_some(scene)
     }

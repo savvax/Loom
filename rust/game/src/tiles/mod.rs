@@ -13,7 +13,7 @@ use std::collections::BTreeMap;
 
 pub use ascii::{Ascii, ascii};
 pub use colliders::{Colliders, Polygons, Trigger};
-pub use gids::{decode_gids, decode_gids_into, encode_gids};
+pub use gids::{decode_gids, encode_gids};
 pub use table::CodeTable;
 
 pub const FLIP_HORIZONTAL: u32 = 0x8000_0000;

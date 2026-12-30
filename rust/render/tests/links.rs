@@ -206,6 +206,51 @@ fn a_link_keeps_the_click_from_the_row_around_it() {
     assert_eq!(twice(FIRST), "a");
 }
 
+fn pressed_through(document: &str, before: &str, after: &str) -> (Page<'static>, Surface) {
+    let terms = r#"Text(spans: [link == "" ? ["text": "Terms"] : ["text": "Terms", "link": link]]).frame(width: 200, height: 20)"#;
+    let bytes = compiled(&format!("state log = \"\"\nstate link = \"\"\n{}", stack(&document.replace("TERMS", terms))));
+    let surface = Surface { viewport: Size { width: 200., height: 200. }, ..Surface::default() };
+    let start = [(SlotId(1), Set::Text(before))];
+    let mut page = Page::open_bytes(bytes.leak(), Trust::App, &start, &[], surface, &mut Letters::default()).unwrap();
+    send(&mut page, surface, Input::PressHandlerBegin { point: PLAIN, replacing: true });
+    send(&mut page, surface, press(PLAIN));
+    let changes = ["", after].map(|link| Event::Set(SlotId(1), Set::Text(link)));
+    page.step(&changes, &[], surface, &mut Letters::default()).unwrap();
+    send(&mut page, surface, Input::PressHandlerEnd { point: Some(PLAIN) });
+    send(&mut page, surface, release(PLAIN));
+    (page, surface)
+}
+
+fn send(page: &mut Page<'_>, surface: Surface, event: Input<'_>) {
+    page.step_inputs(&[], &[TimedInput { time: 0., event }], surface, &mut Letters::default(), |_, _, _| Tap::default()).unwrap();
+}
+
+fn logged(page: &Page<'_>) -> String {
+    let session = page.snapshot().unwrap().session;
+    session.values().text(session.state()[0]).unwrap()
+}
+
+#[test]
+fn a_click_needs_the_same_link_on_press_and_release() {
+    for (before, after) in [("one", "two"), ("", "two"), ("caf\u{e9}", "cafe\u{301}")] {
+        let (mut page, surface) = pressed_through(r#"TERMS.onLink { log = log + url + ";" }"#, before, after);
+        assert_eq!(logged(&page), "", "{before} {after}");
+        for clicks in [1, 2] {
+            send(&mut page, surface, Input::ClickPress { point: PLAIN, clicks });
+            send(&mut page, surface, release(PLAIN));
+        }
+        assert_eq!(logged(&page).as_bytes(), format!("{after};").as_bytes());
+    }
+}
+
+#[test]
+fn removing_a_pressed_link_releases_the_press_without_tapping_its_parent() {
+    let document = r#"
+        VStack { TERMS.onLink { log = log + "link;" } }
+            .onPress { log = log + str(pressed) + ";" }.onTap { log = log + "tap;" }"#;
+    assert_eq!(logged(&pressed_through(document, "terms", "").0), "true;false;");
+}
+
 #[test]
 fn a_link_does_not_start_a_drag() {
     let row = stack(&format!(

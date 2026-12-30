@@ -414,4 +414,83 @@ mod tests {
         );
         assert_eq!(options.curves.len(), MOST_FRAMES);
     }
+
+    #[test]
+    fn a_record_of_the_host_keeps_its_tracks_and_times() {
+        use Input::{Double, Int, List};
+        let numbers = |fields: &[(&str, Input<'_>)]| {
+            with_plan(Input::Record(fields), false, |_, plan| {
+                plan.numbers.into_iter().map(|(name, values)| (name.to_owned(), values)).collect::<Vec<_>>()
+            })
+        };
+        let named = |tracks: &[(&str, &[f64])]| Some(tracks.iter().map(|&(name, values)| (name.to_owned(), values.to_vec())).collect());
+        let fade = ("opacity", List(&[Int(0), Int(1)]));
+        assert_eq!(numbers(&[fade, ("duration", Double(0.2))]), named(&[("opacity", &[0., 1.])]));
+        assert!(numbers(&[("opacity", List(&[Int(1)])), ("duration", Int(1))]).is_none());
+        assert!(with_plan(List(&[Int(0), Int(1)]), false, |_, _| ()).is_none());
+        assert_eq!(
+            numbers(&[("x", List(&[Int(3), Int(0)])), ("y", List(&[Int(30), Int(-4)])), ("duration", Double(0.2))]),
+            named(&[("x", &[3., 0.]), ("y", &[30., -4.])])
+        );
+        let sizes = [
+            ("width", List(&[Int(10), Int(20)])),
+            ("height", List(&[Int(5), Int(6)])),
+            ("cornerRadius", List(&[Int(1), Int(2)])),
+            ("opacity", List(&[Int(0), Double(1.5)])),
+            ("duration", Int(1)),
+        ];
+        assert_eq!(
+            numbers(&sizes),
+            named(&[("width", &[10., 20.]), ("height", &[5., 6.]), ("cornerRadius", &[1., 2.]), ("opacity", &[0., 1.5])])
+        );
+        let timed = [
+            ("opacity", List(&[Int(0), Int(1), Int(0)])),
+            ("x", List(&[Int(0), Int(1)])),
+            ("times", List(&[Int(0), Double(0.3), Int(1)])),
+            ("duration", Int(1)),
+        ];
+        let options = with_plan(Input::Record(&timed), false, |_, plan| plan.options).unwrap();
+        assert_eq!(options.times.as_deref(), Some(&[0., 0.3, 1.][..]));
+        assert_eq!(Segments::new(3, &options, None).keys(), [0., 0.3, 1.]);
+        assert_eq!(Segments::new(2, &options, None).keys(), [0., 1.]);
+    }
+
+    #[test]
+    fn a_record_of_the_host_keeps_its_lists_and_its_parameters() {
+        use Input::{Double, Int, List};
+        let params = [("color", List(&[Int(0), Double(0.5), Int(1)])), ("endX", List(&[Int(0), Int(1)])), ("endY", List(&[Int(0), Int(2)]))];
+        let fields = [
+            ("matrix", List(&[List(&[Int(1), Int(0), Int(0), Int(1), Int(0), Int(0)]), List(&[Int(2), Int(0), Int(0), Int(2), Int(3), Int(4)])])),
+            ("scale", List(&[Int(5), Int(6)])),
+            ("params", Input::Record(&params)),
+            ("gradientStops", List(&[List(&[Int(0), Int(-1)]), List(&[Double(0.5), Int(3)])])),
+            ("duration", Double(0.9)),
+        ];
+        with_plan(Input::Record(&fields), false, |values, plan| {
+            let rows = |name| -> Vec<Vec<f64>> {
+                let (_, rows) = plan.lists.iter().find(|list| list.0 == name).unwrap();
+                rows.iter().map(|&row| letters::list(values, Some(row)).unwrap().iter().map(|&v| values.double(v).unwrap()).collect()).collect()
+            };
+            assert_eq!(rows("matrix"), [[1., 0., 0., 1., 0., 0.], [2., 0., 0., 2., 3., 4.]]);
+            assert_eq!(rows("gradientStops"), [[0., -1.], [0.5, 3.]]);
+            assert_eq!(plan.numbers, [("scale", vec![5., 6.])]);
+            assert_eq!(plan.params, [("color", vec![0., 0.5, 1.]), ("endX", vec![0., 1.]), ("endY", vec![0., 2.])]);
+            assert_eq!(plan.options.duration, 0.9);
+        })
+        .unwrap();
+        let unwanted = [("matrix", List(&[List(&[Int(1), Int(0), Int(0), Int(1), Int(0), Int(0)]), List(&[Int(1)])])), ("duration", Int(1))];
+        assert!(with_plan(Input::Record(&unwanted), false, |_, _| ()).is_none());
+    }
+
+    #[test]
+    fn a_record_of_the_host_starts_when_it_says_so() {
+        let begin = |extra: &[(&'static str, Input<'static>)]| {
+            let mut fields = vec![("opacity", Input::List(&[Input::Int(0), Input::Int(1)])), ("duration", Input::Int(1))];
+            fields.extend_from_slice(extra);
+            with_plan(Input::Record(&fields), false, |_, plan| (plan.options.delay, plan.options.since)).unwrap()
+        };
+        assert_eq!(begin(&[]), (0., None));
+        assert_eq!(begin(&[("delay", Input::Double(0.1))]), (0.1, None));
+        assert_eq!(begin(&[("since", Input::Int(12))]), (0., Some(12.)));
+    }
 }

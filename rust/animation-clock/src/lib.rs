@@ -21,4 +21,4 @@ pub use residual::{ResidualMotion, remaining, spring as residual_spring};
 pub use stroke::{Easing, Segment, StrokeKeyframes};
 pub use timing::{Kind, Preset, Timing, bezier, snapping_bezier};
 pub use track::{Curve, Key, ScalarTrack, Values};
-pub use timeline::{Change, Completion, Frames, Keyframe, LayerId, LayerState, Output, Property, Timeline, Update};
+pub use timeline::{Change, FiniteTrack, Completion, Frames, Keyframe, LayerId, LayerState, Output, Property, Timeline, Update};

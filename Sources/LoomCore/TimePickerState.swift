@@ -28,8 +28,6 @@ public struct LoomTimeValue: Equatable {
     public var digits: [String] { fields.map { $0 < 10 ? "0\($0)" : "\($0)" } }
 
     public func field(at index: Int) -> Int? { fields.indices.contains(index) ? fields[index] : nil }
-
-    public func setting(_ field: Int, _ v: Int) -> LoomTimeValue { loom_time_setting(clock, field, Int64(v)).value }
 }
 
 public struct LoomTimePickerState {
@@ -62,15 +60,6 @@ public struct LoomTimePickerState {
         }
     }
 
-    public static func key(_ code: UInt16, shift: Bool, busy: Bool, enabled: Bool = true) -> Key {
-        key(loom_time_key(code, shift, busy, enabled))
-    }
-
-    public static func key(_ name: String, shift: Bool, busy: Bool, enabled: Bool = true) -> Key {
-        let bytes = Array(name.utf8.prefix(7))
-        return key(loom_time_key_name(bytes, bytes.count, shift, busy, enabled))
-    }
-
     public mutating func press(_ code: UInt16, shift: Bool, busy: Bool, enabled: Bool) -> Key {
         let result = loom_time_press(state, code, shift, busy, enabled)
         state = result.state
@@ -87,12 +76,10 @@ public struct LoomTimePickerState {
     public mutating func beginFocus(enabled: Bool) -> Bool { beginFocus(at: nil, enabled: enabled) }
     public mutating func beginFocus(at field: Int?, enabled: Bool) -> Bool { update(loom_time_begin(state, field ?? -1, enabled)) }
     public mutating func show(_ next: LoomTimeValue) -> Bool { update(loom_time_show(state, next.clock)) }
-    public mutating func apply(_ next: LoomTimeValue) { state = loom_time_apply(state, next.clock) }
     public mutating func aim(at field: Int?) { state.focused = field ?? -1 }
     public mutating func select(_ field: Int) -> Bool { update(loom_time_select(state, field)) }
     public mutating func begin(at field: Int? = nil) { state = loom_time_begin(state, field ?? -1, true) }
     public mutating func end() { state = loom_time_end(state) }
-    public func neighbor(right: Bool) -> Int { loom_time_neighbor(state, right) }
     public func tabsOut(forward: Bool) -> Bool { loom_time_tabs_out(state, forward) }
 
     private mutating func update(_ result: LoomPickerEdit) -> Bool {

@@ -62,6 +62,25 @@ pub(in crate::desktop) fn stationary(event: &MouseMoveEvent, window: &Window) ->
         && SHOWN.with_borrow(|s| s.as_ref().is_some_and(|shown| eligible(shown, window)))
 }
 
+pub(in crate::desktop) fn drag_sheet(event: &gpui::TouchDragEvent, window: &mut Window, cx: &mut App) -> bool {
+    if STAGING.get() { return false; }
+    let queued = NEXT.with_borrow(Option::clone);
+    let Some(mut shown) = queued.clone().or_else(|| SHOWN.with_borrow(Option::clone))
+        .filter(|s| s.window == window.window_handle() && s.scene.handing_over() && !s.waits && !s.private_scene && s.private_page.is_none())
+    else { return false; };
+    let time = frame_time(cx);
+    let at = event.position;
+    if shown.scene.drag_sheet(event.phase, f32::from(at.x).into(), f32::from(at.y).into(), time).is_none() { return false; }
+    if queued.is_none() {
+        let Some(scene) = stage::turn_parts(&shown.scene, time, cx, window) else { return false };
+        shown.scene = scene;
+    }
+    cx.notify(shown.view);
+    NEXT.set(Some(shown));
+    window.prevent_default();
+    true
+}
+
 pub(super) fn travel(event: &MouseMoveEvent, window: &Window, cx: &mut App) -> bool {
     if event.pressed_button.is_some() || event.modifiers != Default::default()
         || STAGING.get() || crate::desktop::pointer_lock::is_held() { return false; }
@@ -179,7 +198,7 @@ pub(super) fn shift(at: Point<Pixels>, dx: f32, dy: f32, source: Source, window:
         let band = band.or_else(|| (source == Source::Wheel).then(|| shown.scene.start_wheel(at, time, f64::from(dy))).flatten());
         let Some(band) = band else { return false };
         if source != Source::Wheel && !follows(at, &band) || shown.scene.hold(band, time).is_none() { return false; }
-        shown.steps = Some(Rc::new(stage::Steps::new(&shown.scene, shown.scale, cx)));
+        shown.steps = Some(Rc::new(stage::Steps::continuing(&shown.scene, shown.steps.as_deref(), shown.scale, cx)));
     }
     if source == Source::Wheel && previous.is_none() {
         send_at_rest(window, cx);

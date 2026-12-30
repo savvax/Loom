@@ -346,6 +346,23 @@ mod tests {
         assert_eq!(f.send(Up, 0., Reach::Scroll), [FingerStep::Release(p(0.))]);
     }
     #[test]
+    fn a_held_finger_keeps_a_drag_that_started_at_once() {
+        let mut finger = Finger::default();
+        for (reach, moved, released) in [
+            (Reach::Immediate, vec![FingerStep::Move(p(6.))], p(6.)),
+            (Reach::PressImmediate, vec![], p(0.)),
+        ] {
+            assert_eq!(finger.send(Down, 0., reach), [FingerStep::Press { point: p(0.), lifts: false }]);
+            assert!(finger.drag.claimed());
+            assert_eq!(finger.send(Held, 0., Reach::Scroll), []);
+            assert!(finger.drag.claimed());
+            assert_eq!(finger.send(Move, 6., Reach::Scroll), moved, "{reach:?}");
+            assert_eq!(finger.send(Up, 6., Reach::Scroll), [FingerStep::Release(released)], "{reach:?}");
+            assert!(!finger.drag.claimed());
+        }
+        assert_eq!(finger.asked, 2);
+    }
+    #[test]
     fn press_immediate_keeps_slop_and_hold() {
         let mut f = Finger::default();
         assert_eq!(

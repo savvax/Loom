@@ -343,13 +343,6 @@ fn one_grid_asked_by_many_threads_answers_each_of_them() {
 }
 
 #[test]
-fn tile_gid_buffers_that_overlap_are_refused() {
-    let mut cells = [0u32; 8];
-    let gids = cells.as_mut_ptr();
-    assert_eq!(loom_tile_gids_decode(gids.cast::<u8>(), 4, gids, 8), REFUSED);
-}
-
-#[test]
 fn a_text_with_a_secret_an_effect_or_keyframes_cannot_be_read() {
     assert!(loom_find_style(true, true, true, false, false, false, false));
     assert!(!loom_find_style(false, true, true, false, false, false, false));

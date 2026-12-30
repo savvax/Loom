@@ -52,9 +52,6 @@ fn slice(text: &str, range: Range) -> String {
 }
 
 fn plain_with(text: &str, bold: bool, search: u64) -> (String, Vec<Range>, Vec<Link>) {
-    if !loom_markdown_needs(text.as_ptr(), text.len(), bold) {
-        return (text.to_string(), Vec::new(), Vec::new());
-    }
     let mut output = vec![0; 12 + text.len() * 3];
     let state = loom_markdown_parse(
         search | u64::from(bold),
@@ -85,13 +82,6 @@ fn plain(text: &str) -> (String, Vec<Range>, Vec<Link>) {
 }
 
 fn link_runs(text: &str, keep: bool) -> Vec<(String, Option<String>)> {
-    if !text.contains('[') {
-        return if text.is_empty() {
-            Vec::new()
-        } else {
-            vec![(text.to_string(), None)]
-        };
-    }
     let mut output = vec![0; 6 + text.len() * 3];
     let state = loom_markdown_runs(
         u64::from(keep),
@@ -114,22 +104,8 @@ fn link_runs(text: &str, keep: bool) -> Vec<(String, Option<String>)> {
 }
 
 fn rich(text: &str) -> (String, Vec<Run>) {
-    let whole = Run {
-        range: [0, units(text)],
-        style: 0,
-        link: None,
-    };
-    let unmarked = (
-        text.to_string(),
-        Vec::from_iter((!text.is_empty()).then_some(whole)),
-    );
-    if !text.bytes().any(|byte| loom_markdown_marker(byte)) {
-        return unmarked;
-    }
     let answer = loom_markdown_rich(0, text.as_ptr(), text.len());
-    if answer.state != DONE {
-        return unmarked;
-    }
+    assert_eq!(answer.state, DONE);
     let mut bytes = vec![0; answer.length];
     assert!(loom_bridge_read(answer.id, bytes.as_mut_ptr(), bytes.len()));
     assert!(loom_bridge_free(answer.id));
@@ -282,21 +258,29 @@ fn unterminated_link_runs_remain_literal() {
 
 #[test]
 fn plain_rich_markdown_preserves_utf16_ranges_and_text() {
-    assert!(rich("").1.is_empty());
-    for text in [
-        "Plain label",
-        "Cafe\u{301} 👩🏽‍💻",
-        "line one\n行二",
-        "left\u{0}right",
+    assert_eq!(rich(""), (String::new(), Vec::new()));
+    assert_eq!(plain(""), (String::new(), Vec::new(), Vec::new()));
+    assert!(!loom_markdown_needs("".as_ptr(), 0, true));
+    for (text, count) in [
+        ("Plain label", 11),
+        ("Cafe\u{301} 👩🏽‍💻", 13),
+        ("line one\n行二", 11),
+        ("left\u{0}right", 10),
     ] {
+        assert!(!text.bytes().any(|byte| loom_markdown_marker(byte)));
+        assert!(!loom_markdown_needs(text.as_ptr(), text.len(), true));
         let (string, runs) = rich(text);
         assert_eq!(string.as_bytes(), text.as_bytes());
         let whole = Run {
-            range: [0, units(text)],
+            range: [0, count],
             style: 0,
             link: None,
         };
         assert_eq!(runs, [whole]);
+        assert_eq!(plain(text), (text.to_string(), Vec::new(), Vec::new()));
+        for keep in [true, false] {
+            assert_eq!(link_runs(text, keep), [(text.to_string(), None)]);
+        }
     }
 }
 
@@ -382,7 +366,11 @@ fn bold_markers_keep_unpaired_text_and_skip_empty_runs() {
     assert_eq!(string, "one two and three");
     assert_eq!(bold, [[4, 3]]);
     assert_eq!(plain("******").0, "");
-    assert_eq!(plain_marked("**x**", false).0, "**x**");
+    assert!(!loom_markdown_needs("**x**".as_ptr(), 5, false));
+    assert_eq!(
+        plain_marked("**x**", false),
+        ("**x**".to_string(), Vec::new(), Vec::new())
+    );
 }
 
 #[test]

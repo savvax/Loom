@@ -27,7 +27,7 @@ public struct LoomElementIndex {
         children = Dictionary(grouping: rows.indices, by: { parents[$0] })
     }
 
-    func ancestors(_ i: Int) -> some Sequence<Int> {
+    func ancestors(_ i: Int) -> DropFirstSequence<UnfoldFirstSequence<Int>> {
         sequence(first: i) { parents[$0] >= 0 ? parents[$0] : nil }.dropFirst()
     }
 

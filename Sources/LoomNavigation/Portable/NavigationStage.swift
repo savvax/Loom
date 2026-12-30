@@ -131,69 +131,46 @@ extension LoomNavigationStage {
         if staging.outgoing >= 0 { outgoing.backdrop.stageOpacity = staging.outgoing }
         commit()
 
-        let incomingUnderlay = incoming.opaque ? nil : underlay(in: incoming.view)
-        let outgoingUnderlay = outgoing.opaque ? nil : underlay(in: outgoing.view)
-
-        let parksBeforeAttach = loom_nav_park(isPush, incoming.view.isPlaced)
-        if parksBeforeAttach {
-            place(incoming.view, at: plan.incomingFrom)
+        func completion(_ page: LoomPage<View>, _ finish: @escaping (Bool) -> Void) -> (Bool) -> Void {
+            guard !page.opaque, let layer = underlay(in: page.view) else { return finish }
+            return { [weak layer] finished in
+                layer?.removeFromSuperlayer()
+                finish(finished)
+            }
         }
+        let arrive = completion(incoming, incomingFinished), leave = completion(outgoing, outgoingFinished)
+        let parksBeforeAttach = loom_nav_park(isPush, incoming.view.isPlaced)
+        if parksBeforeAttach { place(incoming.view, at: plan.incomingFrom) }
         let reveal = prepareTransition(to: incoming.view, from: outgoing.view, isPush: isPush, updateHeaders: updateHeaders)
 
         LoomStageTransaction.begin()
-        defer {
-            reveal()
-            LoomStageTransaction.commit()
-        }
+        defer { reveal(); LoomStageTransaction.commit() }
         place(outgoing.view, at: plan.outgoingFrom)
-        if !parksBeforeAttach {
-            place(incoming.view, at: plan.incomingFrom)
+        if !parksBeforeAttach { place(incoming.view, at: plan.incomingFrom) }
+        func fadeBackdrop(_ page: LoomPage<View>) {
+            Self.fade(page.backdrop, to: staging.alpha, duration: staging.duration, animated: true, curve: nil, timing: motion.timing)
         }
-
-        if staging.enter {
-            Self.fade(incoming.backdrop, to: staging.alpha, duration: staging.duration, animated: true, curve: nil, timing: motion.timing)
-        }
-        slide(outgoing.view, to: plan.outgoingTo, duration: motion.duration, timing: motion.timing, completion: { [weak outgoingUnderlay] finished in
-            outgoingUnderlay?.removeFromSuperlayer()
-            outgoingFinished(finished)
-        })
-        slide(incoming.view, to: plan.incomingTo, duration: motion.duration, timing: motion.timing, completion: { [weak incomingUnderlay] finished in
-            incomingUnderlay?.removeFromSuperlayer()
-            incomingFinished(finished)
-        })
-        if !staging.enter {
-            Self.fade(outgoing.backdrop, to: staging.alpha, duration: staging.duration, animated: true, curve: nil, timing: motion.timing)
-        }
+        if staging.enter { fadeBackdrop(incoming) }
+        slide(outgoing.view, to: plan.outgoingTo, duration: motion.duration, timing: motion.timing, completion: leave)
+        slide(incoming.view, to: plan.incomingTo, duration: motion.duration, timing: motion.timing, completion: arrive)
+        if !staging.enter { fadeBackdrop(outgoing) }
     }
 }
 
 public final class LoomSwipeBack {
-    private final class Underlay {
-        weak var layer: LoomHostLayer?
-
-        init(_ layer: LoomHostLayer) {
-            self.layer = layer
-        }
-    }
-
-    private var underlays: [Underlay] = []
+    private var underlays: [() -> Void] = []
 
     public func removeUnderlays() {
-        let views = underlays
+        let remove = underlays
         underlays.removeAll()
-        for underlay in views {
-            underlay.layer?.removeFromSuperlayer()
-        }
+        remove.forEach { $0() }
     }
 
     public func begin<View: LoomHost>(on stage: LoomNavigationStage, active: LoomPage<View>, previous: LoomPage<View>) {
         stage.insert(previous.view, above: false, relativeTo: active.view)
         removeUnderlays()
-        if !previous.opaque, let underlay = stage.underlay(in: previous.view) {
-            underlays.append(Underlay(underlay))
-        }
-        if !active.opaque, let underlay = stage.underlay(in: active.view) {
-            underlays.append(Underlay(underlay))
+        for page in [previous, active] where !page.opaque {
+            if let layer = stage.underlay(in: page.view) { underlays.append { [weak layer] in layer?.removeFromSuperlayer() } }
         }
     }
 
@@ -203,6 +180,9 @@ public final class LoomSwipeBack {
         stage.place(active, at: frame.activeX)
         stage.place(previous, at: frame.previousX)
         active.stageOpacity = frame.activeOpacity
+        #if LOOM_PORTABLE
+        stage.drag = (ObjectIdentifier(active), ObjectIdentifier(previous), geometry.width, frame.travelled, plan.activeRestX, plan.previousRestX - previousMetrics.insetLeft, plan.previousRestX, NavigationLayout.depth, activeMetrics.fullSlide)
+        #endif
         return frame.travelled
     }
 
@@ -212,12 +192,9 @@ public final class LoomSwipeBack {
         stage.slide(active, to: plan.activeRestX, duration: motion.duration, animated: animated, curve: curve, timing: motion.timing)
         LoomNavigationStage.fade(active, to: 1, duration: motion.duration / 2, animated: animated, curve: .easeOut, timing: motion.timing)
         stage.slide(previous, to: plan.previousRestX, duration: motion.duration, animated: animated, curve: curve, timing: motion.timing, completion: { [weak self, weak previous] completed in
-            if completed {
-                self?.removeUnderlays()
-            }
-            if completed, plan.coversPrevious, previousStillHidden() {
-                previous?.removeFromSuperview()
-            }
+            guard completed else { return }
+            self?.removeUnderlays()
+            if plan.coversPrevious, previousStillHidden() { previous?.removeFromSuperview() }
         })
     }
 }

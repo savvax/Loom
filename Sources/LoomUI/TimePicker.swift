@@ -1,5 +1,6 @@
 import Foundation
 import LoomCore
+import LoomCoreAnimationCA
 
 extension LoomView {
     public var focusesKeyField: Bool { focusedKeyField != nil }
@@ -26,7 +27,7 @@ extension LoomView {
 
     func resignKeyFieldFocus() {
         guard focusesKeyField else { return }
-        window?.makeFirstResponder(nil)
+        performHandling { _ = window?.makeFirstResponder(nil) }
     }
 
     func timePickerMouseDown(_ p: CGPoint) -> Bool {
@@ -92,32 +93,16 @@ extension LoomKeyFieldLayer {
 }
 
 extension KeyEntryLayer: LoomKeyFieldLayer, LoomKeyEntryTarget {
-    var selectedText: String { state.entry.selected }
-    var selectedRange: NSRange { state.selectedRange }
-    var fullRange: NSRange { state.fullRange }
-    var spokenLabel: String? { state.accessibilityLabel }
-    var spokenValue: String? { state.accessibilityValueDescription }
-    var isUnlocked: Bool { !state.locked }
+    var selectedText: String { shown.selected }
+    var selectedRange: NSRange { shown.utf16Range(shown.selection) }
+    var fullRange: NSRange { NSRange(location: 0, length: text.utf16.count) }
+    var spokenLabel: String? { label.isEmpty ? nil : label }
+    var spokenValue: String? { spoken.isEmpty ? nil : spoken }
+    var isUnlocked: Bool { !locked }
 
-    func keyDown(_ event: LoomInputEvent) -> Bool {
-        switch state.key(event.keyCode, shift: event.eventModifiers.contains(.shift), busy: isBusy) {
-        case let .moveFocus(forward): moveFocus(forward: forward)
-        case let .send(record): send(record)
-        case .interpret: responder.interpret(event)
-        case .ignored: break
-        }
-        return true
-    }
-
-    func string(in range: NSRange) -> String { state.string(in: range) }
-    func insert(_ text: String) { send(state.insert(text, busy: isBusy)) }
-    func perform(command: String) -> Bool { perform(state.action(for: command, busy: isBusy)) }
-    func selectAll() { send(state.selectAll(busy: isBusy)) }
-    func cut() -> (() -> Void)? { state.cut(busy: isBusy).map { record in { self.send(record) } } }
-    func paste(_ text: () -> String?) { send(state.paste(busy: isBusy, text)) }
-    func validates(_ command: String?, pasteboardHasText: () -> Bool) -> Bool { state.validates(command, busy: isBusy, pasteboardHasText: pasteboardHasText) }
-    func replaceText(with text: String) { send(state.set(text, busy: isBusy)) }
-    func select(_ range: NSRange) { send(state.select(range, busy: isBusy)) }
+    func string(in range: NSRange) -> String { (text as NSString).substring(with: NSIntersectionRange(range, fullRange)) }
+    func replaceText(with text: String) { if takesEdits { send(LoomKeyEntry.text("set", text)) } }
+    func select(_ range: NSRange) { if takesEdits { send(LoomKeyEntry.select(shown.characterRange(range))) } }
 
     func takeFocus() {
         guard !isFocused, responder.acceptsFirstResponder else { return }
@@ -125,8 +110,8 @@ extension KeyEntryLayer: LoomKeyFieldLayer, LoomKeyEntryTarget {
     }
 
     func confirm() -> Bool {
-        guard state.accepts(busy: isBusy) else { return false }
-        submit()
+        guard takesEdits else { return false }
+        if let view, let e = owner { view.keyFieldSubmitted(e, text) }
         return true
     }
 }
@@ -468,23 +453,18 @@ extension CodeFieldLayer: LoomKeyFieldLayer, LoomPastingFieldTarget, LoomFieldGr
     var cellLayers: [CALayer] { cells.map(\.layer) }
 
     func keyDown(_ event: LoomInputEvent) -> Bool {
-        switch LoomCodeFieldKey(event, locked: locked, busy: isBusy) {
-        case let .digit(digit): type(digit)
-        case .delete: delete()
-        case let .move(right): move(right: right, wrap: true)
-        case .submit: invoke()
+        let key = LoomCodeFieldKey(event, locked: locked, busy: isBusy)
+        switch key {
         case let .leave(forward): view?.moveFocus(from: self, forward: forward)
-        case .refuse:
-            if let i = focusedCell, i < cells.count { shake(i) }
-            LoomView.beep()
         case .ignore: break
         case .pass: return false
+        default: press(key, code: event.keyCode, shift: event.eventModifiers.contains(.shift))
         }
         return true
     }
 
-    func paste(_ texts: () -> [String]?) {
-        guard !locked, !isBusy, let texts = texts(), let digits = LoomCodeEntry.pasted(texts) else { return }
+    func paste() {
+        guard !locked, !isBusy, let digits = LoomHostPasteboard.texts.flatMap(LoomCodeEntry.pasted) else { return }
         insert(digits)
     }
 

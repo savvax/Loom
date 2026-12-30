@@ -43,12 +43,23 @@ impl KeptLines {
 
     pub(super) fn begin_frame(&mut self) {
         if !self.now.is_empty() {
-            self.last = Rc::new(ShownLines { lines: std::mem::take(&mut self.now), ..Default::default() });
+            if let Some(last) = Rc::get_mut(&mut self.last) {
+                std::mem::swap(&mut last.lines, &mut self.now);
+                last.expected.set(0);
+                last.searched.set(false);
+                last.ahead.set(0);
+            } else {
+                self.last = Rc::new(ShownLines { lines: std::mem::take(&mut self.now), ..Default::default() });
+            }
         }
     }
 
     pub(super) fn end_frame(&mut self) {
-        self.last = Rc::default();
+        if let Some(last) = Rc::get_mut(&mut self.last) {
+            last.lines.clear();
+        } else {
+            self.last = Rc::default();
+        }
     }
 
     pub(super) fn line(&mut self, look: Look, segments: &[Segment], part: &Part, window: &Window) -> Rc<KeptLine> {
@@ -59,11 +70,11 @@ impl KeptLines {
     }
 
     pub(super) fn ahead(&mut self, look: Look, window: &Window, cx: &App) {
-        if self.last.ahead.get() >= AHEAD { return; }
         if let Some(kept) = self.find(&look) {
             self.now.push(kept);
             return;
         }
+        if self.last.ahead.get() >= AHEAD { return; }
         let Some(block) = super::block(look.block) else { return };
         self.last.ahead.set(self.last.ahead.get() + 1);
         let kept = Rc::new(KeptLine { lines: OnceCell::new(), look });

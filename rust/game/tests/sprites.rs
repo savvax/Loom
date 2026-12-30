@@ -58,6 +58,60 @@ fn several_loops_end_exactly_on_a_frame() {
 }
 
 #[test]
+fn a_paused_sprite_keeps_its_frame_and_says_nothing() {
+    let clip = SpriteClip { events: vec![event(1, "step")], ..SpriteClip::new("walk", &[4, 5], 10.0) };
+    let sheet = walk(clip);
+    for speed in [0.0, -1.0] {
+        let mut animator = SpriteAnimator::default();
+        animator.seek(0.1_f64.next_down(), &sheet);
+        animator.speed = speed;
+        let (frozen, mut heard) = (animator.clone(), Heard::default());
+        assert!(!advance(&mut animator, 1.0 / 60.0, &sheet, &mut heard));
+        assert_eq!(animator, frozen);
+        assert!(heard.events.is_empty());
+        animator.speed = 1.0;
+        assert!(advance(&mut animator, 1.0 / 60.0, &sheet, &mut heard));
+        assert_eq!(animator.frame(&sheet), 5);
+        assert_eq!(heard.events, ["step"]);
+    }
+}
+
+#[test]
+fn a_paused_sprite_keeps_its_backlog() {
+    let clip = SpriteClip { events: vec![event(1, "step")], ..SpriteClip::new("fast", &[4, 5, 6], 240.0) };
+    let sheet = walk(clip);
+    let mut animator = SpriteAnimator::default();
+    quiet(&mut animator, 3.0, &sheet);
+    assert!(animator.time() > 1.0 / 240.0);
+    animator.speed = 0.0;
+    let (frozen, mut heard) = (animator.clone(), Heard::default());
+    assert!(!advance(&mut animator, 1.0 / 60.0, &sheet, &mut heard));
+    assert_eq!(animator, frozen);
+    assert!(heard.events.is_empty());
+}
+
+#[test]
+fn seeking_the_end_of_a_clip_matches_its_playback_boundary() {
+    let end = 29.0 / 25.0;
+    for repeats in [false, true] {
+        let frames: Vec<i32> = (0..29).collect();
+        let clip = SpriteClip { repeats, ..SpriteClip::new("walk", &frames, 25.0) };
+        let sheet = SpriteSheet::new("walk", [8, 8], 29, vec![clip]);
+        let mut player = SpriteAnimator::default();
+        player.seek((5.0_f64 / 25.0).next_down(), &sheet);
+        assert_eq!(player.frame(&sheet), 4);
+        assert!(player.time() > 0.0 && player.time() < 1.0 / 25.0);
+        player.seek(f64::next_down(end), &sheet);
+        assert_eq!(player.frame(&sheet), 28);
+        assert!(!player.finished());
+        player.seek(end, &sheet);
+        assert_eq!(player.frame(&sheet), if repeats { 0 } else { 28 });
+        assert_eq!(player.finished(), !repeats);
+        assert_eq!(player.time(), 0.0);
+    }
+}
+
+#[test]
 fn advance_and_seek_agree_on_a_frame_boundary() {
     let sheet = sheet();
     let (mut run, mut reference, mut heard) = (SpriteAnimator::new(1), SpriteAnimator::new(1), Heard::default());

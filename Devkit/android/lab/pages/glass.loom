@@ -1,0 +1,9 @@
+VStack(spacing: 0) {
+    Text("Chats").font(size: 16, weight: .semibold).color(.text).padding(h: 22).frame(height: 44).glass(radius: 22, tint: .card, tintAlpha: 0.6).id("bar")
+    Spacer()
+    HStack(spacing: 24) {
+        Text("Contacts").font(size: 14).color(.text)
+        Text("Chats").font(size: 14, weight: .semibold).color(.accent)
+        Text("Settings").font(size: 14).color(.text)
+    }.padding(h: 22).frame(height: 52).glass(radius: 26, tint: .card, tintAlpha: 0.6).id("tab-bar")
+}.padding(v: 10).fillWidth().fillHeight()

@@ -1,0 +1,26 @@
+component Message(i) {
+    let sent = i % 2 == 1
+    let messages = ["Morning! Are you coming?", "I'll bring the camera 📷", "Let's meet by the fountain.", "See you at five! 👋", "The weather looks great.", "This was last Saturday."]
+    HStack(spacing: 0) {
+        if sent { Spacer() }
+        VStack(spacing: 4, alignment: .leading) {
+            if i % 4 == 1 {
+                Image("photo-\(i)").frame(width: 208, height: 104).cornerRadius(10).clip()
+            }
+            Text(messages[i % 6]).font(size: 14).color(.text).lineLimit(1)
+            Text("12:\(10 + i % 50)").font(size: 11).color(.secondary).alignSelf(.trailing)
+        }.padding(h: 10, v: 6).background(sent ? color(.accent, 0.18) : .card).cornerRadius(16)
+        if !sent { Spacer() }
+    }.padding(h: 12, v: 4).frame(height: i % 4 == 1 ? 172 : 64).fillWidth()
+}
+ScrollView {
+    List {
+        for section in range(25) key section {
+            VStack(spacing: 0) {
+                for n in range(4) key n {
+                    Message(i: section * 4 + n).id("message-\(section)-\(n)")
+                }
+            }.frame(height: 364).fillWidth().background(.groupedBackground)
+        }
+    }
+}.fillWidth().fillHeight().background(.groupedBackground).id("history")

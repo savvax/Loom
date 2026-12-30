@@ -13442,6 +13442,33 @@ ZStack(align: .topLeading) {
 }
 
 #[test]
+fn the_corners_of_a_keyframe_mask_follow_the_mask_before_the_view() {
+    use loom_runtime::{
+        display::{Effect, Step},
+        page::{Page, Surface},
+    };
+    let smooth = |mask: &str, view: &str, now: f64| {
+        let bytes = compiled(&format!(
+            "Rect().fill(\"#ff0000\").frame(width: 100, height: 60).cornerRadius(8, curve: \"{view}\").keyframes(maskWidth: [1, 2], maskRadius: [0.5, 1]{mask}, duration: 1, curve: \"linear\")"
+        ));
+        let surface = Surface { viewport: Size { width: 100., height: 60. }, ..Surface::default() };
+        let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Room).unwrap();
+        let shot = page.step(&[], &[], Surface { now, ..surface }, &mut Room).unwrap();
+        let scene = shot.display.drawing().unwrap();
+        let found = scene.commands.iter().find_map(|command| match &command.step {
+            Step::Group { effect: Effect::Clip(shell), .. } if shell.frame.width <= 2. => Some(shell.smooth),
+            _ => None,
+        });
+        found.unwrap()
+    };
+    for (mask, expected) in [("", [false, true]), (", maskCurve: \"circular\"", [false; 2]), (", maskCurve: \"continuous\"", [true; 2])] {
+        for now in [0.5, 2.] {
+            assert_eq!(["circular", "continuous"].map(|view| smooth(mask, view, now)), expected, "{mask} {now}");
+        }
+    }
+}
+
+#[test]
 fn keyframe_inverted_continuous_round_mask_draws_smooth_cutout_without_missing_operands() {
     use loom_render::{list::Surface as PaintSurface, scene_drawing::SceneDrawing};
     use loom_runtime::{
@@ -13525,6 +13552,38 @@ Rect()
         .filter(|(a, b)| a != b)
         .count();
     assert!(diff > 0);
+}
+
+#[test]
+fn a_keyframe_mask_far_larger_than_its_view_keeps_its_size_and_place() {
+    use loom_render::{list::Surface as PaintSurface, scene_drawing::SceneDrawing};
+    use loom_runtime::page::{Page, Surface};
+    let viewport = Size { width: 100., height: 60. };
+    let shown = |width: &str, x: &str, inverted: bool, now: f64| {
+        let bytes = compiled(&format!(
+            "Rect().fill(\"#ff0000\").frame(width: 100, height: 60).keyframes(maskWidth: {width}, maskX: {x}, maskInvert: {inverted}, duration: 1, curve: \"linear\")"
+        ));
+        let surface = Surface { viewport, ..Surface::default() };
+        let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Room).unwrap();
+        let shot = page.step(&[], &[], Surface { now, ..surface }, &mut Room).unwrap();
+        let scene = shot.display.drawing().unwrap();
+        assert!(scene.missing.is_empty());
+        let drawing = SceneDrawing::new(scene, Frame { x: 0., y: 0., width: 100., height: 60. }, &(), shot.display).unwrap();
+        let paint = PaintSurface { width: 100., height: 60., scale: 1., effects: true };
+        let layer = loom_render::software::paint(paint, drawing.list(), &drawing.content).unwrap();
+        layer.bgra().chunks_exact(4).filter(|pixel| pixel[3] == 255).count()
+    };
+    let huge = "[pow(10, 300), pow(10, 300)]";
+    for now in [0.5, 2.] {
+        for (width, x) in [("[2000000, 2000000]", "[750000, 750000]"), (huge, "[0, 0]")] {
+            assert_eq!(shown(width, x, false, now), 6000, "{width} {now}");
+            assert_eq!(shown(width, x, true, now), 0, "{width} {now}");
+        }
+    }
+    for (width, x) in [("[20, 20]", huge), ("[20, pow(10, 308) * 10]", "[0, pow(10, 300)]")] {
+        assert_eq!(shown(width, x, false, 2.), 0, "{width}");
+        assert_eq!(shown(width, x, true, 2.), 6000, "{width}");
+    }
 }
 
 #[test]

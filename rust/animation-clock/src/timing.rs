@@ -188,14 +188,14 @@ impl Timing {
     }
 }
 
-#[derive(Debug)]
+#[derive(Clone, Copy, Debug)]
 enum Curve {
     Timing(Preset),
     Bezier([f64; 4]),
     Spring { omega: f64, zeta: f64, spring_duration: f64 },
 }
 
-#[derive(Debug)]
+#[derive(Clone, Copy, Debug)]
 pub(crate) struct Playback {
     curve: Curve,
     delay: f64,

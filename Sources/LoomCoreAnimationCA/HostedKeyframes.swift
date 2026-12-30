@@ -241,8 +241,11 @@ public enum LoomHostCursor {
 }
 
 public enum LoomHostPasteboard {
+    package static var board = NSPasteboard.general
+    package static var text: String? { board.string(forType: .string) }
+    package static var texts: [String]? { board.pasteboardItems?.map { $0.string(forType: .string) ?? "" } }
+
     public static func copy(_ text: String) {
-        let board = NSPasteboard.general
         board.clearContents()
         board.declareTypes([.string], owner: nil)
         board.setString(text, forType: .string)

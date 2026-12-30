@@ -11,11 +11,7 @@ final class TimePickerStateTests: XCTestCase {
     }
 
     private func type(_ digits: [Int], in state: inout LoomTimePickerState) {
-        for digit in digits {
-            guard let entry = state.type(digit) else { return XCTFail() }
-            if entry.advances { XCTAssertTrue(state.select(state.neighbor(right: true))) }
-            state.apply(entry.time)
-        }
+        for digit in digits { XCTAssertNotNil(state.typeText(String(digit))) }
     }
 
     func testTimesReadAndWriteRecordsWithOptionalSeconds() {
@@ -23,7 +19,7 @@ final class TimePickerStateTests: XCTestCase {
         XCTAssertEqual(time, LoomTimeValue(hours: 9, minutes: 5))
         XCTAssertEqual(time.digits, ["09", "05"])
         XCTAssertNil(time.field(at: 2))
-        let full = time.setting(2, 40)
+        let full = LoomTimeValue(hours: 9, minutes: 5, seconds: 40)
         XCTAssertEqual(full.digits, ["09", "05", "40"])
         XCTAssertEqual(LoomTimeValue(full.value), full)
         XCTAssertEqual(LoomTimeValue(.null), LoomTimeValue(hours: 0, minutes: 0))
@@ -86,8 +82,6 @@ final class TimePickerStateTests: XCTestCase {
 
     func testFocusWrapsAndEndsWithTheKeyboard() {
         var state = editing(LoomTimeValue(hours: 1, minutes: 2, seconds: 3), field: 2)
-        XCTAssertEqual(state.neighbor(right: true), 0)
-        XCTAssertEqual(state.neighbor(right: false), 1)
         XCTAssertFalse(state.select(2))
         state.end()
         XCTAssertNil(state.focusedField)
@@ -106,7 +100,7 @@ final class TimePickerStateTests: XCTestCase {
         XCTAssertEqual(state.adjust(1, up: false)?.minutes, 59)
         XCTAssertNil(state.adjust(2, up: true))
         type([1], in: &state)
-        state.apply(state.adjust(0, up: true) ?? state.time)
+        XCTAssertEqual(state.step(0, up: true)?.hours, 2)
         XCTAssertEqual(state.type(3), .init(time: LoomTimeValue(hours: 3, minutes: 0), advances: false))
     }
 
@@ -120,7 +114,7 @@ final class TimePickerStateTests: XCTestCase {
         type([1], in: &state)
         XCTAssertNil(state.enter(1, in: 0))
         XCTAssertEqual(state.type(2)?.time.hours, 12)
-        state.apply(state.enter(4, in: 0) ?? state.time)
+        XCTAssertEqual(state.setField(4, in: 0)?.hours, 4)
         XCTAssertEqual(state.type(2)?.time.hours, 2)
     }
 
@@ -130,28 +124,6 @@ final class TimePickerStateTests: XCTestCase {
         XCTAssertTrue(state.show(LoomTimeValue(hours: 9, minutes: 5)))
         XCTAssertEqual(state.focusedField, 1)
         XCTAssertEqual(state.type(3)?.time, LoomTimeValue(hours: 9, minutes: 3))
-    }
-
-    func testKeysTypeMoveAndLeave() {
-        func key(_ code: UInt16, shift: Bool = false, busy: Bool = false) -> LoomTimePickerState.Key { LoomTimePickerState.key(code, shift: shift, busy: busy) }
-        XCTAssertEqual([29, 18, 19, 20, 21, 23, 22, 26, 28, 25].map { key($0) }, (0...9).map { .digit($0) })
-        XCTAssertEqual([82, 83, 84, 85, 86, 87, 88, 89, 91, 92].map { key($0) }, (0...9).map { .digit($0) })
-        XCTAssertEqual([key(48), key(48, shift: true), key(124), key(123), key(53), key(51)], [.move(right: true), .move(right: false), .move(right: true), .move(right: false), .leave, .ignored])
-        XCTAssertEqual([18, 124, 48, 53].map { key($0, busy: true) }, [.ignored, .ignored, .move(right: true), .leave])
-    }
-
-    func testNamedKeysAndDisabledMatchKeyCodes() {
-        let named: [(String, Bool, LoomTimePickerState.Key)] = [
-            ("left", false, .move(right: false)), ("right", false, .move(right: true)),
-            ("tab", false, .move(right: true)), ("tab", true, .move(right: false)),
-            ("escape", false, .leave), ("1", false, .ignored), ("enter", false, .ignored),
-        ]
-        for (name, shift, key) in named {
-            XCTAssertEqual(LoomTimePickerState.key(name, shift: shift, busy: false), key, name)
-        }
-        XCTAssertEqual(["left", "right", "tab", "escape"].map { LoomTimePickerState.key($0, shift: false, busy: true) }, [.ignored, .ignored, .move(right: true), .leave])
-        XCTAssertEqual(["left", "right", "tab", "escape"].map { LoomTimePickerState.key($0, shift: false, busy: false, enabled: false) }, Array(repeating: LoomTimePickerState.Key.ignored, count: 4))
-        XCTAssertEqual([123, 124, 48, 53].map { LoomTimePickerState.key(UInt16($0), shift: false, busy: false, enabled: false) }, Array(repeating: LoomTimePickerState.Key.ignored, count: 4))
     }
 
     func testTypingTextReplacesAppendsAndHonoursBusyAndEnabled() {

@@ -47,7 +47,9 @@ impl Screen {
 
     pub fn tap(&mut self, x: f64, y: f64) {
         self.down(x, y);
-        self.typed(Typed::Focus(None, Some(Press { point: at(x, y), clicks: 1, extends: false })));
+        if !self.page.declines_focus_at(at(x, y)).unwrap() {
+            self.typed(Typed::Focus(None, Some(Press { point: at(x, y), clicks: 1, extends: false })));
+        }
         self.up(x, y);
         self.frame();
     }

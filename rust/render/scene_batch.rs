@@ -134,6 +134,7 @@ impl ParticleStep {
 }
 
 struct Painter<'a> {
+    page_cuts: std::collections::VecDeque<(usize, u16)>,
     hosted_part: Option<loom_render::planes::Part<'a>>,
     joined: Vec<usize>,
     scene: &'a Scene,
@@ -193,6 +194,9 @@ pub(super) fn page_part(
     }
     let (mut painter, mut canvas) = Painter::new(frame, scene, t, alpha)?;
     painter.hosted_part = part;
+    if batch.hosted_depth == 0 {
+        painter.page_cuts = host::navigation::boundaries(frame.resources.layout(), scene.commands[..scene.body()].iter().map(|c| c.element));
+    }
     let shown = if batch.hosted_depth == 0 { batch.part } else { part };
     batch.spins = batch.spins.map(|n| n + match shown {
         None => scene.picture_turn_commands().len(),
@@ -851,6 +855,7 @@ pub(super) fn posed(
 impl<'a> Painter<'a> {
     fn new(frame: RuntimeFrame<'a>, scene: &'a Scene, t: Affine, alpha: f64) -> Result<(Self, Canvas), Error> {
         let painter = Self {
+            page_cuts: Default::default(),
             hosted_part: None,
             joined: Vec::new(),
             scene,
@@ -950,6 +955,9 @@ impl Painter<'_> {
         let mut at = range.start;
         let range_end = range.end;
         while at < range.end {
+            if let Some((_, mask)) = self.page_cuts.pop_front_if(|(index, _)| *index == at) {
+                host::navigation::mark(mask);
+            }
             *current = at;
             batch.spend(1)?;
             if batch.hosted_depth == 0

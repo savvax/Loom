@@ -227,6 +227,77 @@ mod tests {
     }
 
     #[test]
+    fn styled_markdown_keeps_utf16_ranges_and_attributes_inside_their_limits() {
+        type Attribute<'a> = Box<dyn Fn(&mut Writer) -> Option<()> + 'a>;
+        fn string(text: &str) -> Attribute<'_> {
+            Box::new(move |w| w.string(text))
+        }
+        fn number(value: f64) -> Attribute<'static> {
+            Box::new(move |w| w.floats(&[value]))
+        }
+        let expected = |text: &str, runs: Vec<(u32, u32, u32, Vec<Attribute<'_>>)>| {
+            let mut w = Writer(Vec::new());
+            w.string(text).unwrap();
+            w.count(runs.len()).unwrap();
+            for (location, length, bits, attributes) in runs {
+                for number in [location, length, bits] {
+                    w.u32(number).unwrap();
+                }
+                for attribute in attributes {
+                    attribute(&mut w).unwrap();
+                }
+            }
+            w.0
+        };
+        let first = [
+            ("text", Text("🙂**a**")),
+            ("color", Text("text")),
+            ("italic", Bool(true)),
+        ];
+        let second = [("text", Text("[b](target)")), ("strike", Bool(true))];
+        let spans = [Record(&first), Record(&second)];
+        let runs = vec![
+            (0, 2, 1 | 1 << 18, vec![string("text")]),
+            (
+                2,
+                1,
+                1 | 1 << 12 | 1 << 18,
+                vec![string("bold"), string("text")],
+            ),
+            (3, 1, 1 << 5 | 1 << 13, vec![string("target")]),
+        ];
+        let expected_text = expected("🙂ab", runs);
+        assert_eq!(
+            composed(List(&spans), "rich", Null, "", encode),
+            Some(expected_text.clone())
+        );
+        assert_eq!(simple(&spans, "rich"), Some(expected_text));
+
+        let styled = [
+            ("text", Text("abc")),
+            ("size", Input::Int(300)),
+            ("kern", Input::Int(-200)),
+            ("backgroundPadding", Input::Int(24)),
+            ("name", Text("Fixture")),
+            ("style", Text("title")),
+        ];
+        let runs = vec![(
+            0,
+            3,
+            1 << 14 | 1 << 17 | 1 << 20 | 1 << 21 | 1 << 22,
+            vec![
+                string("Fixture"),
+                string("title"),
+                number(200.),
+                number(-100.),
+                number(16.),
+            ],
+        )];
+        let found = composed(List(&[Record(&styled)]), "", Null, "", encode);
+        assert_eq!(found, Some(expected("abc", runs)));
+    }
+
+    #[test]
     fn direct_styles_refuse_more_than_the_run_limit_instead_of_truncating() {
         let fields = [("text", Text("x"))];
         let (max_runs, _) = loom_runtime::span_storage::span_limits();

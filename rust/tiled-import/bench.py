@@ -27,6 +27,8 @@ parser.add_argument("--before", type=Path, help="Rust bench program built from t
 parser.add_argument("--swift-tree", type=Path, help="tree with the Swift reader of before (default: taken from the git history)")
 args = parser.parse_args()
 LAST_SWIFT = "5b47eb369"
+LAST_2D = "79d6e31c5"
+TWO_D = ["Sources/LoomGame/Sprites.swift", "Sources/LoomGame/Tilemap.swift"]
 out = args.out.resolve()
 out.mkdir(parents=True, exist_ok=True)
 crate = Path(__file__).resolve().parent
@@ -39,6 +41,10 @@ if not args.swift_tree:
     old.mkdir(exist_ok=True)
     archive = subprocess.run(["git", "-C", crate.parents[1], "archive", LAST_SWIFT, "Sources/LoomTiledImport"], check=True, capture_output=True).stdout
     subprocess.run(["tar", "-x", "-C", old], input=archive, check=True)
+two_d = out / "history-2d"
+two_d.mkdir(exist_ok=True)
+archive = subprocess.run(["git", "-C", crate.parents[1], "archive", LAST_2D, *TWO_D], check=True, capture_output=True).stdout
+subprocess.run(["tar", "-x", "-C", two_d], input=archive, check=True)
 rust_program = out / "target" / "release" / "examples" / "tiled_bench"
 flags = [swiftc, "-O", "-j", "6", "-package-name", "Loom", "-I", out, *swift_bridge.include(out / "target"), "-module-cache-path", str(out / "modules")]
 if sys.platform == "darwin":
@@ -50,7 +56,7 @@ if sys.platform != "darwin":
 for module in modules:
     files = sorted((sources / module).glob("*.swift"))
     if module == "LoomGame":
-        files = [sources / module / name for name in ["Sprites.swift", "Tilemap.swift"]]
+        files = [two_d / name for name in TWO_D]
     obj = out / (module + ".o")
     subprocess.run([*flags, "-parse-as-library", "-whole-module-optimization", "-emit-object", "-emit-module", "-module-name", module,
                     "-emit-module-path", out / (module + ".swiftmodule"), *files, "-o", obj], check=True, cwd=out)

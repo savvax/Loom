@@ -32,6 +32,13 @@ pub(crate) fn report_path(path: PathBuf) -> PathBuf {
 
 #[test]
 fn path_aliases_match_whole_directory_names() {
+    let named = "/private/tmp/packages/Café/status.loom";
+    let expected = if cfg!(target_os = "macos") {
+        "/tmp/packages/Cafe\u{301}/status.loom"
+    } else {
+        named
+    };
+    assert_eq!(report_path(named.into()), Path::new(expected));
     for path in ["/tmp", "/var/folders/a", "/etc/example"] {
         let full = format!("/private{path}");
         let expected = if cfg!(target_os = "macos") {

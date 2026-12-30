@@ -338,7 +338,7 @@ impl Slide {
                 fraction: None,
             });
         }
-        if e.id != self.id {
+        if e.id != self.id || e.detached {
             scrub.clear_active();
             return;
         }

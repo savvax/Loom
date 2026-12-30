@@ -460,6 +460,8 @@ fn features_keep_order_and_only_trim_a_comma_list() {
         tags(Text(" cv09 ,ss02,cv09,ss03\n,☃a")).as_deref(),
         Some("cv09,ss02")
     );
+    assert_eq!(tags(Text("ss01, tnum")).as_deref(), Some("ss01,tnum"));
+    assert_eq!(tags(Text(" cv09 ,ss01 ")).as_deref(), Some("cv09,ss01"));
     assert_eq!(
         tags(List(&[
             Text(" ss01"),

@@ -640,6 +640,22 @@ final class LayerStageTests: LayerWindowTestCase {
         XCTAssertEqual([page, card].flatMap { view in ["taps", "menus"].map { (view.surface as? Screen)?.runtime.value(of: $0)?.asDouble } }, [11, 1, 1, 1])
     }
 
+    func testADocumentInALayerOfTheAppStaysInItsPlaceAndLeavesTheDragToTheElement() throws {
+        let source = "state heard = \"\"\nZStack(alignment: .topLeading) { Media(\"canvas\").frame(width: 200, height: 100).margin(leading: 100, top: 50).onPress { heard += pressed ? \"down \" : \"up \" }.onDrag { if !ended { heard += \"drag \" } }.dragThreshold(0) }.fillWidth().fillHeight()"
+        for inset in [0, 40] as [CGFloat] {
+            let stage = LoomHostedArtwork(), photo = LoomLayerHost(document: try LoomCompiler.compile("Rect().fill(\"#0000ff\")"), size: CGSize(width: 200 - 2 * inset, height: 100), trust: .app)
+            stage.layer.addSublayer(photo.layer)
+            photo.layer.position.x = inset
+            let page = try page(source) { _ in stage }
+            try show(page)
+            XCTAssertEqual(try colors([(102, 60), (150, 90), (250, 90), (298, 60)]), inset == 0 ? ["blue", "blue", "blue", "blue"] : ["clear", "blue", "blue", "clear"])
+            mouse(1, 150, 90, 0, 1, 0)
+            mouse(0, 170, 95, 1, 1, 0)
+            mouse(2, 170, 95, 0, 1, 0)
+            XCTAssertEqual(page.runtime.value(of: "heard")?.asString, "down drag up ", "\(inset)")
+        }
+    }
+
     private func filmUnderASquare(_ ground: String = "#ffffff", square: Bool = true) -> String {
         let overlay = ##"Rect().fill("#00ff00").frame(width: 20, height: 20).margin(leading: 140, top: 80)"##
         return """
@@ -957,11 +973,17 @@ final class LayerStageTests: LayerWindowTestCase {
         }
     }
 
+    private func playBounds(of layer: SimpleLayer) {
+        let part = LoomLayerPart(showing: layer.bounds.offsetBy(dx: 0, dy: -4), of: layer.bounds, anchor: layer.anchorPoint), curve = LoomCurve(kind: .timing("linear"), duration: 1, delay: 0)
+        layer.apply(curve, keyPath: "position", from: part.position, to: part.position, additive: true)
+        layer.apply(curve, keyPath: "bounds", from: part.bounds, to: part.bounds, additive: true)
+    }
+
     func testWhatLiesInACutViewOrLayerIsCutByItsRoundCorners() throws {
         let blue = LoomColor.loomSRGB(red: 0, green: 0, blue: 1, alpha: 1)
         for isLayer in [false, true] {
             try staged { back, pass in
-                let card = LoomHostView(frame: CGRect(x: 100, y: 50, width: 200, height: 160)), curve = LoomCurve(kind: .timing("linear"), duration: 1, delay: 0)
+                let card = LoomHostView(frame: CGRect(x: 100, y: 50, width: 200, height: 160))
                 var target = try XCTUnwrap(card.layer)
                 back.addSubview(card)
                 if isLayer {
@@ -978,9 +1000,7 @@ final class LayerStageTests: LayerWindowTestCase {
                     card.addSubview(child)
                 }
                 (target.backgroundColor, target.cornerRadius, target.masksToBounds) = (red, 24, true)
-                let part = LoomLayerPart(showing: CGRect(x: 0, y: -4, width: 200, height: 160), of: target.bounds, anchor: target.anchorPoint)
-                target.apply(curve, keyPath: "position", from: part.position, to: part.position, additive: true)
-                target.apply(curve, keyPath: "bounds", from: part.bounds, to: part.bounds, additive: true)
+                playBounds(of: target)
                 pass(0.5)
                 XCTAssertEqual(try colors([(101, 51), (299, 51), (200, 47), (200, 60), (200, 208), (101, 204)]), ["clear", "clear", "red", "blue", "clear", "clear"], "\(isLayer)")
                 pass(1)
@@ -991,7 +1011,7 @@ final class LayerStageTests: LayerWindowTestCase {
 
     func testANarrowPartAtARoundCornerIsCutByTheWholeCorner() throws {
         let blue = LoomColor.loomSRGB(red: 0, green: 0, blue: 1, alpha: 1), parts = [CGRect(x: 0, y: 0, width: 94, height: 100), CGRect(x: 94, y: 0, width: 6, height: 100)]
-        let picture = try XCTUnwrap(LoomPixelImage(width: 2, height: 2, bytesPerRow: 8, pixels: (0 ..< 4).flatMap { _ in [255, 0, 0, 255] as [UInt8] }))
+        let picture = try redPicture()
         for (isLayer, isPicture) in [(false, false), (true, false), (true, true)] {
             let back = LoomHostView(frame: CGRect(origin: .zero, size: size)), card = LoomHostView(frame: CGRect(x: 100, y: 50, width: 100, height: 100)), target = try XCTUnwrap(card.layer)
             back.backgroundColor = .white
@@ -1024,9 +1044,7 @@ final class LayerStageTests: LayerWindowTestCase {
             XCTAssertEqual(rest[2], "clear")
             let halves = [127, 128].map { ["(r: \($0), g: \($0), b: 255)", "(r: 255, g: \($0), b: \($0))"] }
             XCTAssertTrue(halves.contains(Array(rest.dropLast())), "\(rest): the content lies on the background before both fade")
-            let layer = try XCTUnwrap(card.layer), part = LoomLayerPart(showing: layer.bounds.offsetBy(dx: 0, dy: -4), of: layer.bounds, anchor: layer.anchorPoint), curve = LoomCurve(kind: .timing("linear"), duration: 1, delay: 0)
-            layer.apply(curve, keyPath: "position", from: part.position, to: part.position, additive: true)
-            layer.apply(curve, keyPath: "bounds", from: part.bounds, to: part.bounds, additive: true)
+            try playBounds(of: XCTUnwrap(card.layer))
             pass(0.5)
             XCTAssertNotNil(card.shownContent)
             XCTAssertEqual(try colors(points), [rest[0], rest[1], rest[1]])
@@ -1035,7 +1053,7 @@ final class LayerStageTests: LayerWindowTestCase {
 
     func testACutInsideACutKeepsItsRoundCornersOnFineScreens() throws {
         try staged { back, pass in
-            let blue = LoomColor.loomSRGB(red: 0, green: 0, blue: 1, alpha: 1), curve = LoomCurve(kind: .timing("linear"), duration: 1, delay: 0)
+            let blue = LoomColor.loomSRGB(red: 0, green: 0, blue: 1, alpha: 1)
             let outer = LoomHostView(frame: CGRect(x: 100, y: 50, width: 200, height: 160)), inner = LoomHostView(frame: CGRect(x: 40, y: 40, width: 120, height: 80)), child = LoomHostView(frame: CGRect(x: 0, y: 0, width: 120, height: 80))
             back.addSubview(outer)
             outer.addSubview(inner)
@@ -1043,9 +1061,7 @@ final class LayerStageTests: LayerWindowTestCase {
             child.backgroundColor = blue
             for (view, color) in [(outer, red), (inner, LoomColor.loomSRGB(red: 0, green: 1, blue: 0, alpha: 1))] {
                 (view.backgroundColor, view.cornerRadius, view.masksToBounds) = (color, 24, true)
-                let layer = try XCTUnwrap(view.layer), part = LoomLayerPart(showing: layer.bounds.offsetBy(dx: 0, dy: -4), of: layer.bounds, anchor: layer.anchorPoint)
-                layer.apply(curve, keyPath: "position", from: part.position, to: part.position, additive: true)
-                layer.apply(curve, keyPath: "bounds", from: part.bounds, to: part.bounds, additive: true)
+                try playBounds(of: XCTUnwrap(view.layer))
             }
             pass(0.5)
             for scale in [1, 1.25, 1.5] {
@@ -1058,7 +1074,7 @@ final class LayerStageTests: LayerWindowTestCase {
     func testAHostedLayerStaysAtItsPlaceWhileItsBoundsPlay() throws {
         try staged { back, pass in
             let film = LoomHostedArtwork(), page = try self.page(filmUnderASquare()) { $0.kind == .media ? film : nil }
-            let child = SimpleLayer(frame: CGRect(x: 0, y: 0, width: 100, height: 80)), curve = LoomCurve(kind: .timing("linear"), duration: 1, delay: 0)
+            let child = SimpleLayer(frame: CGRect(x: 0, y: 0, width: 100, height: 80))
             child.backgroundColor = LoomColor.loomSRGB(red: 0, green: 0, blue: 1, alpha: 1)
             film.layer.addSublayer(child)
             (film.layer.cornerRadius, film.layer.masksToBounds, film.layer.backgroundColor) = (24, true, red)
@@ -1066,9 +1082,7 @@ final class LayerStageTests: LayerWindowTestCase {
             pass(0)
             let points = [(102, 52), (198, 52), (150, 47), (110, 90), (150, 90), (150, 128)]
             XCTAssertEqual(try colors(points), ["clear", "clear", "clear", "blue", "green", "blue"])
-            let part = LoomLayerPart(showing: film.layer.bounds.offsetBy(dx: 0, dy: -4), of: film.layer.bounds, anchor: film.layer.anchorPoint)
-            film.layer.apply(curve, keyPath: "position", from: part.position, to: part.position, additive: true)
-            film.layer.apply(curve, keyPath: "bounds", from: part.bounds, to: part.bounds, additive: true)
+            playBounds(of: film.layer)
             pass(0.5)
             XCTAssertNotNil(film.layer.shownContent)
             XCTAssertEqual(try colors(points), ["clear", "clear", "red", "blue", "green", "clear"])

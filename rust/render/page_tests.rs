@@ -7006,26 +7006,7 @@ fn a_frames_emoji_of_a_row_goes_on_playing_while_its_list_scrolls() {
     assert!(seen.len() > 3, "{seen:?}");
 }
 
-fn answer_two_frames() {
-    use media::frame_pictures::{loom_frames_deliver, loom_frames_opened, loom_frames_take_ask};
-    loop {
-        let mut key = [0u8; 16];
-        let ask = loom_frames_take_ask(key.as_mut_slice().into());
-        match ask.kind {
-            1 => loom_frames_opened(key[..ask.key_length as usize].into(), 16, 16, 2, 10, false),
-            2 => {
-                let mut pixels = Vec::new();
-                for at in 0..ask.count {
-                    let colour = if (ask.first + at * ask.step) % 2 == 0 { [0, 255, 0, 255] } else { [255, 0, 0, 255] };
-                    pixels.extend(colour.repeat(ask.width as usize * ask.height as usize));
-                }
-                assert!(loom_frames_deliver(ask.request, ask.width * 4, pixels.as_slice().into()));
-            }
-            0 => return,
-            _ => {}
-        }
-    }
-}
+use media::frame_pictures::answer_two_frames;
 
 #[test]
 fn a_frames_emoji_of_a_text_takes_every_mode_of_the_name() {

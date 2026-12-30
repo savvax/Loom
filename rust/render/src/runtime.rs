@@ -21,6 +21,17 @@ pub use loom_runtime::{
     session::{Event as PageEvent, Input as StateInput},
 };
 
+pub fn mounted_element(snapshot: &Snapshot<'_, '_>, identity: u64) -> Option<u32> {
+    let instance = snapshot.layout.mounted_instance(InstanceId(identity))?;
+    snapshot.layout.element(instance as usize)
+}
+
+pub fn alone(snapshot: &Snapshot<'_, '_>, element: u32) -> Option<Display> {
+    let mut display = Display::default();
+    display.show_texture(snapshot.layout, element, snapshot.display.surface()?.1)?;
+    Some(display)
+}
+
 #[derive(Clone, Copy)]
 pub struct HostedPage<'a> {
     pub instance: u32,

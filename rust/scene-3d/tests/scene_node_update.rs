@@ -9,6 +9,7 @@ use loom_runtime::{
     session::{Event, Input, Session},
 };
 use loom_scene_3d::{Bounds, Command, DocumentScene, Matrix, NoPhysics, Node, Pose, Rest, Scene, Trust, V};
+use loom_terrain_particles::rig_math::fused;
 use std::collections::HashMap;
 
 struct Dice {
@@ -129,14 +130,8 @@ fn compile(source: &str) -> Vec<u8> {
         .unwrap()
 }
 
-fn mul_mat(a: Matrix, b: Matrix) -> Matrix {
-    std::array::from_fn(|col| {
-        std::array::from_fn(|row| (0..4).map(|k| a[k][row] * b[col][k]).sum())
-    })
-}
-
 fn mul_vec(m: Matrix, v: [f32; 4]) -> [f32; 4] {
-    std::array::from_fn(|row| (0..4).map(|k| m[k][row] * v[k]).sum())
+    std::array::from_fn(|row| (1..4).fold(m[0][row] * v[0], |sum, k| fused(m[k][row], v[k], sum)))
 }
 
 fn mesh_bounds(mesh: &Mesh) -> Bounds {
@@ -310,7 +305,7 @@ Scene3D(camera: .perspective(position: [0, 8, 12], target: [0, 0, 0])) {
                     rotation: half(item.turn),
                     scale: [item.scale as f32 / 2.; 3],
                 };
-                let world = mul_mat(group.world, pose.matrix());
+                let world = pose.matrix().map(|column| mul_vec(group.world, column));
                 assert_eq!(node.shown, shown, "{about}");
                 assert_eq!(node.bounds.is_some(), shown, "{about}");
                 assert_eq!(node.world, other.world, "{about}");

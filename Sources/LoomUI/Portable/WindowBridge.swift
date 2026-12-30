@@ -77,11 +77,18 @@ public extension LoomPlatformView {
                   !(self is LoomNavigationStage && bridge.navigationSwipeBlocked(window)),
                   var tracker = LoomSwipeTracker(event, inverted: LoomSwipeInput.isInverted), self._mouseInside(),
                   handler(&tracker, true) else { return false }
-            bridge.trackSwipe(window, self) { [weak self] event in
+            let router = (window as? LoomRoutedWindow)?.router
+            router?.resumeSwipe = { [weak self] distance, speed, time in
+                guard self != nil else { return }
+                tracker.resume(distance, velocity: speed, time: time)
+                _ = handler(&tracker, true)
+            }
+            bridge.trackSwipe(window, self) { [weak self, weak router] event in
                 guard let self else { return }
                 if let event, event.eventKind == .scroll, event.eventPhase == .changed, !self._mouseInside() { return }
                 let flings = (self as? LoomNavigationStage)?.swipeBackUsesDistanceThreshold == false
                 guard var next = tracker.advanced(by: event, inverted: LoomSwipeInput.isInverted, width: self.bounds.width, flings: flings) else { return }
+                router?.swipeSpeed = next.velocity
                 _ = handler(&next, event != nil)
                 tracker = next
             }

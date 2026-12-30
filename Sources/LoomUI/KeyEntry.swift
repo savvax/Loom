@@ -1,4 +1,5 @@
 import LoomCore
+import LoomCoreAnimationCA
 
 extension LoomView {
     public var focusesKeyEntry: Bool { focusedKeyField is KeyEntryLayer }
@@ -11,16 +12,13 @@ extension LoomView {
     func keyEntryMouseDown(_ event: LoomInputEvent, _ p: CGPoint) -> Bool {
         guard let entry = keyEntry(at: p) else { return false }
         entry.view = self
-        let wasFocused = entry.isFocused
-        if !wasFocused, window?.makeFirstResponder(entry.responder) != true { return true }
-        keyEntryTracking = entry
-        entry.pointer("click", event, at: entry.convert(p, from: content), wasFocused: wasFocused)
+        if entry.press(event, at: projectedPoint(fromView: p)) { keyEntryTracking = entry }
         return true
     }
 
     func keyEntryMouseDragged(_ event: LoomInputEvent) -> Bool {
         guard let entry = keyEntryTracking else { return false }
-        if entry.isFocused { entry.pointer("drag", event, at: entry.convert(convert(event.locationInWindow, from: nil), from: content), wasFocused: true) }
+        entry.drag(event, at: projectedPoint(fromView: convert(event.locationInWindow, from: nil)))
         return true
     }
 
@@ -34,11 +32,96 @@ extension LoomView {
     }
 }
 
-final class KeyEntryLayer: LoomLayer {
+class LoomPageKeyField: LoomLayer {
     weak var view: LoomView?
+    private var editor: Value?
+    private var press: [Value]?
+    private var awaitsFocus = false
+
+    var keyResponder: LoomKeyFieldResponder { fatalError() }
+    var isFocused: Bool { view?.window?.firstResponder === keyResponder }
+
+    func tookFocus() {}
+    func leftWithoutPage() {}
+    func answered(_ reply: LoomRustReader) {}
+
+    func reset() {
+        if isFocused { view?.window?.makeFirstResponder(nil) }
+        (editor, press, awaitsFocus) = (nil, nil, false)
+    }
+
+    func becameFocused() -> Bool {
+        let press = press
+        self.press = nil
+        awaitsFocus = true
+        view?.rustPage?.whenIdle { [weak self] in
+            guard let self, self.awaitsFocus else { return }
+            self.awaitsFocus = false
+            self.focusPage(press)
+            self.tookFocus()
+        }
+        return true
+    }
+
+    func resignedFocus() {
+        if awaitsFocus { awaitsFocus = false; return }
+        let last = editor
+        editor = nil
+        if let last, let view, view.rustPage?.holds(last) == true {
+            view.flushingNativeChange { view.rustPage?.leave(last) }
+        } else {
+            leftWithoutPage()
+        }
+    }
+
+    private func focusPage(_ press: [Value]? = nil) {
+        guard let view, let owner, let page = view.rustPage else { return }
+        view.flushingNativeChange {
+            if let press { page.type(press) }
+            editor = page.editor(of: owner)
+            guard editor == nil, let id = page.identity(of: owner) else { return }
+            page.type([.int(16), id, .int(0)])
+            editor = page.editor(of: owner)
+        }
+    }
+
+    func type(_ event: [Value]) {
+        guard isFocused, let page = view?.rustPage else { return }
+        page.whenIdle { [weak self, editor] in self?.type(event, in: editor) }
+    }
+
+    private func type(_ event: [Value], in last: Value?) {
+        guard let view else { return }
+        view.flushingNativeChange {
+            var reply = (last ?? editor).flatMap { view.rustPage?.type(event, in: $0) }
+            if reply == nil, isFocused {
+                focusPage()
+                reply = editor.flatMap { view.rustPage?.type(event, in: $0) }
+            }
+            if let reply { answered(reply) }
+        }
+    }
+
+    func press(_ event: LoomInputEvent, at p: CGPoint) -> Bool {
+        let input: [Value] = [.int(16), .null, .double(p.x), .double(p.y), .int(event.clickCount), .bool(event.eventModifiers.contains(.shift))]
+        if isFocused { type(input); return true }
+        press = input
+        defer { press = nil }
+        return view?.window?.makeFirstResponder(keyResponder) == true
+    }
+
+    func allows(_ command: String) -> Bool {
+        if editor.map({ view?.rustPage?.holds($0) }) != true, isFocused { focusPage() }
+        return editor.flatMap { view?.rustPage?.observe([.string("editing"), $0, .string(command)]) }?.firstFlag == true
+    }
+}
+
+final class KeyEntryLayer: LoomPageKeyField {
     let responder = LoomKeyEntryResponder()
     private(set) lazy var accessibilityEntry = LoomKeyEntryAccessibility(self)
-    private(set) var state = LoomKeyEntryState()
+    private(set) var shown = LoomKeyEntry()
+    private(set) var locked = false
+    private(set) var label = "", spoken = ""
 
     override init() {
         super.init()
@@ -49,57 +132,52 @@ final class KeyEntryLayer: LoomLayer {
 
     required init?(coder: NSCoder) { fatalError() }
 
+    override var keyResponder: LoomKeyFieldResponder { responder }
     var acceptsFocus: Bool { true }
-    var isFocused: Bool { view?.window?.firstResponder === responder }
-    var text: String { state.entry.text }
-    var selection: Range<Int> { state.entry.selection }
+    var text: String { shown.text }
+    var selection: Range<Int> { shown.selection }
+    var takesEdits: Bool { !locked && !isBusy }
 
-    func reset() {
-        if isFocused { view?.window?.makeFirstResponder(nil) }
+    override func reset() {
+        super.reset()
         if view?.keyEntryTracking === self { view?.keyEntryTracking = nil }
-        state = LoomKeyEntryState()
+        (shown, locked, label, spoken) = (LoomKeyEntry(), false, "", "")
     }
 
     override func configure(_ e: Element, theme: LoomTheme) {
-        let change = state.show(e.style)
-        if isFocused { accessibilityEntry.post(text: change.text, selection: change.selection) }
+        let last = shown
+        shown = LoomKeyEntry(text: e.style.text, markers: e.style.markers)
+        (locked, label, spoken) = (e.style.disabled, e.style.accessibilityLabel, e.style.accessibilityValue.asString ?? "")
+        if isFocused { accessibilityEntry.post(text: shown.text != last.text, selection: shown.selection != last.selection) }
     }
 
-    func send(_ record: Value?) {
-        guard let record, let view, let e = owner else { return }
-        view.nativeChanged(e, record)
+    func send(_ record: Value) {
+        if let view, let e = owner { view.nativeChanged(e, record) }
     }
 
-    func submit() {
-        guard let view, let e = owner else { return }
-        view.keyFieldSubmitted(e, text)
+    override func leftWithoutPage() { send(LoomKeyEntry.focus(false)) }
+
+    func drag(_ event: LoomInputEvent, at p: CGPoint) {
+        type([.int(21), .double(p.x), .double(p.y), .bool(event.eventModifiers.contains(.shift))])
     }
 
-    func becameFocused() -> Bool {
-        send(LoomKeyEntry.focus(true))
-        return true
-    }
-
-    func resignedFocus() {
-        send(LoomKeyEntry.focus(false))
-    }
-
-    func pointer(_ kind: String, _ event: LoomInputEvent, at point: CGPoint, wasFocused: Bool) {
-        send(state.pointer(kind, at: point, clicks: event.clickCount, shift: event.eventModifiers.contains(.shift), wasFocused: wasFocused, busy: isBusy))
-    }
-
-    func perform(_ action: LoomKeyEntryState.Action) -> Bool {
-        switch action {
-        case .submit: submit()
-        case let .moveFocus(forward): moveFocus(forward: forward)
-        case let .send(record): send(record)
-        case .pass: return false
-        case .ignored: break
+    func keyDown(_ event: LoomInputEvent) -> Bool {
+        if event.keyCode == 48 {
+            moveFocus(forward: !event.eventModifiers.contains(.shift))
+        } else if takesEdits {
+            if let name = LoomKeyNames.navigation(event.keyCode), name == "home" || name == "end" {
+                type([.int(11), .string(name), .null, .int(event.eventModifiers.contains(.shift) ? 1 << 17 : 0)])
+            } else { responder.interpret(event) }
         }
         return true
     }
 
-    func moveFocus(forward: Bool) {
-        view?.moveFocus(from: self, forward: forward)
+    func insert(_ text: String) { type([.int(12), .string(text)]) }
+    func perform(command: String) { type([.int(11), .string(""), .string(command), .int(0)]) }
+    func validates(_ command: String?) -> Bool { command.map(allows) ?? true }
+    func moveFocus(forward: Bool) { view?.moveFocus(from: self, forward: forward) }
+
+    func paste() {
+        if allows("paste:"), let text = LoomHostPasteboard.text { type([.int(13), .string(text)]) }
     }
 }

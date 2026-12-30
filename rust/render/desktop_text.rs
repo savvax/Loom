@@ -501,6 +501,7 @@ thread_local! {
 #[ffi_export]
 pub fn loom_host_page_inline_media(source: Option<MediaSource>) {
     MEDIA.set(source);
+    crate::desktop::media::named_pictures::loom_host_page_registered_image_changed();
 }
 
 #[ffi_export]
@@ -519,7 +520,39 @@ pub(super) struct InlineMedia {
     tint: u32,
     items: Vec<(char_p::Box, Frame, bool)>,
     frames: Vec<Option<MediaFrame>>,
+    fallback: std::cell::Cell<Option<u64>>,
     reels: Vec<Reel>,
+}
+
+#[test]
+fn inline_names_wait_for_the_provider_to_announce_a_change() {
+    use std::cell::Cell;
+    use crate::desktop::media::named_pictures::loom_host_page_registered_image_changed;
+    thread_local! {
+        static CALLS: Cell<u32> = const { Cell::new(0) };
+        static READY: Cell<bool> = const { Cell::new(false) };
+    }
+    extern "C" fn answer(_: u64, _: u32, index: u32, _: u32, _: char_p::Raw, _: f64, _: f64, _: f64, _: f64, _: bool) {
+        CALLS.set(CALLS.get() + 1);
+        if READY.get() { loom_host_page_inline_reply(index, 0, 0., 0., 12., 12.); }
+    }
+    let previous = MEDIA.replace(Some(answer));
+    let mut media = InlineMedia {
+        identity: 1, tint: 0, frames: Vec::new(), fallback: Default::default(), reels: Vec::new(),
+        items: (0..12).map(|i| (char_p::Box::try_from(format!("icon{i}")).unwrap(), Frame::default(), false)).collect(),
+    };
+    media.frames = media.ask(answer);
+    for _ in 0..90 { assert!(!media.changed()); }
+    assert_eq!(CALLS.take(), 12);
+    loom_host_page_registered_image_changed();
+    for _ in 0..90 { assert!(!media.changed()); }
+    assert_eq!(CALLS.take(), 12);
+    READY.set(true);
+    loom_host_page_registered_image_changed();
+    assert!(media.changed());
+    assert_eq!(CALLS.take(), 12);
+    READY.set(false);
+    MEDIA.set(previous);
 }
 
 pub(super) struct Reel {
@@ -535,17 +568,22 @@ impl InlineMedia {
     }
 
     fn ask(&self, source: MediaSource) -> Vec<Option<MediaFrame>> {
+        let epoch = crate::desktop::media::named_pictures::registered_image_epoch();
         let count = self.items.len();
         let previous = ANSWERS.replace(vec![None; count]);
         for (index, (name, frame, covered)) in self.items.iter().enumerate() {
             source(self.identity, self.tint, index as u32, count as u32, name.as_ref().into(),
                    frame.x, frame.y, frame.width, frame.height, *covered);
         }
-        ANSWERS.replace(previous)
+        let frames = ANSWERS.replace(previous);
+        self.fallback.set(frames.iter().all(Option::is_none).then_some(epoch));
+        frames
     }
 
     pub(super) fn changed(&self) -> bool {
-        !self.items.is_empty() && MEDIA.get().is_none_or(|source| self.ask(source) != self.frames)
+        !self.items.is_empty()
+            && self.fallback.get() != Some(crate::desktop::media::named_pictures::registered_image_epoch())
+            && MEDIA.get().is_none_or(|source| self.ask(source) != self.frames)
     }
 
     pub(super) fn resolve(
@@ -558,7 +596,7 @@ impl InlineMedia {
         output: &mut TextOutput<'_>,
     ) -> Result<(), Error> {
         if requests.len() != pictures.len() || requests.len() > loom_render::list::MAX_COMMANDS { return Err(Error::Limit); }
-        let mut media = Self { identity: request.identity.0, tint, items: Vec::new(), frames: Vec::new(), reels: Vec::new() };
+        let mut media = Self { identity: request.identity.0, tint, items: Vec::new(), frames: Vec::new(), fallback: Default::default(), reels: Vec::new() };
         let (mut others, mut asked) = (Vec::new(), Vec::new());
         for (image, &picture) in requests.into_iter().zip(pictures.iter()) {
             if !image.name.starts_with("frames:") {

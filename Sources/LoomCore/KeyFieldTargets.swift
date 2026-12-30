@@ -21,11 +21,10 @@ package protocol LoomKeyEntryTarget: LoomKeyFieldTarget {
     var screenFrame: CGRect { get }
     func string(in range: NSRange) -> String
     func insert(_ text: String)
-    func perform(command: String) -> Bool
-    func selectAll()
-    func cut() -> (() -> Void)?
-    func paste(_ text: () -> String?)
-    func validates(_ command: String?, pasteboardHasText: () -> Bool) -> Bool
+    func perform(command: String)
+    func paste()
+    func validates(_ command: String?) -> Bool
+    func moveFocus(forward: Bool)
     func replaceText(with text: String)
     func select(_ range: NSRange)
     func takeFocus()
@@ -33,7 +32,7 @@ package protocol LoomKeyEntryTarget: LoomKeyFieldTarget {
 }
 
 package protocol LoomPastingFieldTarget: LoomKeyFieldTarget {
-    func paste(_ texts: () -> [String]?)
+    func paste()
 }
 
 package protocol LoomFieldGroupTarget: AnyObject {
@@ -58,23 +57,6 @@ package protocol LoomFieldPartTarget: AnyObject {
 
 extension LoomKeyFieldTarget {
     package var canTakeKeyFocus: Bool { acceptsFocus && !isPassivePreview }
-}
-
-extension LoomKeyEntryTarget {
-    package func route(_ command: String, otherwise forward: () -> Void) {
-        if !perform(command: command) { forward() }
-    }
-
-    package func copySelection(to write: (String) -> Void) {
-        let value = selectedText
-        if !value.isEmpty { write(value) }
-    }
-
-    package func cutSelection(to write: (String) -> Void) {
-        guard let finish = cut() else { return }
-        copySelection(to: write)
-        finish()
-    }
 }
 
 package enum LoomKeyEntryChange {

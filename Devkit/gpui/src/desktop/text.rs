@@ -2177,7 +2177,7 @@ impl Block {
         let (Some(area), Some((line, segments, part))) = (self.area(line, x, baseline, scale), self.drawing(line)) else { return };
         let clip = window.content_mask().bounds;
         if !area.intersects(&clip) {
-            if let Some(kept) = &mut letters.kept && !clip.is_empty() && area.intersects(&clip.dilate(px(48.))) {
+            if !clip.is_empty() && area.intersects(&letters.preparation_area(clip)) && let Some(kept) = &mut letters.kept {
                 kept.ahead(look, window, cx);
             }
             return;
@@ -2288,9 +2288,18 @@ pub(super) struct Letters {
     colors: Vec<DecorationRun>,
     spare_glyphs: Vec<Vec<ShapedGlyph>>,
     kept: Option<KeptLines>,
+    pub(super) lead: f32,
 }
 
 impl Letters {
+    pub(super) fn preparation_area(&self, clip: gpui::Bounds<Pixels>) -> gpui::Bounds<Pixels> {
+        let mut bounds = clip.dilate(px(48.));
+        let extra = px((self.lead.abs() - 48.).max(0.));
+        if self.lead < 0. { bounds.origin.y -= extra; }
+        bounds.size.height += extra;
+        bounds
+    }
+
     pub(super) fn after(last: Rc<ShownLines>) -> Self {
         Self { kept: Some(KeptLines::after(last)), ..Self::default() }
     }

@@ -37,32 +37,31 @@ package final class LoomKeyEntryResponder: LoomKeyFieldResponder {
     }
 
     package override func doCommand(by selector: Selector) {
-        entry?.route(NSStringFromSelector(selector)) { nextResponder?.doCommand(by: selector) }
+        switch selector {
+        case #selector(insertTab(_:)), #selector(insertTabIgnoringFieldEditor(_:)): entry?.moveFocus(forward: true)
+        case #selector(insertBacktab(_:)): entry?.moveFocus(forward: false)
+        case #selector(cancelOperation(_:)): nextResponder?.doCommand(by: selector)
+        default: entry?.perform(command: NSStringFromSelector(selector))
+        }
     }
 
-    package override func selectAll(_ sender: Any?) { entry?.selectAll() }
+    package override func selectAll(_ sender: Any?) { entry?.perform(command: "selectAll:") }
 
-    private func writeSelection(_ text: String) {
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(text, forType: .string)
-    }
+    @objc package func copy(_ sender: Any?) { entry?.perform(command: "copy:") }
 
-    @objc package func copy(_ sender: Any?) { entry?.copySelection(to: writeSelection) }
+    @objc package func cut(_ sender: Any?) { entry?.perform(command: "cut:") }
 
-    @objc package func cut(_ sender: Any?) { entry?.cutSelection(to: writeSelection) }
-
-    @objc package func paste(_ sender: Any?) {
-        entry?.paste { NSPasteboard.general.string(forType: .string) }
-    }
+    @objc package func paste(_ sender: Any?) { entry?.paste() }
 
     @objc package func validateMenuItem(_ item: NSMenuItem) -> Bool {
-        entry?.validates(item.action.map(NSStringFromSelector)) { NSPasteboard.general.string(forType: .string) != nil } ?? false
+        guard entry?.validates(item.action.map(NSStringFromSelector)) == true else { return false }
+        return item.action != #selector(paste(_:)) || LoomHostPasteboard.text != nil
     }
 }
 
 package final class LoomCodeFieldResponder: LoomKeyFieldResponder {
     @objc package func paste(_ sender: Any?) {
-        (target as? LoomPastingFieldTarget)?.paste { NSPasteboard.general.pasteboardItems?.map { $0.string(forType: .string) ?? "" } }
+        (target as? LoomPastingFieldTarget)?.paste()
     }
 }
 

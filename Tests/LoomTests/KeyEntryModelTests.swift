@@ -43,19 +43,6 @@ final class KeyEntryModelTests: XCTestCase {
         XCTAssertEqual(text.characterRange(NSRange(location: 3, length: 0)), 0..<2)
     }
 
-    func testBindingsBecomeActions() {
-        for name in ["insertNewline:", "insertLineBreak:", "insertNewlineIgnoringFieldEditor:"] { XCTAssertEqual(LoomKeyEntry.action(for: name), .submit) }
-        XCTAssertEqual(LoomKeyEntry.action(for: "insertTab:"), .moveFocus(forward: true))
-        XCTAssertEqual(LoomKeyEntry.action(for: "insertTabIgnoringFieldEditor:"), .moveFocus(forward: true))
-        XCTAssertEqual(LoomKeyEntry.action(for: "insertBacktab:"), .moveFocus(forward: false))
-        XCTAssertEqual(LoomKeyEntry.action(for: "selectAll:"), .selectAll)
-        XCTAssertEqual(LoomKeyEntry.action(for: "cancelOperation:"), .pass)
-        XCTAssertEqual(LoomKeyEntry.action(for: "deleteWordBackward:"), .command("deleteToStart", shift: false))
-        XCTAssertEqual(LoomKeyEntry.action(for: "moveUp:"), .command("home", shift: false))
-        XCTAssertEqual(LoomKeyEntry.action(for: "moveWordRightAndModifySelection:"), .command("end", shift: true))
-        XCTAssertEqual(LoomKeyEntry.action(for: "noop:"), .ignore)
-    }
-
     func testRecordsCarryWhatADocumentReads() {
         XCTAssertEqual(LoomKeyEntry.command("cut"), ["kind": "command", "name": "cut", "shift": false])
         XCTAssertEqual(LoomKeyEntry.command("left", shift: true), ["kind": "command", "name": "left", "shift": true])

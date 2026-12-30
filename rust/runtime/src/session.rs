@@ -1160,7 +1160,7 @@ impl<'a> Turn<'a, '_> {
                     instance: id,
                     property: self.state.properties.len(),
                     action,
-                    dependency: self.state.reads.iter().copied().min_by_key(|s| s.0),
+                    selection: changes::selection(self.doc, prop.value),
                 });
             }
             if node.kind == 16 && prop.key == 40 {

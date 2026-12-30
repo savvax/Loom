@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+mod alone;
 mod borders;
 mod gradients;
 #[path = "../desktop_input/mod.rs"]

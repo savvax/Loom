@@ -220,6 +220,53 @@ fn broken_texts_are_refused() {
 }
 
 #[test]
+fn runs_are_read_by_the_byte() {
+    let max = u32::MAX;
+    assert_eq!(decode_gids("Av////8P", 2), Some(vec![max, max]));
+    assert_eq!(decode_gids("AQACDA==", 3), Some(vec![0, 12, 12]));
+    assert_eq!(decode_gids("Af////8PAgABgAE=", 4), Some(vec![max, 0, 0, 128]));
+    assert_eq!(decode_gids("AQcBgA==", 2), None);
+    for text in ["", "AAE=", "AgE=", "AYA=", "AYCAgIAQ", "AQMBBA==", "AQAA"] {
+        assert_eq!(decode_gids(text, 1), None, "{text}");
+    }
+    assert_eq!(decode_gids("AAA=", usize::MAX), None);
+}
+
+#[test]
+fn short_payloads_keep_their_runs() {
+    let texts = [
+        "AgE=",
+        "AgECAg==",
+        "AgECAgID",
+        "AgECAgIDAgQ=",
+        "AgECAgIDAgQCBQ==",
+        "AgECAgIDAgQCBQIG",
+        "AgECAgIDAgQCBQIGAgc=",
+        "AgECAgIDAgQCBQIGAgcCCA==",
+        "AgECAgIDAgQCBQIGAgcCCAIJ",
+        "AgECAgIDAgQCBQIGAgcCCAIJAgo=",
+    ];
+    for (text, runs) in texts.iter().zip(1..) {
+        let gids: Vec<u32> = (1..=runs).flat_map(|gid| [gid, gid]).collect();
+        assert_eq!(decode_gids(text, gids.len()), Some(gids), "{text}");
+    }
+}
+
+#[test]
+fn custom_shapes_follow_the_tile_size_inside_map_cells() {
+    let shape = |size: [i64; 2], points: &[Point]| {
+        let set = Tileset { tile_width: size[0], tile_height: size[1], ..tileset(1, 1, &[(0, custom(&[points]))]) };
+        let map = Tilemap { tile_width: 16, tile_height: 16, ..tilemap(1, 1, vec![set], vec![layer(1, 1, &[1])]) };
+        map.colliders().polygons.iter().next().unwrap().to_vec()
+    };
+    let lower_half: &[Point] = &[[0.0, 0.5], [1.0, 0.5], [1.0, 1.0], [0.0, 1.0]];
+    assert_eq!(shape([16, 32], lower_half), [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]]);
+    let full: &[Point] = &[[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
+    assert_eq!(shape([32, 16], full), [[0.0, 0.0], [2.0, 0.0], [2.0, 1.0], [0.0, 1.0]]);
+    assert_eq!(shape([8, 8], full), [[0.0, 0.5], [0.5, 0.5], [0.5, 1.0], [0.0, 1.0]]);
+}
+
+#[test]
 fn random_texts_give_the_asked_count_or_nothing() {
     let letters = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/=";
     let mut random = Random(99);

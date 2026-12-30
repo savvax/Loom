@@ -5,6 +5,7 @@ import LoomCoreAnimation
 import LoomGeometry
 
 public final class LoomNavigationStage: LoomStageView {
+    package var drag: (active: ObjectIdentifier, previous: ObjectIdentifier, width: CGFloat, distance: CGFloat, rest: CGFloat, start: CGFloat, previousRest: CGFloat, depth: CGFloat, full: Bool)?
     public var swipeBackUsesDistanceThreshold = false
 
     func attach(_ host: LoomHost) {
@@ -32,9 +33,7 @@ public final class LoomNavigationStage: LoomStageView {
         return { if returns { view.stopSliding() } }
     }
 
-    func underlay(in page: LoomHost) -> LoomHostLayer? {
-        page.stageView?.makeStageUnderlay(in: frame)
-    }
+    func underlay(in page: LoomHost) -> LoomHostLayer? { page.stageView?.makeStageUnderlay(in: frame) }
 
     public static func dismissHeader(_ view: LoomHost, height: CGFloat, animated: Bool) {
         let motion = headerMotion

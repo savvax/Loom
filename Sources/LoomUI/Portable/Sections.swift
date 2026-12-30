@@ -52,9 +52,7 @@ public final class LoomSections {
         LoomView.liveSections.insert(self)
     }
 
-    deinit {
-        monitor?.cancel()
-    }
+    deinit { monitor?.cancel() }
 
     public var frame: CGRect { view.frame }
     public var bounds: CGRect { view.bounds }
@@ -102,9 +100,7 @@ public final class LoomSections {
     }
 
     private func layoutPages() {
-        for index in pages.order where pages.placement(of: index) == .page {
-            host.show(index, in: pageFrame(index))
-        }
+        for index in pages.order where pages.placement(of: index) == .page { host.show(index, in: pageFrame(index)) }
     }
 
     public func cancelPaging() {

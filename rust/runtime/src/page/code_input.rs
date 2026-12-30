@@ -21,7 +21,40 @@ const ON_CHANGE: u16 = 36;
 const BINDING: u16 = 37;
 const TAB: u16 = 48;
 
+pub struct CodeState {
+    pub cells: Vec<Option<u8>>,
+    pub focused: Option<usize>,
+    pub shaken: Option<(usize, f64)>,
+}
+
 impl Page<'_> {
+    fn hosted_code(&mut self, id: crate::identity::InstanceId) -> Option<(u32, u32)> {
+        self.layout.ensure_by_identity();
+        let element = self.layout.live(id)?;
+        let instance = self.layout.instance_of(element);
+        (self.host_holds_focus() && self.is_code(instance)).then_some((instance, element))
+    }
+
+    pub fn code_state(&mut self, id: crate::identity::InstanceId) -> Result<Option<CodeState>> {
+        let Some((instance, element)) = self.hosted_code(id) else { return Ok(None) };
+        let is_focused = self.focus() == Some(instance);
+        let entry = if is_focused {
+            self.layout.typed_code(&self.session, instance)?
+        } else {
+            crate::access::code_entry(&self.session, &self.layout, instance, element)?
+        };
+        let focused = entry.focused.filter(|_| is_focused);
+        Ok(Some(CodeState { cells: entry.cells().to_vec(), focused, shaken: self.layout.signs.shaken_cell(element) }))
+    }
+
+    pub fn forget_code(&mut self, id: crate::identity::InstanceId) -> bool {
+        let is_code = self.hosted_code(id).is_some();
+        if is_code {
+            self.layout.forget_code(id);
+        }
+        is_code
+    }
+
     pub fn take_code_cells(&mut self, id: crate::identity::InstanceId, cells: &[Option<u8>]) -> Result<()> {
         self.layout.ensure_by_identity();
         let Some(element) = self.layout.live(id) else { return Ok(()) };
@@ -150,6 +183,7 @@ impl Page<'_> {
         let targets = self.interaction.as_ref().ok_or(Error::PageFault)?.view.targets();
         let control = targets.get(instance as usize).ok_or(Error::InvalidReference)?.control;
         let is_open = !control.disabled && !control.busy;
+        let host_holds = self.host_holds_focus();
         let mut entry = self.layout.typed_code(&self.session, instance)?;
         let mut outcome = Outcome { handled: true, ..Outcome::default() };
         let digits = |text| CodeEntry::sanitized(&DecimalCharacters, text, usize::MAX).map_err(|_| Error::InvalidReference);
@@ -171,7 +205,7 @@ impl Page<'_> {
                         let Some((next, submits)) = entry.move_focus(right) else { return Ok(outcome) };
                         entry.focused = Some(next);
                         self.show_code(instance, &entry, surface, host)?;
-                        if submits && is_open {
+                        if submits && (is_open || host_holds) {
                             self.submit_code(instance, entry, surface, host, &mut outcome)?;
                         }
                     }
@@ -194,7 +228,12 @@ impl Page<'_> {
                     entry.set(Some(digit - b'0'), cell);
                     let (next, submits) = entry.advance(cell);
                     entry.focused = Some(next.unwrap_or(cell));
-                    let Some(at) = self.tell_code(instance, &entry, "type", surface, host, &mut outcome)? else { break };
+                    let told = self.tell_code(instance, &entry, "type", surface, host, &mut outcome)?;
+                    if submits && host_holds {
+                        outcome.reports.push((instance as usize, Report::Finished(entry.code())));
+                        break;
+                    }
+                    let Some(at) = told else { break };
                     instance = at;
                     entry = self.layout.typed_code(&self.session, instance)?;
                     if submits {
@@ -209,12 +248,19 @@ impl Page<'_> {
             }
             Typed::Paste(text) if is_open => {
                 let digits = digits(text)?;
-                if apply_paste(&mut entry, &digits)
-                    && let Some(instance) = self.tell_code(instance, &entry, "paste", surface, host, &mut outcome)?
-                {
-                    let entry = self.layout.typed_code(&self.session, instance)?;
-                    self.submit_code(instance, entry, surface, host, &mut outcome)?;
+                if apply_paste(&mut entry, &digits) {
+                    let told = self.tell_code(instance, &entry, "paste", surface, host, &mut outcome)?;
+                    if host_holds {
+                        outcome.reports.push((instance as usize, Report::Finished(digits)));
+                    } else if let Some(instance) = told {
+                        let entry = self.layout.typed_code(&self.session, instance)?;
+                        self.submit_code(instance, entry, surface, host, &mut outcome)?;
+                    }
                 }
+            }
+            Typed::Select([cell, _]) if host_holds && cell < entry.cells().len() => {
+                entry.focused = Some(cell);
+                self.show_code(instance, &entry, surface, host)?;
             }
             Typed::Focus(..) => {}
             _ => outcome.handled = false,
@@ -280,6 +326,10 @@ impl Page<'_> {
             return self.show_code(instance, &entry, surface, host);
         }
         let code = entry.code();
+        if self.host_holds_focus() {
+            outcome.reports.push((instance as usize, Report::Finished(code)));
+            return Ok(());
+        }
         let secret = self.secret_name(instance as usize);
         let sent = if secret.is_some() { Input::Null } else { Input::Text(&code) };
         outcome.reports.push((instance as usize, Report::Submit(code.clone())));
@@ -318,7 +368,7 @@ impl Page<'_> {
         let identity = self.session.instances()[instance as usize].identity;
         let code = entry.code();
         let secret = self.secret_name(instance as usize);
-        if self.layout.names_draft(&self.session, instance)? || secret.is_some() && !self.is_bound(instance) {
+        if !self.host_holds_focus() && self.layout.names_draft(&self.session, instance)? || secret.is_some() && !self.is_bound(instance) {
             self.keep_code_draft(instance, &code)?;
         }
         outcome.reports.push((instance as usize, Report::Code(code.clone(), kind)));

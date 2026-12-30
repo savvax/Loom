@@ -146,7 +146,12 @@ pub(crate) fn join(
                 }
                 Double(d) if (0.0001..1e15).contains(&d.abs()) => {
                     text.push_str(sep);
+                    let start = text.len();
                     let _ = write!(text, "{d}");
+                    if crate::number::may_be_tied(&text[start..]) {
+                        text.truncate(start);
+                        text.push_str(&crate::number::description(d));
+                    }
                     continue;
                 }
                 _ => {}

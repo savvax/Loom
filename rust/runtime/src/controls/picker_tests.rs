@@ -313,6 +313,31 @@ fn knob_pointer_and_triangles() {
         )
     }
     assert_eq!(ColorGeometry::new(60., 122.).bar.width, 0.);
+    assert_eq!(
+        ColorGeometry::triangles(g.pointer(1.)),
+        [
+            [
+                Point { x: 36.5, y: 76.5 },
+                Point { x: 47.5, y: 76.5 },
+                Point { x: 42., y: 82.5 },
+            ],
+            [
+                Point { x: 36.5, y: 117.5 },
+                Point { x: 47.5, y: 117.5 },
+                Point { x: 42., y: 111.5 },
+            ],
+        ]
+    );
+    assert_eq!(
+        ColorGeometry::triangles(Frame {
+            x: 0.,
+            y: 0.,
+            width: 12.,
+            height: 42.
+        })
+        .map(|triangle| triangle[2]),
+        [Point { x: 6., y: 6.5 }, Point { x: 6., y: 35.5 }]
+    );
 }
 #[test]
 fn first_color_is_read_even_if_equivalent() {

@@ -13,7 +13,6 @@ LoomColorHex loom_color_hex(uint32_t value);
 uint64_t loom_color_short(uint64_t mode, uint64_t head, uint64_t tail, size_t size);
 uint32_t loom_color_parse(uint64_t mode, const char *_Nonnull text, size_t length, uint8_t *_Nonnull output, size_t capacity);
 LoomBridgeAnswer loom_color_transform(uint64_t reserved, const uint8_t *_Nonnull input, size_t length);
-LoomBridgeAnswer loom_expression_reads(uint64_t execution, const uint8_t *_Nonnull input, size_t length);
 typedef struct { uint64_t value; size_t offset; LoomBridgeAnswer failure; } LoomBinaryRead;
 typedef struct {
     uint32_t bytes, nodes, expressions, strings, collection, shapes, states, functions, depth, bundled;
@@ -34,12 +33,10 @@ typedef struct { size_t take, pad; } LoomHandlerArguments;
 LoomHandlerArguments loom_handler_arguments(size_t parameters, size_t supplied);
 bool loom_document_async(bool exclusive, uint32_t actions);
 uint16_t loom_document_run(const int32_t *_Nonnull children, size_t count);
-bool loom_document_index_slots(size_t count);
 uint16_t loom_binary_version(uint16_t requested, LoomBinaryUses uses, bool asynchronous, bool shapes, bool vectors);
 bool loom_binary_instruction(uint16_t version, uint8_t tag, uint8_t operand);
 bool loom_binary_action(uint16_t version, uint8_t tag);
 bool loom_binary_timer(uint8_t kind, bool keyed);
-size_t loom_document_property_count(void);
 size_t loom_document_matching(const uint16_t *_Nonnull fields, size_t count, const uint16_t *_Nonnull keys, size_t length, int32_t *_Nonnull output, size_t capacity);
 #define LOOM_HOST_DENIED ((uint8_t)255)
 #define LOOM_HOST_SENSITIVE ((uint8_t)254)

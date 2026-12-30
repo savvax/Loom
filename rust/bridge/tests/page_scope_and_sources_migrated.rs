@@ -41,8 +41,12 @@ impl TextHost for PlainHost {
 }
 
 fn compile_with(source: &str, libraries: &Libraries) -> Vec<u8> {
+    compile_for(CompileTrust::App, source, libraries)
+}
+
+fn compile_for(trust: CompileTrust, source: &str, libraries: &Libraries) -> Vec<u8> {
     let options = Options {
-        trust: CompileTrust::App,
+        trust,
         prelude: None,
         libraries,
         resolver: None,
@@ -348,4 +352,183 @@ ScrollView { List { for row in rows key row.id { Text(row.title).frame(height: 2
             .unwrap(),
         "One"
     );
+}
+
+struct FirstArgument;
+impl SourceHost for FirstArgument {
+    fn initial(&self, _: &str, _: Values<'_>, args: &[Value]) -> RuntimeResult<Option<Input<'_>>> {
+        Ok(Some(match args.first() {
+            Some(&Value::Int(n)) => Input::Int(n),
+            _ => Input::Int(-1),
+        }))
+    }
+}
+
+fn probe_page(bytes: &[u8]) -> Session<'_> {
+    let binding = Binding {
+        name: "probe.watch",
+        kind: Kind::Source,
+        access: Trust::Untrusted,
+        min_arguments: 1,
+        max_arguments: 2,
+        replies: &[],
+    };
+    Session::open_with_environment(
+        decode(bytes, DecodeProfile::Bundled).unwrap(),
+        Trust::App,
+        &[],
+        &[binding],
+        Environment::default().with_source_host(&FirstArgument),
+    )
+    .unwrap()
+}
+
+fn probe_libraries() -> Libraries {
+    let mut libraries = Libraries::standard();
+    libraries.declare(
+        Library::from_json(
+            r#"{"name":"probe","summary":"test","functions":[{"name":"watch","parameters":["a","b"],"optional":1,"kind":"source","summary":"test source"}]}"#,
+        )
+        .unwrap(),
+    );
+    libraries
+}
+
+fn subscribed(session: &Session<'_>) -> Vec<Vec<Value>> {
+    let started = session.effects().iter().filter_map(|effect| match effect {
+        Effect::Subscribe { args, .. } => Some(args.clone()),
+        _ => None,
+    });
+    started.collect()
+}
+
+fn set(session: &mut Session<'_>, slot: u32, value: Input<'_>) -> Vec<Vec<Value>> {
+    session.step(&[Event::Set(SlotId(slot), value)]).unwrap();
+    subscribed(session)
+}
+
+#[test]
+fn an_argument_change_resubscribes_and_an_unchanged_one_does_not() {
+    use Value::{Bool, Int};
+    let bytes = compile_for(
+        CompileTrust::Untrusted,
+        "import probe\nstate run = 0\nstate n = 1\nstate other = 0\nstate v = 0 from probe.watch(run, n > 5)\nText(\"\\(v) \\(other)\")",
+        &probe_libraries(),
+    );
+    let mut session = probe_page(&bytes);
+    assert_eq!(subscribed(&session), [[Int(0), Bool(false)]]);
+    assert_eq!(session.state()[3], Int(0));
+    assert!(set(&mut session, 2, Input::Int(7)).is_empty());
+    assert!(set(&mut session, 1, Input::Int(2)).is_empty());
+    assert_eq!(set(&mut session, 0, Input::Int(1)), [[Int(1), Bool(false)]]);
+    assert_eq!(session.state()[3], Int(1));
+    assert_eq!(session.active_subscriptions(), 1);
+    assert_eq!(set(&mut session, 1, Input::Int(9)), [[Int(1), Bool(true)]]);
+    assert_eq!(session.active_subscriptions(), 1);
+    assert_eq!(session.suspend_sources().len(), 1);
+    assert_eq!(session.active_subscriptions(), 0);
+}
+
+#[test]
+fn constant_arguments_are_never_read_again() {
+    let bytes = compile_for(
+        CompileTrust::Untrusted,
+        "import probe\nstate x = 0\nstate v = 0 from probe.watch(3)\nText(\"\\(v) \\(x)\")",
+        &probe_libraries(),
+    );
+    let mut session = probe_page(&bytes);
+    assert_eq!(subscribed(&session), [[Value::Int(3)]]);
+    let evaluations = session.evaluations();
+    for i in 1..=50 {
+        assert!(set(&mut session, 0, Input::Int(i)).is_empty());
+    }
+    assert_eq!(session.evaluations() - evaluations, 50);
+}
+
+#[test]
+fn a_clock_that_pauses_goes_on_or_restarts_is_asked_for_with_its_new_arguments() {
+    use Value::{Bool, Int};
+    for (source, first) in [("time.tick(33, 0, run, on)", vec![Int(33), Int(0)]), ("time.frame(60, run, on)", vec![Int(60)])] {
+        let bytes = compile_for(
+            CompileTrust::Untrusted,
+            &format!("import time\nstate run = 0\nstate on = true\nstate t = 0 from {source}\nText(\"\\(t)\")"),
+            &Libraries::standard(),
+        );
+        let binding = Binding {
+            name: source.split('(').next().unwrap(),
+            kind: Kind::Source,
+            access: Trust::Untrusted,
+            min_arguments: 0,
+            max_arguments: 4,
+            replies: &[],
+        };
+        let document = decode(&bytes, DecodeProfile::Bundled).unwrap();
+        let mut session = Session::open_with_host(document, Trust::App, &[], &[binding]).unwrap();
+        let asked = |run, on| vec![[&first[..], &[Int(run), Bool(on)]].concat()];
+        assert_eq!(subscribed(&session), asked(0, true));
+        let generation = |session: &Session<'_>| match session.effects() {
+            [Effect::Subscribe { generation, .. }] => *generation,
+            other => panic!("{other:?}"),
+        };
+        let count = |session: &mut Session<'_>, generation, n| {
+            session.step(&[Event::Source { slot: SlotId(2), generation, value: Input::Int(n) }]).unwrap();
+            session.state()[2]
+        };
+        let running = generation(&session);
+        assert_eq!(count(&mut session, running, 3), Int(3));
+        assert_eq!(set(&mut session, 1, Input::Bool(false)), asked(0, false));
+        assert_eq!(count(&mut session, running, 4), Int(3));
+        assert_eq!(set(&mut session, 1, Input::Bool(true)), asked(0, true));
+        assert_eq!(session.state()[2], Int(3));
+        let resumed = generation(&session);
+        assert_eq!(count(&mut session, resumed, 4), Int(4));
+        assert_eq!(set(&mut session, 0, Input::Int(1)), asked(1, true));
+        let restarted = generation(&session);
+        assert_eq!(count(&mut session, restarted, 0), Int(0));
+        session.step(&[Event::Set(SlotId(1), Input::Bool(false)), Event::Set(SlotId(0), Input::Int(2))]).unwrap();
+        assert_eq!(subscribed(&session), asked(2, false));
+        assert_eq!(session.active_subscriptions(), 1);
+        session.suspend_sources();
+        assert_eq!(session.active_subscriptions(), 0);
+    }
+}
+
+#[test]
+fn a_repeated_action_keeps_its_pace_and_skips_what_was_missed() {
+    let bytes = compile_with(
+        "state ticks = 0\nstate clock = \"\"\non start() { clock = every(0.04) { ticks += 1 } }\non stop() { clock.cancel() }\nText(\"\\(ticks)\")",
+        &Libraries::standard(),
+    );
+    let mut session = Session::open(decode(&bytes, DecodeProfile::Bundled).unwrap(), Trust::App).unwrap();
+    session.step(&[Event::Handler("start", &[])]).unwrap();
+    let mut now = 0.0;
+    let mut advance = |session: &mut Session<'_>, seconds| {
+        now += seconds;
+        session.step(&[Event::WindowClock(now)]).unwrap();
+        session.state()[0]
+    };
+    let mut ticks = Value::Null;
+    for _ in 0..48 {
+        ticks = advance(&mut session, 1.0 / 60.0);
+    }
+    assert_eq!(ticks, Value::Int(20));
+    assert_eq!(advance(&mut session, 10.0), Value::Int(21));
+    assert_eq!(advance(&mut session, 0.04), Value::Int(22));
+    session.step(&[Event::Handler("stop", &[])]).unwrap();
+    assert_eq!(session.next_deadline(), None);
+}
+
+#[test]
+fn a_repeated_action_stops_in_its_own_block() {
+    let bytes = compile_with(
+        "state ticks = 0\nstate clock = \"\"\non start() { clock = every(0.1) { ticks += 1; clock.cancel() } }\nText(\"\\(ticks)\")",
+        &Libraries::standard(),
+    );
+    let mut session = Session::open(decode(&bytes, DecodeProfile::Bundled).unwrap(), Trust::App).unwrap();
+    session.step(&[Event::Handler("start", &[])]).unwrap();
+    for now in [0.1, 0.2] {
+        session.step(&[Event::WindowClock(now)]).unwrap();
+        assert_eq!(session.state()[0], Value::Int(1));
+        assert_eq!(session.next_deadline(), None);
+    }
 }

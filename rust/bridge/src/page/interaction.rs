@@ -155,6 +155,10 @@ pub(super) fn editing(id: u64, live: &mut super::LivePage, args: &[Input<'_>], r
             }
             Some(w.0)
         }
+        [Input::List(_), Input::Text(command)] if command.ends_with(':') => {
+            let allowed = live.page.entry_allows(command, &field_rules(TYPING.get())).ok()??;
+            Some(vec![allowed.into()])
+        }
         [Input::List(_), Input::Text("owner")] => Some(live.editing.0?.0.to_le_bytes().to_vec()),
         [Input::List(_), Input::Text("bounds")] => {
             let at = live.page.snapshot().ok()?.layout.mounted_instance(live.editing.0?)?;
@@ -317,7 +321,7 @@ fn typed_reply(live: &mut super::LivePage, input: Typed<'_>, surface: Surface, r
     track_editor(live);
     if report {
         live.page.perform_entry_reports(&outcome, surface, &mut live.metrics).ok()?;
-        outcome.reports.retain(|(at, report)| matches!(report, Report::Submit(_)) && live.page.secret_name(*at).is_some());
+        outcome.reports.retain(|(at, report)| matches!(report, Report::Finished(_)) || matches!(report, Report::Submit(_)) && live.page.secret_name(*at).is_some());
         if matches!(outcome.stored, Some((Keeper::Slot(_), _))) || live.page.typing().is_some_and(|field| field.secure()) {
             outcome.stored = None;
         }
@@ -357,7 +361,7 @@ fn typed_reply(live: &mut super::LivePage, input: Typed<'_>, surface: Surface, r
             let place = instances.iter().take(at).filter(|item| matches!(Kind::from_code(item.kind), Some(Kind::TimePicker | Kind::KeyEntry | Kind::CodeField))).count();
             w.count(place)?;
             w.byte(match &report {
-                Report::Submit(_) => 1,
+                Report::Submit(_) | Report::Finished(_) => 1,
                 Report::Entry(Action::Focus(_)) => 2,
                 Report::Code(..) => 3,
                 Report::Remove => 4,
@@ -365,7 +369,7 @@ fn typed_reply(live: &mut super::LivePage, input: Typed<'_>, surface: Surface, r
             })?;
             match report {
                 Report::Time(time) => time.with_record(|value| library::input(&mut w, value))?,
-                Report::Submit(text) => library::input(&mut w, Input::Text(&text))?,
+                Report::Submit(text) | Report::Finished(text) => library::input(&mut w, Input::Text(&text))?,
                 Report::Remove => library::input(&mut w, Input::Null)?,
                 Report::Code(code, kind) => library::input(&mut w, Input::Record(&[("code", Input::Text(&code)), ("kind", Input::Text(kind))]))?,
                 Report::Entry(action) => action.with_record(|value| library::input(&mut w, value)).unwrap_or_else(|| w.byte(0))?,
@@ -2139,6 +2143,7 @@ pub(super) mod tests {
         surface.viewport = loom_runtime::layout::box_model::Size { width: 200., height: 100. };
         surface.accessibility = true;
         surface.reduces_motion = true;
+        surface.renders_frames = true;
         perform(live, surface, &[], &[], Output::Advance).unwrap();
         id
     }
@@ -5309,7 +5314,7 @@ up 210 10 | press(false,210,10) tap(210,10) | - | -";
             assert!(bytes.windows(9).any(|w| w == b"\x83\x04\0\0\0menu"), "{press}");
             assert!(crate::free(answer.id));
             assert_ne!(crate::with_page_snapshot(id, |s| s.revision).unwrap(), revision);
-            assert!(anchor("compose", Null).is_none());
+            assert_eq!(anchor("compose", Null).unwrap(), shown);
             assert_eq!(anchor("compose", Text("opening")).unwrap(), shown);
             assert!(anchor("other", Bool(true)).is_none());
             assert!(crate::free(id));
@@ -5335,9 +5340,9 @@ up 210 10 | press(false,210,10) tap(210,10) | - | -";
         assert_ne!(revision(), shown);
         assert_eq!(anchor("badge", Text("opening")).as_ref(), Some(&badge));
         assert!(anchor("badge", Bool(true)).is_none());
-        assert!(anchor("badge", Null).is_none());
+        assert_eq!(anchor("badge", Null).as_ref(), Some(&badge));
         asked(id, &[Int(7)]);
-        assert!(anchor("badge", Text("opening")).is_none());
+        assert_eq!(anchor("badge", Text("opening")).as_ref(), Some(&badge));
         assert!(crate::free(id));
     }
 
@@ -5558,7 +5563,7 @@ up 210 10 | press(false,210,10) tap(210,10) | - | -";
     }
 
     fn asked(id: u64, event: &[Input<'_>]) -> Vec<u8> {
-        let surface = [200, 100, 0, 1, 1, 0, 1, 1].map(Input::Int);
+        let surface = [200, 100, 0, 1, 1, 4096, 1, 1].map(Input::Int);
         let packet = [Input::List(&surface), Input::List(&[]), Input::List(&[Input::Int(0); 3]), Input::List(&[Input::List(event)])];
         let answer = dispatch(id, Some(&[b"LPI1", &written(&packet)[..]].concat()));
         assert_eq!(answer.state, crate::DONE, "{event:?}");
@@ -6101,7 +6106,9 @@ up 210 10 | press(false,210,10) tap(210,10) | - | -";
 
     fn reported(id: u64, now: f64, events: &[Input<'_>]) -> Vec<u8> {
         use Input::{Bool, Int, List};
-        let packet = [List(&small_surface(now)), List(&[]), List(&[Int(100), Int(80), Int(0), Bool(true)]), List(events)];
+        let mut surface = small_surface(now);
+        surface[5] = Int(4096);
+        let packet = [List(&surface), List(&[]), List(&[Int(100), Int(80), Int(0), Bool(true)]), List(events)];
         let answer = dispatch(id, Some(&[b"LPI1", &written(&packet)[..]].concat()));
         assert_eq!(answer.state, crate::DONE, "{events:?}");
         let data = find::<Vec<u8>>(answer.id).unwrap().to_vec();
@@ -6162,6 +6169,33 @@ up 210 10 | press(false,210,10) tap(210,10) | - | -";
         assert_eq!(click(scroll), None);
         assert!(crate::page_presented(id, revision()));
         assert_eq!(click(scroll), Some(found));
+        assert!(crate::free(id));
+    }
+
+    #[test]
+    fn a_window_opens_at_its_button_before_the_hover_is_drawn() {
+        use Input::{Bool, Int, List, Null, Text};
+        let id = hosted(r##"state over = false
+            ScrollView {
+                Rect().fill(over ? "#ff0000" : "#00ff00").frame(width: 40, height: 40)
+                    .onHover { over = hovering; emit("open") }.onTap { emit("open") }.id("emoji")
+                Rect().frame(width: 40, height: 200)
+            }.fillWidth().fillHeight().id("page")"##);
+        let anchor = |scroll, scope| crate::page::queries::query(id, &[Text("popoverAnchor"), Text("emoji"), scroll, Int(0), scope]);
+        let revision = || crate::with_page_snapshot(id, |s| s.revision).unwrap();
+        assert_eq!(anchor(Null, Null), None);
+        let shown = revision();
+        assert!(crate::page_presented(id, shown));
+        let found = anchor(Null, Null).unwrap();
+        let [page, button] = [0, 8].map(|at| Int(i64::from_le_bytes(found[at..at + 8].try_into().unwrap())));
+        let (held, scroll) = (List(&[page, button]), Int(crate::with_page_snapshot(id, |s| s.layout.unique_instance(s.session, "page", None).unwrap()[0]).unwrap().unwrap().into()));
+        assert_eq!(anchor(scroll, held), Some(found.clone()));
+        reported(id, 1., &[List(&[Int(2), Int(20), Int(20), Null, Bool(false)])]);
+        assert_ne!(revision(), shown);
+        assert_eq!([anchor(Null, Null), anchor(Null, held)], [Some(found.clone()), Some(found.clone())]);
+        assert_eq!([anchor(scroll, Null), anchor(scroll, held)], [None, None]);
+        assert!(crate::page_presented(id, revision()));
+        assert_eq!(anchor(scroll, held), Some(found));
         assert!(crate::free(id));
     }
 
@@ -6982,6 +7016,38 @@ up 210 10 | press(false,210,10) tap(210,10) | - | -";
         assert_eq!(read("second").as_deref(), Some("1234"));
         assert_eq!(write("first", ""), [1]);
         assert_eq!(read("second").as_deref(), Some("1234"));
+        assert!(crate::free(id));
+    }
+
+    #[test]
+    fn a_secure_private_field_shows_its_dots_and_its_placeholder_only_when_empty() {
+        use loom_runtime::controls::field_label::FieldLabel;
+        install_field_host();
+        let id = open(r#"VStack {
+            TextField("Password").secure().secretField("held").frame(width: 200, height: 40)
+            TextField("Again").secure().secretField("again").frame(width: 200, height: 40)
+        }"#);
+        let labels = || {
+            crate::with_painted_page(id, |s| {
+                let labels = s.display.layers.iter().filter_map(|layer| FieldLabel::read(s.layout, s.session, layer).unwrap());
+                labels.map(|label| label.text).collect::<Vec<_>>()
+            })
+            .unwrap()
+        };
+        assert_eq!(labels(), ["Password", "Again"]);
+        type_field(id, Typed::Focus(Some(0), None));
+        type_field(id, Typed::Text("pass"));
+        assert_eq!(labels(), ["••••", "Again"]);
+        type_field(id, Typed::Focus(Some(1), None));
+        assert_eq!(labels(), ["••••", "Again"]);
+        type_field(id, Typed::Focus(Some(0), None));
+        type_field(id, Typed::Select([4, 4]));
+        type_field(id, Typed::Text("e"));
+        assert_eq!(labels(), ["•••••", "Again"]);
+        let cleared = crate::page::queries::query(id, &[Input::Text("secretField"), Input::Text("held"), Input::Text("")]);
+        assert_eq!(cleared.unwrap(), [1]);
+        type_field(id, Typed::Focus(None, None));
+        assert_eq!(labels(), ["Password", "Again"]);
         assert!(crate::free(id));
     }
 

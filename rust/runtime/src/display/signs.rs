@@ -84,6 +84,10 @@ impl Signs {
         cells.filter_map(|&(_, cell, start)| Some((cell?, shake(self.now - start))))
     }
 
+    pub fn shaken_cell(&self, e: u32) -> Option<(usize, f64)> {
+        self.shakes.iter().rev().find_map(|&(at, cell, start)| (at == e).then_some(cell?).map(|cell| (cell, start)))
+    }
+
     pub fn is_due(&self) -> bool {
         !self.asked.is_empty() || !self.cells.is_empty()
     }

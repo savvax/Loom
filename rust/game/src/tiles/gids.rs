@@ -83,17 +83,6 @@ pub fn decode_gids(text: &str, count: usize) -> Option<Vec<u32>> {
     with_decoded(text, |bytes| build_runs(bytes, count))
 }
 
-pub fn decode_gids_into(text: &[u8], gids: &mut [u32]) -> bool {
-    let count = gids.len();
-    if count == 0 {
-        return text.is_empty();
-    }
-    if count > MAX_CELLS || text.len() > (count * LARGEST).div_ceil(3) * 4 + 4 {
-        return false;
-    }
-    with_decoded(text, |bytes| fill_runs::<false>(bytes, gids)).is_some()
-}
-
 fn build_runs(mut rest: &[u8], count: usize) -> Option<Vec<u32>> {
     let (run, gid) = read_run(&mut rest)?;
     if run == 0 || run > count {
@@ -106,10 +95,10 @@ fn build_runs(mut rest: &[u8], count: usize) -> Option<Vec<u32>> {
     if gid != 0 {
         gids[..run].fill(gid);
     }
-    fill_runs::<true>(rest, &mut gids[run..]).map(|()| gids)
+    fill_runs(rest, &mut gids[run..]).map(|()| gids)
 }
 
-fn fill_runs<const ZEROED: bool>(mut rest: &[u8], mut gids: &mut [u32]) -> Option<()> {
+fn fill_runs(mut rest: &[u8], mut gids: &mut [u32]) -> Option<()> {
     while !gids.is_empty() {
         let (run, gid) = read_run(&mut rest)?;
         if run == 0 || run > gids.len() {
@@ -117,7 +106,7 @@ fn fill_runs<const ZEROED: bool>(mut rest: &[u8], mut gids: &mut [u32]) -> Optio
         }
         match gids.first_chunk_mut::<SHORT>() {
             Some(cells) if run <= SHORT => *cells = [gid, gid, gid, gid, gid, gid, gid, gid],
-            Some(cells) if ZEROED && gid == 0 => *cells = [0; SHORT],
+            Some(cells) if gid == 0 => *cells = [0; SHORT],
             _ => gids[..run].fill(gid),
         }
         gids = &mut gids[run..];

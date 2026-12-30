@@ -11,10 +11,8 @@ const FADE: &str = "// é 🙂 日本\nVStack {\n    Text(\"Saved\")\n        .k
 struct Folder(PathBuf);
 impl Folder {
     fn new() -> Self {
-        Self::under(std::env::temp_dir().canonicalize().unwrap())
-    }
-    fn under(parent: PathBuf) -> Self {
         static ID: AtomicUsize = AtomicUsize::new(0);
+        let parent = std::env::temp_dir().canonicalize().unwrap();
         let path = parent.join(format!(
             "loom-fix-{}-{}",
             std::process::id(),
@@ -22,6 +20,17 @@ impl Folder {
         ));
         fs::create_dir(&path).unwrap();
         Self(path)
+    }
+    #[cfg(unix)]
+    fn named(&self) -> PathBuf {
+        if cfg!(target_os = "macos") {
+            for alias in ["/tmp", "/var", "/etc"] {
+                if let Ok(rest) = self.0.strip_prefix(format!("/private{alias}")) {
+                    return PathBuf::from(alias).join(rest);
+                }
+            }
+        }
+        self.0.clone()
     }
     fn write(&self, name: &str, text: &str) -> PathBuf {
         let path = self.0.join(name);
@@ -481,19 +490,14 @@ fn check_reports_the_requested_directory_path() {
 
     let project = Folder::new();
     project.write("status.loom", FADE);
-    let workspace = if cfg!(target_os = "macos") {
-        Folder::under("/tmp".into())
-    } else {
-        Folder::new()
-    };
+    let workspace = Folder::new();
     let linked = workspace.0.join("project");
     symlink(&project.0, &linked).unwrap();
-    let file = linked.join("status.loom");
-    let physical = workspace.0.canonicalize().unwrap();
+    let file = workspace.named().join("project/status.loom");
 
     let output = Command::new(env!("CARGO_BIN_EXE_loom-tools"))
         .args(["check", "--json"])
-        .arg(physical.join("project/status.loom"))
+        .arg(linked.join("status.loom"))
         .output()
         .unwrap();
     assert!(output.status.success());
@@ -509,7 +513,7 @@ fn check_distinguishes_named_files_from_folder_and_repository_walks() {
     use loom_tools::{json, protocol::Fields};
     use std::process::Command;
 
-    let root = Folder::under("/tmp".into());
+    let root = Folder::new();
     let dir = root.0.join("packages/Café/Sources/App/Loom");
     fs::create_dir_all(&dir).unwrap();
     let file = dir.join("status.loom");
@@ -520,7 +524,7 @@ fn check_distinguishes_named_files_from_folder_and_repository_walks() {
     )
     .unwrap();
     let physical = file.canonicalize().unwrap();
-    let named = root.0.join("packages/Cafe\u{301}/Sources/App/Loom/status.loom");
+    let named = root.named().join("packages/Cafe\u{301}/Sources/App/Loom/status.loom");
     for (args, expected) in [
         (vec![physical.to_str().unwrap()], &named),
         (vec!["packages/Café/Sources/App/Loom/status.loom"], &named),

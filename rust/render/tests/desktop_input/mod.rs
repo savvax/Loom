@@ -160,6 +160,10 @@ impl Screen {
     }
 
     pub fn input(&mut self, events: &[Touch<'_>]) -> bool {
+        self.input_with(events, 0)
+    }
+
+    pub fn input_with(&mut self, events: &[Touch<'_>], modifiers: u32) -> bool {
         if !self.calls.is_empty() {
             self.settle();
         }
@@ -171,7 +175,7 @@ impl Screen {
                 event,
             })
             .collect();
-        let tap = |_, local: Option<Point>, _| Tap { local: local.unwrap_or_default(), ..Tap::default() };
+        let tap = |_, local: Option<Point>, _| Tap { local: local.unwrap_or_default(), modifiers, ..Tap::default() };
         let (_, changes) = self
             .page
             .step_inputs(&[], &inputs, self.surface, &mut Host, tap)

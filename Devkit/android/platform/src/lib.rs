@@ -27,3 +27,10 @@ pub fn current_platform(_headless: bool) -> Rc<dyn Platform> {
 pub fn current_text_system() -> Arc<dyn PlatformTextSystem> {
     fonts::system()
 }
+
+pub fn protect(excluded: bool) -> bool {
+    use android_activity::WindowManagerFlags as Flags;
+    let (add, remove) = if excluded { (Flags::SECURE, Flags::empty()) } else { (Flags::empty(), Flags::SECURE) };
+    app().set_window_flags(add, remove);
+    true
+}

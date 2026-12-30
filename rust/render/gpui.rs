@@ -297,9 +297,12 @@ impl Presenter {
         let solid_clip = list.validated_solid_clip()?;
         let effects = glass::loom_glass_supported();
         glass::set_window_effects(surface.effects);
+        let mut navigation = stage(|s| std::mem::take(&mut s.navigation));
+        navigation.marks.clear();
         super::swap(&mut self.stage);
         super::expect_single_frame();
         super::begin(rect(0., 0., surface.width, surface.height), surface.scale);
+        stage(|s| s.navigation = navigation);
         let mut batch = Batch::new(DisplayList::default(), surface.effects);
         if compare.is_none() { batch.recovery = Some(std::mem::take(&mut self.recovery)); }
         batch.vector_revision = Some((revision.session, revision.resources));
@@ -398,6 +401,7 @@ impl Presenter {
             changed
         });
         super::swap(&mut self.stage);
+        stage(|s| s.navigation = std::mem::take(&mut self.stage.navigation));
         glass::set_window_effects(effects);
         super::retire(&mut self.stage);
         if committed.is_err() {

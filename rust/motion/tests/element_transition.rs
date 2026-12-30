@@ -1,6 +1,6 @@
 #![forbid(unsafe_code)]
 #![allow(non_snake_case)]
-use loom_motion::{Curve, Point, Preset, Rect, Timing, element_transition::*, exit_order::*};
+use loom_motion::{Curve, CurveKind, Point, Preset, Rect, Timing, element_transition::*, exit_order::*};
 use std::sync::Arc;
 
 #[test]
@@ -136,4 +136,103 @@ fn retired_content_keeps_its_original_resource_and_scroll_position_until_exit() 
     assert!(!host.begin(1.5, &[2], false, |_| 0.5, |_| panic!()));
     assert!(weak.upgrade().is_none());
     assert!(!host.lifts(3));
+}
+
+fn plain(own: Option<Curve>, animation: f64) -> Context {
+    Context {
+        frame: Rect::new(0., 0., 80., 30.),
+        container_width: None,
+        mirrored: false,
+        own,
+        animation,
+        update_duration: 0.,
+        blur_limit: 16.,
+    }
+}
+
+fn read_side(text: &str) -> Side<'_> {
+    Side::read(text, |v| v.parse().ok())
+}
+
+fn enter(text: &str, context: Context) -> Moving {
+    Moving::entering(read_side(text), context, 0.)
+}
+
+fn leave(text: &str) -> Moving {
+    let mut moving = Moving::default();
+    assert!(moving.leaving(read_side(text), plain(None, 0.), 0.));
+    moving
+}
+
+fn follows(moving: &Moving, value: impl Fn(f64) -> f64, curve: Curve) {
+    for time in [0., 0.05, 0.1, 0.15, 0.25, 0.3] {
+        assert!((value(time) - curve.progress(time)).abs() < 1e-12, "{time} {:?}", moving.pose(time));
+    }
+}
+
+#[test]
+fn a_view_grows_from_the_scale_of_its_transition() {
+    let grow = enter("grow@0.5/0.3/linear", plain(None, 0.));
+    follows(&grow, |time| (grow.pose(time).scale - 0.5) / 0.5, Curve::named("linear", 0.3, 0.));
+    follows(&grow, |time| grow.pose(time).opacity, Curve::named("linear", 0.3, 0.));
+    assert_eq!(grow.end(), 0.3);
+    let stiff = enter("springGrow", plain(None, 0.));
+    follows(&stiff, |time| (stiff.pose(time).scale - 0.2) / 0.8, bouncy());
+    follows(&stiff, |time| stiff.pose(time).opacity, Curve::named("easeInOut", 0.2, 0.));
+    let soft = enter("nativeSoftGrow", plain(None, 0.));
+    let gentle = Curve::new(CurveKind::Spring { mass: 3., stiffness: 1000., damping: 500., spring_duration: 0.5 }, 0.3, 0.);
+    follows(&soft, |time| (soft.pose(time).scale - 0.1) / 0.9, gentle);
+    follows(&soft, |time| soft.pose(time).opacity, Curve::named("easeOut", 0.2, 0.));
+    assert_eq!(soft.end(), 0.3);
+}
+
+fn bouncy() -> Curve {
+    let spring = |spring_duration| Curve::new(CurveKind::Spring { mass: 5., stiffness: 900., damping: 88., spring_duration }, 0.2, 0.);
+    let length = spring(0.).playing_duration();
+    assert!(length > 0.5);
+    spring(length)
+}
+
+#[test]
+fn a_slide_moves_at_its_own_pace_and_fades_only_when_its_name_says_so() {
+    let plain_slide = enter("slideRight/0.4/easeIn", plain(None, 0.));
+    follows(&plain_slide, |time| 1. - plain_slide.pose(time).offset.x / 80., Curve::named("easeIn", 0.4, 0.));
+    assert!([0., 0.2].iter().all(|&time| plain_slide.pose(time).opacity == 1. && plain_slide.pose(time).scale == 1.));
+    let springing = enter("slideRightFade/0.4/spring", plain(None, 0.));
+    let gentle = Curve::new(CurveKind::Spring { mass: 3., stiffness: 1000., damping: 500., spring_duration: 0.5 }, 0.4, 0.);
+    follows(&springing, |time| 1. - springing.pose(time).offset.x / 80., gentle);
+    follows(&springing, |time| springing.pose(time).opacity, Curve::named("easeOut", 0.4, 0.));
+    let quiet = leave("slideTop");
+    assert_eq!((quiet.pose(0.1).opacity, quiet.pose(1.).offset), (1., Point { x: 0., y: -30. }));
+    let fading = leave("slideTopFade/0.4/linear");
+    follows(&fading, |time| 1. - fading.pose(time).opacity, Curve::named("linear", 0.4, 0.));
+}
+
+#[test]
+fn an_unknown_name_stays_still_on_entry_and_fades_on_exit() {
+    let still = Moving::default().pose(0.);
+    for name in ["", "none", "shrink"] {
+        let entering = enter(name, plain(None, 0.));
+        assert!(!entering.moves(0.) && entering.pose(0.) == still, "{name}");
+    }
+    assert_eq!(enter("fade", plain(None, 0.)).pose(0.), Pose { opacity: 0., ..still });
+    for name in ["grow", "fade"] {
+        let exit = leave(name);
+        follows(&exit, |time| 1. - exit.pose(time).opacity, Curve::named("easeInOut", 0.2, 0.));
+        assert_eq!(exit.pose(0.2), Pose { opacity: 0., ..still }, "{name}");
+    }
+    assert_eq!(leave("shrink@0.7").pose(0.2).scale, 0.7);
+    let stiff = leave("springShrink");
+    follows(&stiff, |time| (1. - stiff.pose(time).scale) / 0.8, bouncy());
+    let soft = leave("nativeSoftShrink");
+    follows(&soft, |time| 1. - soft.pose(time).opacity, Curve::named("easeOut", 0.2, 0.));
+}
+
+#[test]
+fn a_side_without_a_time_takes_the_curve_of_its_view() {
+    let own = Curve::named("easeIn", 0.6, 0.);
+    let fade = enter("fade", plain(Some(own), 0.6));
+    follows(&fade, |time| fade.pose(time).opacity, own);
+    assert_eq!(fade.end(), 0.6);
+    assert_eq!((sides("grow|shrink").1, sides("grow").1), (Some("shrink"), None));
 }

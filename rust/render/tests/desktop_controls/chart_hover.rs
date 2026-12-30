@@ -30,10 +30,10 @@ fn a_chart_shows_its_values_also_when_it_is_disabled_or_below_a_control() {
         let mut view = Screen::open(&source, surface(200., 200.));
         assert!(!shows_values(&view));
         for y in [150., 50.] {
-            view.changes(Touch::Hover { point: at(60., y), leave_local: None, content_changed: false });
+            view.changes_after(Touch::Hover { point: at(60., y), leave_local: None, content_changed: false });
             assert_eq!(shows_values(&view), shows, "{modifiers} {above} {y}");
         }
-        view.changes(Touch::Leave);
+        view.changes_after(Touch::Leave);
         assert!(!shows_values(&view), "{modifiers} {above}");
     }
 }

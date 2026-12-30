@@ -52,3 +52,11 @@ fn kept(image: texture_2d<f32>, pos: vec4f) -> vec4f {
 @fragment fn outside_frag(@builtin(position) pos: vec4f) -> @location(0) vec4f {
     return drawn(pos) * (1.0 - kept(first, pos).a);
 }
+
+@fragment fn page_frag(@builtin(position) pos: vec4f) -> @location(0) vec4f {
+    let uv = vec2i(floor(pos.xy - P.area.xy));
+    if (any(uv < vec2i(0)) || any(uv >= vec2i(textureDimensions(frame)))) {
+        return vec4f(0.0);
+    }
+    return textureLoad(frame, uv, 0) * P.look.x;
+}

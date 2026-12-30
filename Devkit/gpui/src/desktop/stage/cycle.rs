@@ -228,7 +228,7 @@ impl Scene {
     }
 
     pub fn is_still(&self) -> bool {
-        !self.scrolling() && self.next_thumb().is_none() && self.visible_cycles().next().is_none() && self.arcs().iter().all(|arc| self.is_behind(&(arc.item..arc.item + 1))) && !self.has_parts()
+        !self.handing_over() && !self.scrolling() && self.next_thumb().is_none() && self.visible_cycles().next().is_none() && self.arcs().iter().all(|arc| self.is_behind(&(arc.item..arc.item + 1))) && !self.has_parts()
     }
 
     pub fn next_turn(&self) -> Option<f64> {
@@ -236,7 +236,7 @@ impl Scene {
     }
 
     pub fn turns_by(&self, time: f64) -> bool {
-        self.scrolling() || self.next_thumb().is_some_and(|due| due <= time) || self.visible_cycles().any(|Cycling { cycle, .. }| cycle.turn(time) > cycle.turn(self.time))
+        self.advancing() || self.scrolling() || self.next_thumb().is_some_and(|due| due <= time) || self.visible_cycles().any(|Cycling { cycle, .. }| cycle.turn(time) > cycle.turn(self.time))
             || [true, false].into_iter().filter_map(|follows| self.next_part(follows)).any(|due| due <= time)
     }
 
@@ -1030,7 +1030,9 @@ impl<'a> Cutter<'a> {
         let mut start = items.start;
         for moving in self.moving.iter().filter(|moving| moving.start >= items.start && moving.end <= items.end) {
             self.cut(start..moving.start, runs, cx);
-            self.pieces.push(Piece { items: moving.clone(), hidden: self.hidden(moving), view: None, letters: Rc::default(), held: Held::default(), is_kept: false });
+            let lines = self.lines.clone().filter(|_| self.scene.scroll.is_some());
+            let letters = Rc::new(RefCell::new(lines.map_or_else(Letters::default, Letters::after)));
+            self.pieces.push(Piece { items: moving.clone(), hidden: self.hidden(moving), view: None, letters, held: Held::default(), is_kept: false });
             start = moving.end;
         }
         self.cut(start..items.end, runs, cx);
@@ -1140,9 +1142,18 @@ pub struct Steps {
 
 impl Steps {
     pub fn new(scene: &Scene, scale: f32, cx: &mut App) -> Self {
+        Self::continuing(scene, None, scale, cx)
+    }
+
+    pub fn continuing(scene: &Scene, previous: Option<&Self>, scale: f32, cx: &mut App) -> Self {
         let moving = scene.turning();
         let mut cutter = Cutter::new(scene, &moving, scale);
         cutter.fill(0..scene.items().len(), &[], &[], cx);
+        if let Some(lines) = previous.and_then(|steps| lines_of(&steps.pieces)) {
+            for piece in cutter.pieces.iter().filter(|piece| piece.view.is_none()) {
+                *piece.letters.borrow_mut() = Letters::after(lines.clone());
+            }
+        }
         cutter.steps(Vec::new(), Vec::new())
     }
 
@@ -1215,11 +1226,15 @@ impl Steps {
     pub fn paint(&self, scene: &Scene, views: Vec<Option<AnyElement>>, window: &mut Window, cx: &mut App) {
         scene.show_cursor(window);
         group::begin_steps(self.gone.take().into_iter());
-        let mut letters = Letters::default();
         for (piece, view) in self.pieces.iter().zip(views) {
             match view {
                 Some(mut view) => view.paint(window, cx),
-                None => group::hold(&piece.held, || scene.paint_items(piece.visible(), &mut letters, window, cx)),
+                None => {
+                    let mut letters = piece.letters.borrow_mut();
+                    letters.begin_frame();
+                    group::hold(&piece.held, || scene.paint_items(piece.visible(), &mut letters, window, cx));
+                    letters.end_frame();
+                }
             }
         }
         let still = self.pieces.iter().filter(|piece| piece.view.is_some()).map(|piece| piece.visible().len()).sum();

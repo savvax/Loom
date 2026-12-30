@@ -191,10 +191,6 @@ pub(crate) fn secrets(mut input: &[i32], flags: &mut [u8]) -> bool {
     true
 }
 
-pub(crate) fn property_count() -> usize {
-    PropKey::ALL.iter().map(|&p| p as usize + 1).max().unwrap_or_default()
-}
-
 pub(crate) fn matching(properties: &[u16], keys: &[u16], out: &mut [i32]) -> Option<usize> {
     let mut written = 0;
     let mut index = 0;
@@ -222,7 +218,6 @@ fn matching_nodes_preserve_indices_and_skip_repeated_properties() {
     assert_eq!(matching(&fields, &[1, 2, 293], &mut out), Some(2));
     assert_eq!(out, [1, 3]);
     assert_eq!(matching(&fields, &[2, 293], &mut out[..1]), None);
-    assert!(property_count() > 293);
 }
 
 pub(crate) fn branches(input: &[i32], result: &mut [u8]) -> bool {
@@ -592,3 +587,6 @@ pub(crate) fn reuse(
     *pair = [id, pair[0]];
     Some(Reuse { index: items[id as usize - 1][3] as i32, end, remaining: 0 })
 }
+
+#[cfg(test)]
+mod tests;

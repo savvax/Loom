@@ -2,9 +2,9 @@ use crate::blocks::{Colors, HALVES, LANES, alphas, colors, each, padded, spread}
 use crate::canvas::{Area, Canvas, over_color, over_levels, over_runs, over_table, over_table_axial};
 use crate::grid::{Color, Image, Level, Spot, Spots, levels, times};
 use crate::number::{least, most};
-use crate::outline::{Element, Pen, Point, chorded, dashed, oriented, outline, polylines, trimmed};
+use crate::outline::{Element, Pen, Point, chorded, dashed, outline_placed, polylines, stroke_buffer, trimmed};
 use crate::round::{Round, shaped};
-use crate::runs::{Runs, fill};
+use crate::runs::{Runs, fill_edges, push_placed_polygon_edges, push_polygon_edges};
 use crate::sampler::sampled;
 use crate::shape::Place;
 use std::f64::consts::PI;
@@ -176,10 +176,10 @@ impl Canvas {
         places: &[f64],
         parameter: impl Fn(f64, f64) -> Option<f64> + Sync,
     ) {
-        let table = ramp(colors, Some(places));
-        if table.is_empty() {
+        if colors.is_empty() {
             return;
         }
+        let table = ramp_table(colors, Some(places));
         self.change_with(&self.whole().clone(), 4, |(), row, first, line| {
             for (x, pixel) in (first..).zip(line) {
                 if pixel[3] != 0 {
@@ -194,10 +194,10 @@ impl Canvas {
     }
 
     pub fn draw_gradient(&mut self, gradient: &Gradient, area: &Area, inverse: &Place, round: &Round) {
-        let table = ramp(gradient.colors, gradient.places);
-        if !(gradient.size[0] > 0.0 && gradient.size[1] > 0.0) || table.is_empty() {
+        if !(gradient.size[0] > 0.0 && gradient.size[1] > 0.0) || gradient.colors.is_empty() {
             return;
         }
+        let table = ramp_table(gradient.colors, gradient.places);
         let along: Point = std::array::from_fn(|axis| gradient.end[axis] - gradient.start[axis]);
         let coverage = shaped(area, inverse, &[round], |point| round.coverage(point));
         let (length, turn) = (along[0] * along[0] + along[1] * along[1], along[1].atan2(along[0]));
@@ -225,14 +225,18 @@ impl Canvas {
             && match gradient.spread {
                 Spread::Axial => length > 0.0,
                 Spread::Radial => along[0] != 0.0 && along[1] != 0.0,
-                Spread::Conic => false,
+                Spread::Conic => true,
             };
         let across: Vec<f64> = if by_parts {
             columns
                 .clone()
                 .map(|column| {
                     let x = inverse.center(column, rows.start)[0] / gradient.size[0] - gradient.start[0];
-                    if gradient.spread == Spread::Axial { x * along[0] } else { x / along[0] }
+                    match gradient.spread {
+                        Spread::Axial => x * along[0],
+                        Spread::Radial => x / along[0],
+                        Spread::Conic => x,
+                    }
                 })
                 .collect()
         } else {
@@ -240,56 +244,82 @@ impl Canvas {
         };
         let down = |row: i64| {
             let y = inverse.center(columns.start, row)[1] / gradient.size[1] - gradient.start[1];
-            if gradient.spread == Spread::Axial { y * along[1] } else { y / along[1] }
+            match gradient.spread {
+                Spread::Axial => y * along[1],
+                Spread::Radial => y / along[1],
+                Spread::Conic => y,
+            }
         };
         let is_vertical = is_straight && along[0] == 0.0;
         let all_opaque = table.iter().all(|color| color[3] == 1.0);
-        let precomputed: Option<Vec<Level>> = (!is_vertical && (columns.end - columns.start) * (rows.end - rows.start) >= 256)
-            .then(|| table.iter().map(|&color| levels(times(color, 255.0))).collect());
+        let use_precomputed = !is_vertical && (columns.end - columns.start) * (rows.end - rows.start) >= 256;
+        let mut precomputed_arr = [[0u8; 4]; STEPS];
+        if use_precomputed {
+            for (dst, &c) in precomputed_arr.iter_mut().zip(&table) {
+                *dst = levels(times(c, 255.0));
+            }
+        }
+        let precomputed = use_precomputed.then_some(&precomputed_arr[..]);
         let shared: Vec<usize> = if is_straight && along[1] == 0.0 && !rows.is_empty() {
             columns.clone().map(|column| index(column, rows.start)).collect()
         } else {
             Vec::new()
         };
         let inv_length = if length > 0.0 { 1.0 / length } else { 0.0 };
-        self.change_runs(&coverage, 2, |lut, row, first, value, out| {
+        let safe_across =
+            gradient.spread == Spread::Radial && by_parts && across.iter().all(|a| a.abs() < 1e100);
+        let effort = match gradient.spread {
+            Spread::Conic => 12,
+            Spread::Radial => 4,
+            Spread::Axial => 2,
+        };
+        self.change_runs(&coverage, effort, |lut, row, first, value, out| {
             let base = (first - columns.start) as usize;
             if is_vertical {
                 over_color(out, times(color(columns.start, row), value), None);
             } else if !shared.is_empty() {
                 let row_ids = &shared[base..base + out.len()];
-                over_table(out, value, &table, precomputed.as_deref(), all_opaque, Some(lut), |at| row_ids[at]);
+                over_table(out, value, &table, precomputed, all_opaque, Some(lut), |at| row_ids[at]);
             } else if by_parts {
                 let down = down(row);
                 let row_across = &across[base..base + out.len()];
-                if gradient.spread == Spread::Axial {
-                    over_table_axial(
-                        out,
-                        value,
-                        &table,
-                        precomputed.as_deref(),
-                        all_opaque,
-                        Some(lut),
-                        row_across,
-                        down,
-                        inv_length,
-                        step,
-                    );
-                } else {
-                    let down_sq = down * down;
-                    let safe_down = down.abs() < 1e100;
-                    over_table(out, value, &table, precomputed.as_deref(), all_opaque, Some(lut), |at| {
-                        let a = row_across[at];
-                        let dist = if safe_down && a.abs() < 1e100 {
-                            (a * a + down_sq).sqrt()
+                match gradient.spread {
+                    Spread::Axial => {
+                        over_table_axial(
+                            out,
+                            value,
+                            &table,
+                            precomputed,
+                            all_opaque,
+                            Some(lut),
+                            row_across,
+                            down,
+                            inv_length,
+                            step,
+                        );
+                    }
+                    Spread::Radial => {
+                        if safe_across && down.abs() < 1e100 {
+                            let down_sq = down * down;
+                            over_table(out, value, &table, precomputed, all_opaque, Some(lut), |at| {
+                                let a = row_across[at];
+                                step((a * a + down_sq).sqrt())
+                            });
                         } else {
-                            a.hypot(down)
-                        };
-                        step(dist)
-                    });
+                            over_table(out, value, &table, precomputed, all_opaque, Some(lut), |at| {
+                                step(row_across[at].hypot(down))
+                            });
+                        }
+                    }
+                    Spread::Conic => {
+                        over_table(out, value, &table, precomputed, all_opaque, Some(lut), |at| {
+                            let angle = (down.atan2(row_across[at]) - turn) / (2.0 * PI);
+                            step(angle - angle.floor())
+                        });
+                    }
                 }
             } else {
-                over_table(out, value, &table, precomputed.as_deref(), all_opaque, Some(lut), |at| {
+                over_table(out, value, &table, precomputed, all_opaque, Some(lut), |at| {
                     index(first + at as i64, row)
                 });
             }
@@ -299,9 +329,14 @@ impl Canvas {
     pub fn fill_path(&mut self, path: &[Element], color: [f32; 4], even_odd: bool, place: &Place, unit: f64) {
         if color[3] > 0.0 && unit > 0.0 && unit.is_finite() {
             let lines = polylines(path, unit);
-            let polygons: Vec<Vec<Point>> =
-                lines.iter().map(|line| line.points.iter().map(|&[x, y]| place.point(x, y)).collect()).collect();
-            let coverage = fill(&polygons, even_odd, self.whole());
+            let area = self.whole();
+            let (left, top) = (area.columns.start as f64, area.rows.start as f64);
+            let total_edges: usize = lines.iter().map(|line| line.points.len()).sum();
+            let mut edges = Vec::with_capacity(total_edges);
+            for line in &lines {
+                push_placed_polygon_edges(&line.points, place, left, top, &mut edges);
+            }
+            let coverage = fill_edges(edges, even_odd, area);
             self.fill(color, &coverage);
         }
     }
@@ -321,14 +356,17 @@ impl Canvas {
             if !dash.is_empty() {
                 lines = dashed(lines, dash, &polylines(&chorded(path), 1.0));
             }
-            let coverage = fill(&placed(&outline(&lines, pen, unit), place), false, self.whole());
+            let area = self.whole();
+            let (left, top) = (area.columns.start as f64, area.rows.start as f64);
+            let total_pts: usize = lines.iter().map(|line| line.points.len()).sum();
+            let mut edges = stroke_buffer(total_pts, pen.vertices_per_point(unit));
+            outline_placed(&lines, pen, unit, place, |polygon| {
+                push_polygon_edges(polygon, left, top, &mut edges);
+            });
+            let coverage = fill_edges(edges, false, area);
             self.fill(color, &coverage);
         }
     }
-}
-
-pub(crate) fn placed(polygons: &[Vec<Point>], place: &Place) -> Vec<Vec<Point>> {
-    polygons.iter().map(|polygon| oriented(polygon.iter().map(|&[x, y]| place.point(x, y)).collect())).collect()
 }
 
 fn step(part: f64) -> usize {
@@ -337,24 +375,221 @@ fn step(part: f64) -> usize {
     whole + usize::from(at - whole as f64 >= 0.5)
 }
 
-fn ramp(colors: &[Color], places: Option<&[f64]>) -> Vec<Color> {
-    let (Some(&first), Some(&last)) = (colors.first(), colors.last()) else { return Vec::new() };
-    let even = || (0..colors.len()).map(|index| index as f64 / (colors.len() - 1).max(1) as f64).collect();
-    let places = places.filter(|places| places.len() == colors.len()).map_or_else(even, <[f64]>::to_vec);
+fn ramp_table(colors: &[Color], places: Option<&[f64]>) -> [Color; STEPS] {
+    let (Some(&first), Some(&last)) = (colors.first(), colors.last()) else { return [[0.0; 4]; STEPS] };
+    let places = places.filter(|places| places.len() == colors.len());
+    let denom = (colors.len() - 1).max(1) as f64;
+    let place_at = |i: usize| match places {
+        Some(p) => p[i],
+        None => i as f64 / denom,
+    };
+    let mut table = [[0.0; 4]; STEPS];
     let mut segment = 0;
-    (0..STEPS)
-        .map(|step| {
-            let at = step as f64 / (STEPS - 1) as f64;
-            while segment + 1 < places.len() && at >= places[segment + 1] {
-                segment += 1;
+    let p0 = place_at(0);
+    for (i, slot) in table.iter_mut().enumerate() {
+        let at = i as f64 / (STEPS - 1) as f64;
+        while segment + 1 < colors.len() && at >= place_at(segment + 1) {
+            segment += 1;
+        }
+        let mut color = if at < p0 { first } else { last };
+        if at >= p0 && segment + 1 < colors.len() {
+            let p_cur = place_at(segment);
+            let span = place_at(segment + 1) - p_cur;
+            let part = if span > 0.0 { (at - p_cur) / span } else { 1.0 } as f32;
+            color = crate::grid::mix(colors[segment], colors[segment + 1], part);
+        }
+        *slot = crate::ramp::premultiplied(color);
+    }
+    table
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::canvas::over_color;
+    use crate::ink::{Ink, Outline};
+    use crate::outline::{Cap, Join};
+
+    fn draw_gradient_reference(canvas: &mut Canvas, gradient: &Gradient, area: &Area, inverse: &Place, round: &Round) {
+        if !(gradient.size[0] > 0.0 && gradient.size[1] > 0.0) || gradient.colors.is_empty() {
+            return;
+        }
+        let table = ramp_table(gradient.colors, gradient.places);
+        let along: Point = std::array::from_fn(|axis| gradient.end[axis] - gradient.start[axis]);
+        let coverage = shaped(area, inverse, &[round], |point| round.coverage(point));
+        let (length, turn) = (along[0] * along[0] + along[1] * along[1], along[1].atan2(along[0]));
+        canvas.change_runs(&coverage, 1, |_lut, row, first, value, out| {
+            for (at, pixel) in out.iter_mut().enumerate() {
+                let point = inverse.center(first + at as i64, row);
+                let [x, y]: Point = std::array::from_fn(|axis| point[axis] / gradient.size[axis] - gradient.start[axis]);
+                let part = match gradient.spread {
+                    Spread::Axial if length > 0.0 => (x * along[0] + y * along[1]) / length,
+                    Spread::Axial => 0.0,
+                    Spread::Radial if along[0] != 0.0 && along[1] != 0.0 => (x / along[0]).hypot(y / along[1]),
+                    Spread::Radial => 1.0,
+                    Spread::Conic => {
+                        let angle = (y.atan2(x) - turn) / (2.0 * PI);
+                        angle - angle.floor()
+                    }
+                };
+                over_color(std::slice::from_mut(pixel), times(table[step(part)], value), None);
             }
-            let mut color = if at < places[0] { first } else { last };
-            if at >= places[0] && segment + 1 < colors.len() {
-                let span = places[segment + 1] - places[segment];
-                let part = if span > 0.0 { (at - places[segment]) / span } else { 1.0 } as f32;
-                color = crate::grid::mix(colors[segment], colors[segment + 1], part);
+        });
+    }
+
+    struct TestRng(u64);
+    impl TestRng {
+        fn u64(&mut self) -> u64 {
+            self.0 = self.0.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            self.0
+        }
+        fn f64(&mut self) -> f64 {
+            ((self.u64() >> 40) as f64) / ((1u32 << 24) as f64)
+        }
+    }
+
+    #[test]
+    fn randomized_gradients_match_scalar_reference() {
+        let mut rng = TestRng(0x1234_5678_9abc_def0);
+        let spreads = [Spread::Axial, Spread::Radial, Spread::Conic];
+        for case in 0..180 {
+            let spread = spreads[case % 3];
+            let ox = if case % 4 == 0 { -7 } else { 0 };
+            let oy = if case % 5 == 0 { -5 } else { 0 };
+            let w = 20 + (rng.u64() % 36) as i64;
+            let h = 20 + (rng.u64() % 36) as i64;
+            let area = Area { columns: ox..ox + w, rows: oy..oy + h };
+            let stops = 1 + (rng.u64() % 5) as usize;
+            let colors: Vec<Color> = (0..stops)
+                .map(|_| {
+                    let a = if case % 3 == 0 { 1.0 } else { 0.2 + 0.8 * rng.f64() as f32 };
+                    [rng.f64() as f32, rng.f64() as f32, rng.f64() as f32, a]
+                })
+                .collect();
+            let mut places: Vec<f64> = (0..stops).map(|_| rng.f64()).collect();
+            places.sort_by(f64::total_cmp);
+            let use_places = case % 2 == 0;
+            let gradient = Gradient {
+                spread,
+                size: [w as f64, h as f64],
+                start: [rng.f64(), rng.f64()],
+                end: [rng.f64(), rng.f64()],
+                colors: &colors,
+                places: use_places.then_some(&places[..]),
+            };
+            let inverse = if case % 4 == 3 {
+                let (s, c) = (rng.f64() * 2.0 * PI).sin_cos();
+                Place { a: c, b: s, c: -s, d: c, tx: 2.0, ty: -3.0 }
+            } else {
+                Place { a: 1.0, b: 0.0, c: 0.0, d: 1.0, tx: -ox as f64, ty: -oy as f64 }
+            };
+            let round = Round {
+                middle: [w as f64 * 0.5, h as f64 * 0.5],
+                size: [w as f64 * 0.9, h as f64 * 0.9],
+                radius: 4.0 + rng.f64() * 8.0,
+                corners: [true, case % 2 == 0, true, case % 3 != 0],
+                unit: 1.0 + rng.f64(),
+                continuous: case % 2 == 0,
+            };
+            let mut got = Canvas::new(ox, oy, w as usize, h as usize).unwrap();
+            let mut want = Canvas::new(ox, oy, w as usize, h as usize).unwrap();
+            let bg = [0.25_f32, 0.35, 0.45, if case % 2 == 0 { 0.8 } else { 0.0 }];
+            if bg[3] > 0.0 {
+                let full = shaped(&area, &inverse, &[&round], |_| 1.0);
+                got.fill(bg, &full);
+                want.fill(bg, &full);
             }
-            crate::ramp::premultiplied(color)
-        })
-        .collect()
+            got.draw_gradient(&gradient, &area, &inverse, &round);
+            draw_gradient_reference(&mut want, &gradient, &area, &inverse, &round);
+            assert_eq!(got.bytes(), want.bytes(), "gradient diff on case {case} ({spread:?})");
+        }
+    }
+
+    #[test]
+    fn randomized_path_fill_stroke_and_ink_match_scalar_reference() {
+        let mut rng = TestRng(0xdead_beef_cafe_babe);
+        let caps = [Cap::Butt, Cap::Round, Cap::Square];
+        let joins = [Join::Miter, Join::Round, Join::Bevel];
+        for case in 0..120 {
+            let ox = if case % 3 == 0 { -9 } else { 0 };
+            let oy = if case % 4 == 0 { -7 } else { 0 };
+            let w = 36 + (rng.u64() % 28) as i64;
+            let h = 36 + (rng.u64() % 28) as i64;
+            let mut elems = Vec::new();
+            let contours = 1 + (rng.u64() % 2) as usize;
+            for _ in 0..contours {
+                elems.push(Element::Move([rng.f64() * w as f64, rng.f64() * h as f64]));
+                for _ in 0..(3 + rng.u64() % 5) {
+                    if rng.u64().is_multiple_of(2) {
+                        elems.push(Element::Curve(
+                            [rng.f64() * w as f64, rng.f64() * h as f64],
+                            [rng.f64() * w as f64, rng.f64() * h as f64],
+                            [rng.f64() * w as f64, rng.f64() * h as f64],
+                        ));
+                    } else {
+                        elems.push(Element::Line([rng.f64() * w as f64, rng.f64() * h as f64]));
+                    }
+                }
+                if rng.u64().is_multiple_of(2) {
+                    elems.push(Element::Close);
+                }
+            }
+            let place = if case % 3 == 1 {
+                let (s, c) = (rng.f64() * 2.0 * PI).sin_cos();
+                Place { a: c, b: s, c: -s, d: c, tx: ox as f64 + w as f64 * 0.4, ty: oy as f64 + h as f64 * 0.4 }
+            } else {
+                Place { a: 1.0, b: 0.0, c: 0.0, d: 1.0, tx: ox as f64, ty: oy as f64 }
+            };
+            let pen = Pen {
+                width: 1.5 + rng.f64() * 4.5,
+                cap: caps[case % 3],
+                join: joins[(case / 3) % 3],
+                miter_limit: 2.0 + rng.f64() * 8.0,
+            };
+            let color = [rng.f64() as f32, rng.f64() as f32, rng.f64() as f32, 0.3 + 0.7 * rng.f64() as f32];
+            let unit = 1.0 + rng.f64();
+            let dash: &[f64] = if case % 3 == 0 { &[5.0, 3.0] } else { &[] };
+            let trim = if case % 4 == 1 { 0.1..0.85 } else { 0.0..1.0 };
+
+            let mut got_fill = Canvas::new(ox, oy, w as usize, h as usize).unwrap();
+            let mut want_fill = Canvas::new(ox, oy, w as usize, h as usize).unwrap();
+            let even_odd = case % 2 == 1;
+            got_fill.fill_path(&elems, color, even_odd, &place, unit);
+            let lines = polylines(&elems, unit);
+            let polys: Vec<Vec<Point>> =
+                lines.iter().map(|line| line.points.iter().map(|&[x, y]| place.point(x, y)).collect()).collect();
+            let cov = crate::runs::fill(&polys, even_odd, want_fill.whole());
+            want_fill.fill(color, &cov);
+            assert_eq!(got_fill.bytes(), want_fill.bytes(), "fill_path diff on case {case}");
+
+            let mut got_stroke = Canvas::new(ox, oy, w as usize, h as usize).unwrap();
+            let mut want_stroke = Canvas::new(ox, oy, w as usize, h as usize).unwrap();
+            got_stroke.stroke_path(&elems, color, &pen, trim.clone(), dash, &place, unit);
+            let mut stroke_lines = trimmed(polylines(&elems, unit), trim.start, trim.end);
+            if !dash.is_empty() {
+                stroke_lines = dashed(stroke_lines, dash, &polylines(&chorded(&elems), 1.0));
+            }
+            let mut stroke_polys = Vec::new();
+            outline_placed(&stroke_lines, &pen, unit, &place, |poly| stroke_polys.push(poly.to_vec()));
+            let stroke_cov = crate::runs::fill(&stroke_polys, false, want_stroke.whole());
+            want_stroke.fill(color, &stroke_cov);
+            assert_eq!(got_stroke.bytes(), want_stroke.bytes(), "stroke_path diff on case {case}");
+
+            let area = Area { columns: ox..ox + w, rows: oy..oy + h };
+            let mut ink = Ink::new(Canvas::new(ox, oy, w as usize, h as usize).unwrap(), &area);
+            ink.clip(&Outline::Path { elements: &elems, place, unit });
+            ink.stroke(&elems, color, &pen, dash, &place, unit);
+            let mut ref_canvas = Canvas::new(ox, oy, w as usize, h as usize).unwrap();
+            let clip_cov = crate::runs::fill(&polys, false, &area).in_levels();
+            let mut ink_lines = polylines(&elems, unit);
+            if !dash.is_empty() {
+                ink_lines = dashed(ink_lines, dash, &polylines(&chorded(&elems), 1.0));
+            }
+            let mut ink_polys = Vec::new();
+            outline_placed(&ink_lines, &pen, unit, &place, |poly| ink_polys.push(poly.to_vec()));
+            let ink_cov = crate::runs::fill(&ink_polys, false, &area).in_levels().masked(&clip_cov);
+            ref_canvas.fill(color, &ink_cov);
+            assert_eq!(ink.canvas().bytes(), ref_canvas.bytes(), "ink diff on case {case}");
+        }
+    }
 }

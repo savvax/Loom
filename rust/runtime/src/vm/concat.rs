@@ -1,5 +1,6 @@
 use crate::builtins;
 use crate::model::Value;
+use crate::number;
 use crate::values::{Result, Values};
 use std::borrow::Cow;
 use std::fmt::{self, Write};
@@ -7,6 +8,19 @@ use std::fmt::{self, Write};
 struct Buffer<'a> {
     bytes: &'a mut [u8],
     len: usize,
+}
+
+impl Buffer<'_> {
+    fn write_fraction(&mut self, d: f64) -> fmt::Result {
+        let start = self.len;
+        write!(self, "{d}")?;
+        let shortest = std::str::from_utf8(&self.bytes[start..self.len]).unwrap();
+        if number::may_be_tied(shortest) {
+            self.len = start;
+            self.write_str(&number::description(d))?;
+        }
+        Ok(())
+    }
 }
 
 impl Write for Buffer<'_> {
@@ -58,7 +72,7 @@ fn text<'a>(
             Value::String(id) => out.write_str(values.string(id)?),
             Value::Int(i) => write!(out, "{i}"),
             Value::Double(d) if d.trunc() == d && d.abs() < 9.2e18 => write!(out, "{}", d as i64),
-            Value::Double(d) if (0.0001..1e15).contains(&d.abs()) => write!(out, "{d}"),
+            Value::Double(d) if (0.0001..1e15).contains(&d.abs()) => out.write_fraction(d),
             Value::Bool(b) => out.write_str(if b { "true" } else { "false" }),
             Value::Null => continue,
             _ => return fallback(),
@@ -79,6 +93,32 @@ mod tests {
     use crate::binary::Constants;
     use crate::model::StringId;
     use crate::values::{Arena, STRING_BYTES};
+
+    #[test]
+    fn a_number_between_two_shortest_forms_ends_even_in_interpolated_and_joined_text() {
+        let constants = Constants::from_strings(vec!["a number of ", " and more after it"]);
+        let arena = Arena::default();
+        let values = Values { constants: &constants, arena: &arena };
+        for (number, expected) in [
+            (833333333333333.25, "833333333333333.2"),
+            (833333333333333.75, "833333333333333.8"),
+            (-900719925474099.25, "-900719925474099.2"),
+            (118307902.001953125, "118307902.00195312"),
+            (0.1 + 0.2, "0.30000000000000004"),
+            (1.0 / 3.0, "0.3333333333333333"),
+        ] {
+            let args = [Value::String(StringId(0)), Value::Double(number), Value::String(StringId(1))];
+            let whole = format!("a number of {expected} and more after it");
+            for size in [16, 20, 31, 96] {
+                let mut buffer = [0; 96];
+                let inline = text(values, &args, &mut buffer[..size]).unwrap();
+                assert_eq!(inline.as_deref(), Some(&*whole), "{number} in {size} bytes");
+            }
+            let joined = builtins::join(values, &[args[1], args[1]], ", ").unwrap();
+            assert_eq!(joined, Some(format!("{expected}, {expected}")));
+            assert_eq!(number::double_text(number), expected);
+        }
+    }
 
     #[test]
     fn interpolation_uses_the_same_text_for_inline_and_long_values() {

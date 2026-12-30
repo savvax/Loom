@@ -256,7 +256,10 @@ fn paint(pixels: &mut [u8], page: &Page, step: &Step, cuts: &[Cut], clip: Option
     {
         return painter.small_rect(lines, row, rows.start, rect, times(source, step.opacity));
     }
-    let effort = if let Source::Picture(sampler) = &step.source { sampler.effort() } else { 1 };
+    let source_effort = if let Source::Picture(sampler) = &step.source { sampler.effort() } else { 1 };
+    let shape_effort = step.shape.as_ref().map_or(1, Shape::effort);
+    let cuts_effort: usize = cuts.iter().map(|cut| cut.shape.effort().saturating_sub(1)).sum();
+    let effort = source_effort.max(shape_effort).saturating_add(cuts_effort);
     let workers = workers(rows.len() * painter.columns.len() * effort, rows.len());
     let count = rows.len().div_ceil(workers);
     share(lines.chunks_mut(count * row).enumerate(), workers, |(index, part)| {

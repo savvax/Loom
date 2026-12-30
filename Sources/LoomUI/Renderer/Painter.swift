@@ -1904,7 +1904,6 @@ public final class Painter {
             tokens(e, look, c, bounds) { input(e, $0, bounds) }
             scroller(e, c)
         case .codeField: code(e, c)
-        case .colorPicker: ColorPicker.of(e).paint(c, bounds, clip: s.clip ? Self.clipRadii(e, look, radii) : nil)
         case .particles: particles(e, c, bounds, visible)
         case .voiceBlob: voiceBlob(e, c, bounds, visible)
         case .timePicker: timePicker(e, c)

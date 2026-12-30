@@ -2,7 +2,6 @@
 
 pub(crate) mod audio;
 pub(crate) mod color;
-pub(crate) mod dependencies;
 pub(crate) mod merge;
 pub(crate) mod document;
 pub(crate) mod style;
@@ -4227,6 +4226,8 @@ mod scene_keys_tests;
 mod first_list_change;
 #[cfg(test)]
 mod pointer_tests;
+#[cfg(test)]
+mod census_tests;
 #[cfg(test)]
 mod press_tests;
 #[cfg(test)]

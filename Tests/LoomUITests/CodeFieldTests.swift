@@ -293,17 +293,183 @@ final class CodeFieldTests: XCTestCase {
     func testPasteTakesTheCodeFromAMessageWithChineseNumerals() throws {
         let (w, view) = try make(count: 5)
         let f = try field(view)
-        let saved = NSPasteboard.general.string(forType: .string)
-        defer {
-            NSPasteboard.general.clearContents()
-            if let saved { NSPasteboard.general.setString(saved, forType: .string) }
-        }
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString("验证码 12345，一分钟内有效", forType: .string)
+        let pasteboard = fieldPasteboard(self)
+        pasteboard.clearContents()
+        pasteboard.setString("验证码 12345，一分钟内有效", forType: .string)
         f.focus(0)
         NSApp.sendAction(#selector(NSText.paste(_:)), to: f.responder, from: nil)
         XCTAssertEqual(f.code, "12345")
         w.close()
+    }
+
+    private func paste(_ items: [NSPasteboardItem], in field: CodeFieldLayer) {
+        let pasteboard = NSPasteboard.withUniqueName()
+        LoomHostPasteboard.board = pasteboard
+        defer {
+            LoomHostPasteboard.board = .general
+            pasteboard.releaseGlobally()
+        }
+        pasteboard.clearContents()
+        pasteboard.writeObjects(items)
+        field.responder.paste(nil)
+    }
+
+    func testPasteTakesTheFirstItemWithDigitsOnlyWhenTheyFillTheCells() throws {
+        for (texts, code) in [(["no code", "12345"], "12345"), (["12", "12345"], ""), (["123456"], ""), (["1-2-3-4-5"], "12345"), ([], "")] {
+            let (w, view) = try make(count: 5)
+            defer { w.close() }
+            let f = try field(view)
+            f.focus(0)
+            paste(texts.map { text in
+                let item = NSPasteboardItem()
+                item.setString(text, forType: .string)
+                return item
+            }, in: f)
+            XCTAssertEqual(f.code, code, "\(texts)")
+            XCTAssertEqual(submits(view), code.isEmpty ? [] : [code], "\(texts)")
+        }
+    }
+
+    func testTheClipboardIsNotReadForALockedOrBusyCode() throws {
+        for state in ["locked", "busy"] {
+            let doc = try LoomCompiler.compile("""
+            state code = ""
+            state locked = false
+            state busy = false
+            VStack { CodeField(count: 1, code: $code).frame(width: 60, height: 40).disabled(locked).id("code") }.busy(busy)
+            """)
+            let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 300, height: 100))
+            let window = makeWindow(view)
+            defer { window.close() }
+            view.updateNow()
+            let f = try field(view), reads = PasteboardReads()
+            f.focus(0)
+            for (shut, count) in [(true, 0), (false, 1)] {
+                view.runtime.set(state, .bool(shut))
+                view.updateNow()
+                let item = NSPasteboardItem()
+                item.setDataProvider(reads, forTypes: [.string])
+                paste([item], in: f)
+                XCTAssertEqual(reads.count, count, state)
+                XCTAssertEqual(f.code, shut ? "" : "7", state)
+            }
+        }
+    }
+
+    func testAFinishedCodeIsSentWhenItsOwnChangeShutsTheField() throws {
+        for change in ["locked = true", "busy = true", "hidden = true", "shown = false", "code = \"9\""] {
+            for secret in [false, true] {
+                let doc = try LoomCompiler.compile("""
+                state code = ""
+                state locked = false
+                state busy = false
+                state hidden = false
+                state shown = true
+                state taps = []
+                VStack { if shown { VStack { CodeField(count: 2\(secret ? "" : ", code: $code"))\(secret ? ".secretField(\"pin\")" : "").disabled(locked).hidden(hidden).frame(width: 108, height: 40).id("code").onChange { if newValue.kind == "paste" { \(change) } }.onTap { taps = taps + [code] } }.busy(busy) } }
+                """)
+                let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 300, height: 100))
+                let window = makeWindow(view)
+                defer { window.close() }
+                view.updateNow()
+                var sent: [String] = []
+                if secret { view.secretField("pin").onSubmit = { sent.append($0) } }
+                let f = try field(view)
+                f.focus(0)
+                f.insert([4, 2])
+                view.updateNow()
+                let code = change.contains("9") ? "9" : secret ? "" : "42"
+                XCTAssertEqual(slot(view, "taps"), .list([.string(code)]), "\(change) \(secret)")
+                XCTAssertEqual(sent, secret ? ["42"] : [], change)
+            }
+        }
+    }
+
+    func testDigitsThatComeWhileThePageDrawsArriveInOrder() throws {
+        let images = ImagesAskedWhileDrawing()
+        let view = LoomView(document: try LoomCompiler.compile("""
+        state code = ""
+        state pictured = false
+        state submits = []
+        VStack { CodeField(count: 4, code: $code).frame(width: 204, height: 40).id("code").onTap { submits = submits + [code] }; if pictured { Image("peer:1").frame(width: 20, height: 20) } }
+        """), frame: NSRect(x: 0, y: 0, width: 300, height: 100), images: images)
+        let window = makeWindow(view)
+        defer { window.close() }
+        view.updateNow()
+        let f = try field(view)
+        var early: String?
+        images.asked = {
+            f.focus(0)
+            self.digit(1, f)
+            self.digit(2, f)
+            early = f.code
+        }
+        view.runtime.set("pictured", .bool(true))
+        view.updateNow()
+        view.rustPage?.flushPendingSync()
+        XCTAssertEqual(early, "")
+        XCTAssertEqual(f.code, "12")
+        view.rustPage?.type([.int(16), .int(-1)])
+        digit(3, f)
+        digit(4, f)
+        XCTAssertEqual(f.code, "1234")
+        XCTAssertEqual(submits(view), ["1234"])
+    }
+
+    func testASecretCodeIsForgottenWhenItsHostClearsItOrItsFieldGoes() throws {
+        for shut in ["", "hidden", "gone"] {
+            let doc = try LoomCompiler.compile("""
+            state hidden = false
+            state gone = false
+            VStack { if !gone { CodeField(count: 4).secretField("pin").hidden(hidden).frame(width: 204, height: 40).id("code") } }
+            """)
+            let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 300, height: 100))
+            let window = makeWindow(view)
+            defer { window.close() }
+            view.updateNow()
+            let f = try field(view)
+            f.focus(0)
+            digit(1, f)
+            digit(2, f)
+            XCTAssertEqual(view.secretField("pin").text, "12")
+            if shut.isEmpty {
+                view.secretField("pin").clear()
+                XCTAssertEqual(f.focusedCell, 0)
+            } else {
+                view.runtime.set(shut, .bool(true))
+                view.updateNow()
+                XCTAssertEqual(f.code, "", shut)
+                view.runtime.set(shut, .bool(false))
+                view.updateNow()
+            }
+            XCTAssertEqual(try field(view).code, "", shut)
+            XCTAssertEqual(view.secretField("pin").text, "", shut)
+        }
+    }
+
+    func testAWindowFreedWithAFocusedCodeKeepsTheCodeOnly() throws {
+        let doc = try LoomCompiler.compile("""
+        state code = ""
+        state count = 0
+        VStack { Text("\\(count)"); CodeField(count: 4, code: $code).frame(width: 204, height: 40).id("code") }
+        """)
+        let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 300, height: 100))
+        weak var freed: NSWindow?
+        try autoreleasepool {
+            let window = NSWindow(contentRect: view.frame, styleMask: .titled, backing: .buffered, defer: true)
+            window.isReleasedWhenClosed = false
+            window.contentView?.addSubview(view)
+            freed = window
+            view.updateNow()
+            let f = try field(view)
+            f.focus(0)
+            digit(1, f)
+            view.runtime.set("count", .int(1))
+        }
+        XCTAssertNil(freed)
+        view.updateNow()
+        XCTAssertEqual(try field(view).code, "1")
+        XCTAssertNil(try field(view).focusedCell)
     }
 
     func testTheBindingClearsAndFillsTheCells() throws {

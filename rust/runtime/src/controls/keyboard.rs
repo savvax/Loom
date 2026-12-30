@@ -388,6 +388,7 @@ pub fn reveal_delta(
 #[cfg(test)]
 mod key_tests {
     use super::*;
+    use crate::controls::input_keys::navigation;
 
     #[test]
     fn vertical_reveal_falls_back_to_full_viewport_when_insets_leave_no_room() {
@@ -457,5 +458,47 @@ mod key_tests {
         };
         assert_eq!(focused_key("up", c), KeyResult::Adjust(1));
         assert_eq!(focused_key("down", c), KeyResult::Adjust(-1));
+    }
+
+    #[test]
+    fn named_keys_carry_their_code_and_character() {
+        for (name, code, character) in [
+            ("return", 36, '\r'), ("enter", 76, '\r'), ("Escape", 53, '\u{1b}'), ("pageUp", 116, '\u{f72c}'),
+            ("delete", 51, '\u{7f}'), ("forwardDelete", 117, '\u{f728}'), ("space", 49, ' '), ("tab", 48, '\t'),
+        ] {
+            let chord = KeyChord::parse(name).unwrap();
+            assert_eq!((chord.code, chord.character, chord.modifiers), (code, character, 0), "{name}");
+        }
+    }
+
+    #[test]
+    fn navigation_names_agree_with_their_key_codes() {
+        for name in ["left", "right", "up", "down", "escape", "pageUp", "pageDown", "home", "end", "return", "delete", "forwardDelete", "space"] {
+            assert_eq!(navigation(KeyChord::parse(name).unwrap().code), Some(name));
+        }
+    }
+
+    #[test]
+    fn characters_sit_on_their_physical_keys() {
+        for (key, code) in [("a", 0), ("v", 9), ("b", 11), ("6", 22), ("5", 23), ("0", 29), ("l", 37), ("k", 40), ("m", 46), ("Z", 6)] {
+            let chord = KeyChord::parse(key).unwrap();
+            assert_eq!((chord.code, chord.character.to_string()), (code, key.to_lowercase()), "{key}");
+        }
+    }
+
+    #[test]
+    fn modifiers_combine_in_any_order() {
+        let chord = KeyChord::parse("Ctrl+shift+cmd+option+LEFT").unwrap();
+        assert_eq!((chord.modifiers, chord.key.as_str()), (CONTROL | SHIFT | COMMAND | OPTION, "left"));
+        let selects_all = KeyChord::parse("shift+cmd+a");
+        assert!(selects_all.is_some());
+        assert_eq!(selects_all, KeyChord::parse("cmd+shift+A"));
+    }
+
+    #[test]
+    fn unknown_keys_and_modifiers_are_refused() {
+        for name in ["", "+", "_", "cmd+", "cmd+_", "alt+a", "left+a", "backspace", "ctrl-c", "ab", "\u{e9}", "shift+f1"] {
+            assert_eq!(KeyChord::parse(name), None, "{name}");
+        }
     }
 }

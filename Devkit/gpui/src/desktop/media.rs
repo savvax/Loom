@@ -281,6 +281,7 @@ fn work(mut next: impl FnMut() -> Option<Job>) {
             Job::Reduce(..) => None,
         };
         let mut stale_handle = 0;
+        let mut arrived = false;
         if let Ok(mut state) = POOL.done.lock() {
             state.0 -= 1;
             if let Some(result) = done.take() {
@@ -288,7 +289,10 @@ fn work(mut next: impl FnMut() -> Option<Job>) {
                 match result {
                     Done::Opened(request, handle, _) if request.generation != current => stale_handle = handle,
                     Done::Frame(request, ..) | Done::Larger(request, ..) | Done::Fitted(request, _) | Done::Reduced(request, ..) if request.generation != current => {}
-                    result => state.1.push(result),
+                    result => {
+                        arrived = state.1.is_empty();
+                        state.1.push(result);
+                    }
                 }
             }
         }
@@ -296,7 +300,7 @@ fn work(mut next: impl FnMut() -> Option<Job>) {
             loom_media_close(stale_handle);
         }
         POOL.changed.notify_all();
-        if let Ok(notify) = POOL.notify.lock()
+        if arrived && let Ok(notify) = POOL.notify.lock()
             && let Some(notify) = notify.as_ref()
         {
             let _ = notify.unbounded_send(());
@@ -346,6 +350,10 @@ fn submit(job: Job) {
     if jobs.lock().is_ok_and(|jobs| jobs.send(job).is_err()) {
         FAILED.store(true, Ordering::Relaxed);
     }
+}
+
+pub fn has_completions() -> bool {
+    POOL.done.lock().is_ok_and(|state| !state.1.is_empty())
 }
 
 pub fn notify() -> UnboundedReceiver<()> {
@@ -407,10 +415,11 @@ struct Media {
     content: u32,
 }
 
+thread_local! {
+    static STAMP: std::cell::Cell<u32> = const { std::cell::Cell::new(1) };
+}
+
 fn next_stamp() -> u32 {
-    thread_local! {
-        static STAMP: std::cell::Cell<u32> = const { std::cell::Cell::new(1) };
-    }
     STAMP.set(STAMP.get().checked_add(1).unwrap_or(2));
     STAMP.get()
 }
@@ -565,6 +574,7 @@ impl Store {
     }
 
     fn release(&mut self, index: u32) {
+        next_stamp();
         self.snapshots.remove(&(index + 1));
         if let Some(pending) = self.pending_lottie.remove(&index)
             && let Ok(mut json) = pending.lock()
@@ -699,6 +709,7 @@ pub fn cpu_bytes() -> usize {
 }
 
 pub fn reset() {
+    next_stamp();
     pixels::reset();
     OPAQUE.with_borrow_mut(HashMap::clear);
     let next = GENERATION.fetch_add(1, Ordering::AcqRel) + 1;
@@ -1360,6 +1371,31 @@ pub mod tests {
         });
         loom_image_close_lottie(LottieImage { id: 1, ticket: 2 });
         assert_eq!(loom_media_width(current_handle), 0);
+        reset();
+    }
+
+    #[cfg(feature = "capture")]
+    #[test]
+    fn only_the_first_waiting_picture_requests_a_frame() {
+        let _guard = exclusive();
+        reset();
+        while wait() { drain(); }
+        let mut notices = notify();
+        let request = STORE.with_borrow(|s| Request { generation: s.generation, id: 0, ticket: 1 });
+        let mut run = |ticket| {
+            let mut jobs = (0..32).map(|_| Job::Fit(Request { ticket, ..request }, Weak::new(), (1, 1), 1));
+            POOL.done.lock().unwrap().0 += jobs.len();
+            work(|| jobs.next());
+            std::iter::from_fn(|| notices.try_recv().ok()).count()
+        };
+        let first = run(1);
+        let queued = run(1);
+        assert!(has_completions());
+        drain();
+        assert!(!has_completions());
+        let next = run(2);
+        drain();
+        assert_eq!((first, queued, next), (1, 0, 1));
         reset();
     }
 

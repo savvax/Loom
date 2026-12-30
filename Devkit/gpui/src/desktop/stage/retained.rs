@@ -1,5 +1,5 @@
 use super::{Fill, Item, Shape, Stage, replay::{self, LoomStretch}, text};
-use gpui::{App, Bounds, ContentMask, CornerCurve, ImageId, Pixels, Point, Window, px};
+use gpui::{App, Bounds, ContentMask, CornerCurve, ImageId, Pixels, Point, Window};
 use std::rc::Rc;
 
 pub(super) const MIN_ITEMS: usize = 4;
@@ -93,12 +93,8 @@ impl Row {
         }).collect()
     }
 
-    pub(in crate::desktop) fn near(&self, by: Point<Pixels>, viewport: Bounds<Pixels>) -> bool {
-        (self.ink + by).intersects(&viewport.dilate(px(48.)))
-    }
-
     pub(super) fn paint(&self, by: Point<Pixels>, window: &mut Window, cx: &mut App, last: &mut Option<(u32, Rc<text::Block>)>, letters: &mut text::Letters) {
-        if !self.near(by, window.content_mask().bounds) { return; }
+        if !(self.ink + by).intersects(&letters.preparation_area(window.content_mask().bounds)) { return; }
         for item in &self.items {
             let mut paint = |window: &mut Window| item.shape.paint_at(by, &[], window, cx, last, letters);
             let mut draw = |window: &mut Window| match item.curve {

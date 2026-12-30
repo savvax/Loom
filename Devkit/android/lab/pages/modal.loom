@@ -1,0 +1,13 @@
+VStack(spacing: 0) {
+    Spacer()
+    VStack(spacing: 12, alignment: .center) {
+        Text("Share with").font(size: 16, weight: .semibold).color(.text)
+        for item, i in ["Saved Messages", "Weekend plans", "Design group", "Olivia Bennett"] key i {
+            HStack(spacing: 12) {
+                Image("avatar-\(i)").frame(width: 36, height: 36).cornerRadius(18).clip()
+                Text(item).font(size: 15).color(.text)
+                Spacer()
+            }.frame(height: 40).fillWidth()
+        }
+    }.padding(h: 20, v: 20).fillWidth().background(.card).cornerRadius(20).shadow(color: .black, radius: 18, y: 2, opacity: 0.22).margin(h: 10, bottom: 10).id("sheet")
+}.fillWidth().fillHeight()

@@ -1,0 +1,11 @@
+ScrollView {
+    List {
+        for i in range(100) key i {
+            HStack(spacing: 12) {
+                Image("avatar-\(i)").frame(width: 36, height: 36).cornerRadius(18).clip()
+                Text("Contact \(i + 1)").font(size: 15, weight: .medium).color(.text).lineLimit(1)
+                Spacer()
+            }.padding(h: 14).frame(height: 52).fillWidth().background(.card)
+        }
+    }
+}.fillWidth().fillHeight().background(.card).id("contacts")

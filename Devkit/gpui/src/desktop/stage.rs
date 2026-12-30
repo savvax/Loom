@@ -8,6 +8,7 @@ pub(super) mod cycle;
 mod damage;
 mod hidden;
 mod layer;
+pub(super) mod navigation;
 mod drawing;
 mod part;
 mod replay;
@@ -325,6 +326,7 @@ struct StepCaches {
 
 #[derive(Default)]
 pub struct Stage {
+    navigation: navigation::Draft,
     of_steps: StepCaches,
     conics: conic::Cache,
     drawings: drawing::Drawings,
@@ -370,6 +372,7 @@ pub struct Scene {
     time: f64,
     parts: Vec<part::Part>,
     scroll: Option<scroll::Scroll>,
+    navigation: Option<Rc<navigation::Navigation>>,
 }
 
 impl PartialEq for Scene {
@@ -435,6 +438,7 @@ impl Stage {
 pub fn begin(viewport: Bounds<Pixels>, scale: f32) {
     shader::begin();
     STAGE.with_borrow_mut(|s| {
+        s.navigation = navigation::Draft::default();
         s.is_painting = true;
         s.scale = scale;
         s.layers.begin();
@@ -476,9 +480,14 @@ pub fn end() -> Scene {
     let (scene, moves, next) = STAGE.with_borrow_mut(|s| {
         (s.is_single, s.is_painting) = (false, false);
         let parts = s.end_parts();
-        s.frame.hidden = s.frame.covered_prefix(&parts, s.scale);
-        s.find_behind(&parts);
-        s.frame.cover_patterns(&parts, s.scale);
+        if s.navigation.active() {
+            s.frame.hidden = 0;
+            s.frame.behind.clear();
+        } else {
+            s.frame.hidden = s.frame.covered_prefix(&parts, s.scale);
+            s.find_behind(&parts);
+            s.frame.cover_patterns(&parts, s.scale);
+        }
         let next = s.end_cycles();
         s.end_arcs();
         let cap = s.frame.items.capacity();
@@ -526,7 +535,7 @@ pub fn end() -> Scene {
         if let Some(old) = s.replay.keep(frame.clone()).and_then(|old| Rc::try_unwrap(old).ok()) {
             s.recycle(old);
         }
-        (Scene { frame, cursor: pointer::show(s.cursor), time: staged_at(), parts, scroll: None }, s.layers.asks_again(), next)
+        (Scene { frame, cursor: pointer::show(s.cursor), time: staged_at(), parts, scroll: None, navigation: None }, s.layers.asks_again(), next)
     });
     if moves {
         loom_host_redraw();
@@ -555,7 +564,7 @@ pub fn sweep(cx: &mut gpui::App, window: &mut Window) {
 }
 
 pub fn turn_parts(scene: &Scene, time: f64, cx: &mut gpui::App, window: &mut Window) -> Option<Scene> {
-    if scene.scroll.is_some() {
+    if scene.scroll.is_some() || scene.handing_over() && !scene.has_parts() {
         return scene.step(time);
     }
     stage(|s| {
@@ -575,7 +584,7 @@ pub fn turn_parts(scene: &Scene, time: f64, cx: &mut gpui::App, window: &mut Win
 
 impl Scene {
     pub fn looks_like(&self, other: &Self) -> bool {
-        self.scroll_alike(other)
+        !self.handing_over() && !other.handing_over() && self.scroll_alike(other)
             && self.cycles_alike(other)
             && self.parts_alike(other)
             && match (&self.frame, &other.frame) {
@@ -1145,11 +1154,15 @@ impl Scene {
             let items = scroll.range();
             let moving = items.start.max(range.start)..items.end.min(range.end);
             if !moving.is_empty() {
-                self.paint_run(range.start..moving.start, letters, window, cx);
+                self.paint_parts(range.start..moving.start, letters, window, cx);
                 self.paint_scroll(scroll, moving.clone(), letters, window, cx);
-                return self.paint_run(moving.end..range.end, letters, window, cx);
+                return self.paint_parts(moving.end..range.end, letters, window, cx);
             }
         }
+        self.paint_parts(range, letters, window, cx);
+    }
+
+    fn paint_parts(&self, range: Range<usize>, letters: &mut text::Letters, window: &mut Window, cx: &mut gpui::App) {
         let mut start = range.start;
         for (items, shown) in self.parts_in(&range) {
             self.paint_run(start..items.start, letters, window, cx);

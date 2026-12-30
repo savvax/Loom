@@ -3377,6 +3377,7 @@ dependencies = [
  "jiff",
  "linuxvideo",
  "log",
+ "loom-animation-clock",
  "loom-bridge",
  "loom-compiler",
  "loom-render",

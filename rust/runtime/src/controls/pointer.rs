@@ -110,6 +110,7 @@ pub struct PointerPress {
     pub checks_window_hit: bool,
     pub checks_topmost: bool,
     pub activates_on_press: bool,
+    pub ends_with_button: bool,
     pub held: bool,
     pub travel: PressTravel,
 }
@@ -120,6 +121,7 @@ impl PointerPress {
             checks_window_hit,
             checks_topmost: false,
             activates_on_press: control.tap_on_press,
+            ends_with_button: control.kind == super::widgets::Kind::Button && !control.disabled && !control.busy,
             held: false,
             travel: PressTravel::new(start),
         }
