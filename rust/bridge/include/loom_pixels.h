@@ -10,7 +10,7 @@ uint32_t loom_pixels_coverage(const double *_Nonnull program, size_t count, cons
 uint32_t loom_pixels_bounds(const double *_Nonnull path, size_t count, double *_Nonnull bounds, size_t length);
 
 typedef struct {
-    float radius, radius_y, left, top, right, bottom;
+    float radius, radius_y, within[4];
     double width, height, scale;
     bool has_rect, extends_edges, linear_light;
 } LoomPixelBlur;

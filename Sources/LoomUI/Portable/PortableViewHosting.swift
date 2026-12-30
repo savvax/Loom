@@ -69,7 +69,7 @@ public extension LoomView {
         updateNow()
         let scale = window?.backingScaleFactor ?? LoomRevealRuntimePlan.defaultRasterScale
         if surface.revealRow(id, scale: scale, animated: animated && showsGlides, flash: flash) {
-            LoomHostMotion.requestFrame(in: window)
+            LoomHostMotion.requestFrame(in: window, reason: 77)
             return true
         }
         return false
@@ -119,7 +119,7 @@ extension LoomView: LoomPendingRevealHost {
         let name = Array(id.utf8), anchor = Array((previous ?? "").utf8)
         guard loom_scroll_enqueue(page.id, name, name.count, edge == .top ? 5 : 6, anchor, anchor.count, 0, showsGlides, true).taken else { return }
         session.dirty = true
-        LoomHostMotion.requestFrame(in: window)
+        LoomHostMotion.requestFrame(in: window, reason: 77)
     }
 }
 #endif

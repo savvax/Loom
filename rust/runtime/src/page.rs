@@ -219,19 +219,20 @@ struct Interaction {
     resting: crate::controls::tooltip::RestingPointer,
     typing: Option<crate::controls::typing::Typing>,
     typing_system: Option<crate::controls::input_keys::System>,
+    opening_field: Option<InstanceId>,
     entry: Option<crate::identity::InstanceId>,
     entry_clicks: i64,
     activation: Option<(u64, InstanceId)>,
 }
 
-fn typing_lines(session: &Session<'_>, props: &[crate::session::EvaluatedProperty]) -> (bool, bool, usize) {
+fn typing_lines(session: &Session<'_>, kind: u8, props: &[crate::session::EvaluatedProperty]) -> (bool, bool, usize) {
     use crate::controls::{editing::FieldActions, field_label::{LINE_LIMIT, SECURE}};
     let values = session.values();
     let value = |key| props.iter().rev().find(|p| p.key == key && p.action.is_none()).map(|p| p.value);
     let secure = value(SECURE).is_some_and(|v| values.truth(v).unwrap_or(true));
     let line_limit = value(LINE_LIMIT).and_then(|v| values.integer(v)).unwrap_or(1);
     let limit = value(64).and_then(|v| values.integer(v)).unwrap_or(0).max(0) as usize;
-    let field = FieldActions { plain: true, line_limit, secure, ..Default::default() };
+    let field = FieldActions { plain: kind == Kind::TextField as u8, line_limit, secure, ..Default::default() };
     (field.takes_lines(), secure, limit)
 }
 
@@ -4195,7 +4196,7 @@ impl<'doc> Page<'doc> {
             offset
         };
         let props = node.properties.slice(self.session.properties()).ok_or(Error::InvalidReference)?;
-        let (multiline, secure, limit) = typing_lines(&self.session, props);
+        let (multiline, secure, limit) = typing_lines(&self.session, node.kind, props);
         let mut target = Typing::field(node.identity, &text, multiline, limit, system, secure);
         state.view.sync_field_allow(node.identity, &mut target.editor.edit);
         if target.land(&mut drag, rules, point, offset, flags).map_err(|_| Error::InvalidReference)? {
@@ -4425,7 +4426,7 @@ impl<'doc> Page<'doc> {
         let identity = node.identity;
         let props = node.properties.slice(self.session.properties()).ok_or(Error::InvalidReference)?;
         let search = node.kind == crate::layout::tree::Kind::SearchField as u8;
-        let (multiline, secure, limit) = typing_lines(&self.session, props);
+        let (multiline, secure, limit) = typing_lines(&self.session, node.kind, props);
         let has_secret_name = access::has_secret_name(&self.session, instance)?;
         let binding = props.iter().find(|p| p.key == 37).and_then(|p| p.binding);
         let changes = props.iter().any(|p| p.key == 36 && p.action.is_some());
@@ -4438,7 +4439,7 @@ impl<'doc> Page<'doc> {
         typing.follow(rules, &text).map_err(|_| Error::InvalidReference)?;
         typing.secret = secure || has_secret_name;
         typing.editor.edit.multiline = multiline;
-        typing.editor.edit.limit = limit;
+        typing.editor.edit.follow_limit(rules, limit, &text, has_secret_name).map_err(|_| Error::InvalidReference)?;
         interaction.view.sync_field_allow(identity, &mut typing.editor.edit);
         let has_tokens = self.layout.has_tokens(&self.session, instance);
         if has_tokens
@@ -4801,7 +4802,7 @@ impl<'doc> Page<'doc> {
                 && !props.iter().any(|p| p.key == crate::controls::field_label::SECRET_FIELD)
             {
                 let text = self.layout.content(&self.session, instance)?.0;
-                let (multiline, secure, limit) = typing_lines(&self.session, props);
+                let (multiline, secure, limit) = typing_lines(&self.session, node.kind, props);
                 let typing = interaction.typing.get_or_insert_with(|| {
                     crate::controls::typing::Typing::field(node.identity, &text, multiline, limit, system, secure)
                 });
@@ -4937,7 +4938,17 @@ impl<'doc> Page<'doc> {
         } else {
             self.session.discard_focused();
         }
-        let is_unseen = !is_held && focused.is_some_and(|at| !self.focus_visible(at));
+        let opening = state.opening_field.take();
+        let is_unseen = !is_held && focused.is_some_and(|at| {
+            if self.layout.element(at as usize).is_none_or(|e| self.layout.is_out_of_sight(e)) {
+                return true;
+            }
+            if state.view.is_visible_instance(at) {
+                return false;
+            }
+            state.opening_field = opening.filter(|id| self.session.instances()[at as usize].identity == *id);
+            state.opening_field.is_none()
+        });
         if !removed && !closed && !is_unseen {
             return Ok(());
         }

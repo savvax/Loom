@@ -39,17 +39,18 @@ typedef struct {
     bool isWhitespace, isTab, isToken, hasColor, isHardBreak, blank, allowed;
 } LoomShapedCluster;
 typedef struct { uint32_t value; bool opens, closes; } LoomBreakScalar;
-typedef struct { size_t unchanged; bool tabs; } LoomClusterBreaks;
+typedef struct { intptr_t unchanged; bool tabs; } LoomClusterBreaks;
 typedef struct { double lower, upper; } LoomClusterWidths;
+typedef struct { intptr_t end, level, paragraph; } LoomBidiPart;
 LoomClusterBreaks loom_cluster_prepare(LoomShapedCluster *_Nonnull clusters, size_t count, size_t kept,
                                        const uint16_t *_Nonnull units, size_t length, intptr_t offset,
                                        const intptr_t *_Nonnull breaks, size_t total,
-                                       const LoomBreakScalar *_Nonnull fallback, size_t scalars);
-typedef struct { intptr_t end, level, paragraph; } LoomBidiPart;
+                                       const LoomBreakScalar *_Nonnull fallback, size_t scalars,
+                                       const LoomBidiPart *_Nonnull parts, size_t readings,
+                                       const LoomBidiPart *_Nonnull earlier, size_t earlierReadings);
 typedef struct { size_t first, end; intptr_t length; bool checkTabs; } LoomLineRange;
-intptr_t loom_cluster_unchanged(const LoomBidiPart *_Nonnull parts, size_t count, const LoomBidiPart *_Nonnull earlier, size_t total);
-bool loom_cluster_rtl(const LoomBidiPart *_Nonnull parts, size_t count, intptr_t start);
-uint32_t loom_cluster_levels(const LoomBidiPart *_Nonnull parts, size_t count, const LoomShapedCluster *_Nonnull clusters, size_t total, size_t first, intptr_t *_Nonnull out, size_t length);
+typedef struct { bool isRightToLeft, found; } LoomLineDirection;
+LoomLineDirection loom_cluster_levels(const LoomBidiPart *_Nonnull parts, size_t count, const LoomShapedCluster *_Nonnull clusters, size_t total, size_t first, intptr_t start, intptr_t *_Nonnull out, size_t length);
 size_t loom_cluster_index(const LoomShapedCluster *_Nonnull clusters, size_t count, intptr_t start);
 LoomLineRange loom_cluster_line(const LoomShapedCluster *_Nonnull clusters, size_t count, const LoomBidiPart *_Nonnull parts, size_t total, intptr_t length, intptr_t start, double width, bool wrap);
 typedef struct {
@@ -76,13 +77,16 @@ size_t loom_cluster_retreat(const LoomShapedCluster *_Nonnull clusters, size_t c
 LoomClusterWidths loom_cluster_widths(const LoomShapedCluster *_Nonnull clusters, size_t count, size_t start,
                                       const intptr_t *_Nonnull ends, size_t lines, double width);
 
-typedef struct { double width, trailing, start; bool containsRTL, startsRTL; } LoomLabelMetrics;
-void loom_label_tabs(LoomShapedCluster *_Nonnull clusters, size_t count, bool rtl);
-bool loom_label_settle(const LoomShapedCluster *_Nonnull clusters, size_t count, size_t start, bool rtl,
-                       intptr_t *_Nonnull levels, size_t length);
+typedef struct {
+    intptr_t location, length, style, logical;
+    double x, advance;
+    bool isRightToLeft, isToken, hasColor;
+} LoomPlacedGlyph;
+typedef struct { double width, trailing; intptr_t kept; bool containsRTL, startsRTL, ordered; } LoomLabelMetrics;
 LoomLabelMetrics loom_label_measure(const LoomShapedCluster *_Nonnull clusters, size_t count,
-                                    size_t start, size_t length, bool rtl, const intptr_t *_Nonnull levels,
-                                    size_t directions, size_t *_Nonnull order);
+                                    size_t start, size_t length, bool rtl, intptr_t *_Nullable levels, size_t directions,
+                                    LoomShapedCluster *_Nullable moved, size_t copies,
+                                    LoomPlacedGlyph *_Nullable placed, size_t places);
 
 typedef struct { intptr_t limit; uint8_t mode; bool wraps; } LoomLabelStack;
 typedef struct {
@@ -142,18 +146,11 @@ uint32_t loom_label_last(double ink, double width, double room, double mark);
 LoomLabelClip loom_label_clip(const LoomShapedCluster *_Nonnull clusters, size_t count, const intptr_t *_Nonnull levels,
                               size_t length, double room, uint8_t truncation, bool rtl);
 
-typedef struct {
-    intptr_t location, length, style, logical;
-    double x, advance;
-    bool isRightToLeft, isToken, hasColor;
-} LoomPlacedGlyph;
 typedef struct { double primary, secondary; } LoomLabelCaret;
 typedef struct { double min, max; bool found; } LoomLabelExtent;
 typedef struct { intptr_t location, length; double min, max; bool isRightToLeft, isToken; } LoomLabelRun;
 typedef struct { intptr_t location; bool found; } LoomLabelHit;
 typedef struct { double y; intptr_t location, length; } LoomLabelRow;
-intptr_t loom_label_place(const LoomShapedCluster *_Nonnull clusters, size_t count, bool rtl, const intptr_t *_Nonnull levels,
-                          size_t directions, const size_t *_Nonnull order, double start, LoomPlacedGlyph *_Nonnull placed);
 bool loom_glyph_plain(uint16_t unit);
 bool loom_glyph_reuse(const char *_Nonnull text, size_t length, const intptr_t *_Nonnull borders, size_t count);
 LoomLabelCaret loom_label_caret(const LoomPlacedGlyph *_Nonnull placed, size_t count, size_t logical,

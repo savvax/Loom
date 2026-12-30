@@ -35,17 +35,16 @@ typedef struct {
     bool captureHalf;
     double extent[2];
 } LoomGlassPyramid;
+typedef struct {
+    LoomGlassCapture capture;
+    bool skipsPyramid, captureLossyByRule, pyramidLossyByRule;
+    LoomGlassPixels texCoordBase, capOriginCanvas, storedSize;
+} LoomGlassDerived;
 LoomGlassFrame loom_glass_union(const double *_Nullable frames, size_t count);
 LoomGlassCapture loom_glass_capture(LoomGlassFrame frame, double margin, double scale, const char *_Nonnull snap, size_t length);
 LoomGlassPyramid loom_glass_pyramid(LoomGlassPyramidRequest request, const char *_Nonnull format, size_t length, const double *_Nonnull numbers, size_t count, uint64_t low, uint64_t high);
 bool loom_glass_pyramid_equal(LoomGlassPyramid a, LoomGlassPyramid b);
-LoomGlassCapture loom_glass_geometry(LoomGlassPyramid plan);
-bool loom_glass_skips_pyramid(LoomGlassPyramid plan);
-bool loom_glass_capture_lossy_by_rule(LoomGlassPyramid plan);
-bool loom_glass_pyramid_lossy_by_rule(LoomGlassPyramid plan);
-LoomGlassPixels loom_glass_tex_coord_base(LoomGlassPyramid plan);
-LoomGlassPixels loom_glass_cap_origin_canvas(LoomGlassPyramid plan);
-LoomGlassPixels loom_glass_stored_size(LoomGlassPyramid plan);
+LoomGlassDerived loom_glass_geometry(LoomGlassPyramid plan);
 LoomBridgeAnswer loom_glass_model(const uint64_t *_Nonnull words, size_t count, const uint8_t *_Nonnull pixels, size_t length);
 uint32_t loom_glass_recipe(const double *_Nonnull input, size_t count, double *_Nonnull values, size_t length);
 double loom_glass_edge_highlight(double scale);

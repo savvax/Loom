@@ -357,6 +357,7 @@ fn stage_frame(bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App, prepar
 }
 
 fn stage_attempt(bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App, prepared: Option<f64>, retry: bool) -> Option<(stage::Scene, Option<PublicFrame>)> {
+    frame_log::count(frame_log::Work::Staged);
     STAGING.set(false);
     contact::flush();
     wheel::flush();
@@ -394,6 +395,7 @@ fn stage_attempt(bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App, prep
         hooks(|hooks| {
             #[cfg(feature = "desktop")]
             RUST_PAGE.with_borrow_mut(|page| page.frame());
+            frame_log::count(frame_log::Work::Frame);
             (hooks.frame)(w, h, window.scale_factor(), time);
         });
         media::read_asked();
@@ -651,6 +653,8 @@ fn show_rust_page(
         return false;
     };
     note_rust_page_shield(guarded);
+    if plays { frame_log::source(84); }
+    if wait.is_finite() { frame_log::source(85); }
     let mut pace = if plays { 1. / 60. } else { f64::INFINITY };
     if wait > 0. && wait <= SOON { pace = pace.min(wait + EARLY) } else { loom_host_wake(wait) }
     if pace.is_finite() { loom_host_pace(pace) }
@@ -848,6 +852,7 @@ pub fn loom_host_page_take_media_event(handle: u64) -> LoomMediaEvent {
 #[ffi_export]
 pub fn loom_host_page_place(handle: u64, width: f32, height: f32, scale: f32, x: f32, y: f32, zoom: f32, opacity: f64, is_flat: bool, background: u32) -> bool {
     let surface = stage::runtime_render::Surface { width, height, scale, effects: glass::loom_glass_supported() };
+    frame_log::count(frame_log::Work::Placed);
     show_rust_page(handle, |page| page.place(handle, surface, stage::runtime_render::Placing { x, y, zoom, opacity, is_flat, background }))
 }
 
@@ -945,6 +950,7 @@ fn queue_frame(window: &mut Window, cx: &App) {
     if SHOWN.with_borrow(Option::is_none) {
         return window.refresh();
     }
+    frame_log::count(frame_log::Work::Queued);
     STAGING.set(true);
     await_frame(window, cx);
 }
@@ -1028,6 +1034,7 @@ fn idles() -> bool {
 }
 
 fn advance(window: &mut Window, cx: &mut App) {
+    frame_log::count(frame_log::Work::Advanced);
     let _stage = stages::enter(stages::Stage::Frame);
     #[cfg(feature = "capture")]
     if idles() {
@@ -1135,7 +1142,10 @@ fn turn_scene(window: &mut Window, cx: &mut App) {
     else {
         return restage(window, cx);
     };
-    let Some(scene) = stage::turn_parts(&shown.scene, time, cx, window) else { return restage(window, cx) };
+    let Some(scene) = stage::turn_parts(&shown.scene, time, cx, window) else {
+        frame_log::count(frame_log::Work::Missed);
+        return restage(window, cx);
+    };
     let steps = (!scene.handing_over()).then(|| shown.steps.clone().filter(|steps| !steps.is_whole()).unwrap_or_else(|| Rc::new(stage::Steps::new(&shown.scene, shown.scale, cx))));
     cx.notify(shown.view);
     NEXT.set(Some(Shown { scene, steps, ..shown }));
@@ -1407,7 +1417,9 @@ pub fn settle(window: &mut Window, cx: &mut App) {
         frame_log::asked(Why::Redraw);
         request_frame(window, cx);
     }
-    let delay = pending.wake.into_iter().chain(access::next_update(now())).reduce(f64::min);
+    let access = access::next_update(now());
+    if access.is_some() { frame_log::count(frame_log::Work::Access); }
+    let delay = pending.wake.into_iter().chain(access).reduce(f64::min);
     let paced = pending.pace.map(|wait| paced(STAGED_AT.get(), wait));
     let linked = pending.link.filter(|wait| wait.is_finite()).map(|wait| STAGED_AT.get() + wait - EARLY);
     if pending.link.is_some() {
@@ -1799,6 +1811,7 @@ fn await_rest(position: gpui::Point<Pixels>, window: &mut Window) {
         }
         MOMENTUM.take();
         step(position.x.into(), position.y.into(), 0., 0.);
+        frame_log::rested();
         settle(window, cx);
     });
 }
@@ -1808,6 +1821,7 @@ pub(super) fn turn_wheel(at: gpui::Point<Pixels>, dy: f32) {
 }
 
 fn step(x: f32, y: f32, dx: f32, dy: f32) -> bool {
+    frame_log::count(frame_log::Work::Glide);
     STEP.get().map_or_else(
         || {
             input(|h| (h.scroll)(x, y, dx, dy, true));
@@ -2013,6 +2027,9 @@ fn scroll_event(e: &ScrollEvent, window: &mut Window, cx: &mut App) {
     let momentum = MOMENTUM.take();
     let (x, y) = (e.position.x.into(), e.position.y.into());
     let is_finger = e.source == gpui::ScrollSource::Touch;
+    if matches!(momentum, Momentum::Moves(_)) && (!momentum.continues(now()) || e.touch_phase == gpui::TouchPhase::Started) {
+        frame_log::rested();
+    }
     if !normalized.precise || is_finger && e.touch_phase == gpui::TouchPhase::Started {
         stop_fling(false);
     }
@@ -2022,12 +2039,16 @@ fn scroll_event(e: &ScrollEvent, window: &mut Window, cx: &mut App) {
                 step(x, y, normalized.dx, normalized.dy);
             }
             step(x, y, 0., 0.);
+            frame_log::rested();
             settle(window, cx);
         }
         return;
     }
     let momentum_arrives = is_finger || !glides_after_lift();
     if momentum_arrives && normalized.precise && e.touch_phase == gpui::TouchPhase::Moved && momentum.continues(now()) {
+        if matches!(momentum, Momentum::Waits(_)) && !normalized.is_zero() {
+            frame_log::moving(frame_log::Work::Momentum);
+        }
         let next = momentum.next(normalized.is_zero(), now(), || {
             if is_finger && contact::shift(e.position, normalized.dx, normalized.dy, contact::Source::Glide, window, cx) {
                 return true;
@@ -2037,6 +2058,7 @@ fn scroll_event(e: &ScrollEvent, window: &mut Window, cx: &mut App) {
             step(x, y, normalized.dx, normalized.dy)
         });
         MOMENTUM.set(next);
+        if matches!(next, Momentum::Dropped(_)) && !matches!(momentum, Momentum::Dropped(_)) { frame_log::rested(); }
         if cfg!(target_os = "windows") && !is_finger && matches!((momentum, next), (Momentum::Waits(_), Momentum::Moves(_))) {
             await_rest(e.position, window);
         }
@@ -2558,8 +2580,10 @@ pub fn loom_host_run(
                                 window.refresh();
                             }
                             if signalled {
+                                frame_log::count(frame_log::Work::Signal);
                                 settle(window, cx);
                             } else if surface::request_redraw() {
+                                frame_log::count(frame_log::Work::Picture);
                                 frame_log::asked(Why::Picture);
                                 request_frame(window, cx);
                             }
@@ -2875,11 +2899,18 @@ pub fn retain_probe_text() -> u32 {
 }
 
 pub fn redraw_alone() {
+    frame_log::count(frame_log::Work::Window);
     PENDING.with_borrow_mut(|p| p.redraw_alone = true);
 }
 
-#[ffi_export]
+#[ffi_export(rename = "loom_host_redraw")]
+pub fn redraw_from_host(reason: u32) {
+    frame_log::source(reason);
+    loom_host_redraw();
+}
+
 pub fn loom_host_redraw() {
+    frame_log::count(frame_log::Work::Redraw);
     PENDING.with_borrow_mut(|p| p.redraw = true);
 }
 
@@ -2973,9 +3004,15 @@ pub fn loom_host_attention() {
     loom_host_signal();
 }
 
-#[ffi_export]
+#[ffi_export(rename = "loom_host_wake")]
+pub fn wake_from_host(seconds: f64, reason: u32) {
+    if seconds.is_finite() { frame_log::source(reason); }
+    loom_host_wake(seconds);
+}
+
 pub fn loom_host_wake(seconds: f64) {
     if seconds.is_finite() {
+        frame_log::count(frame_log::Work::Wake);
         PENDING.with_borrow_mut(|p| p.wake = Some(p.wake.map_or(seconds, |w| w.min(seconds)).max(0.)));
     }
 }
@@ -2983,12 +3020,14 @@ pub fn loom_host_wake(seconds: f64) {
 #[ffi_export]
 pub fn loom_host_pace(seconds: f64) {
     if seconds.is_finite() {
+        frame_log::count(frame_log::Work::Pace);
         PENDING.with_borrow_mut(|p| p.pace = Some(p.pace.map_or(seconds, |pace| pace.min(seconds)).max(0.)));
     }
 }
 
 #[ffi_export]
 pub fn loom_host_link(seconds: f64) {
+    frame_log::count(frame_log::Work::Link);
     PENDING.with_borrow_mut(|p| p.link = Some(seconds));
 }
 

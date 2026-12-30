@@ -26,7 +26,7 @@ private extension SwipeIcon {
         let layer = made.layer
         self.init(id, size: made.size, offset: made.verticalOffset, isFlipped: layer.affineTransform.d < 0, play: { made.setPlaying($0) })
         let show = { [weak layer, picture] in
-            if let image = layer?.picture, PicturePixels.show(image, as: picture) { loom_host_redraw() }
+            if let image = layer?.picture, PicturePixels.show(image, as: picture) { RenderWindows.current.redraw(56) }
         }
         layer.didChangeContents = show
         show()
@@ -193,7 +193,7 @@ extension Screen: LoomViewSurface {
     public func wear(_ theme: LoomTheme) {
         images.wear(theme)
         if let palette = try? Palette(theme) { wear(palette) }
-        loom_host_redraw()
+        RenderWindows.current.redraw(57)
     }
 
     var hostingView: LoomView? { host as? LoomView }
@@ -228,7 +228,7 @@ extension Screen: LoomViewSurface {
 
     fileprivate static func refresh(_ names: Set<String>) {
         for screen in screens(asking: names) where screen.images.invalidate(names) {
-            screen.drawingWindows.forEach { host in host.perform { LoomHostMotion.requestFrame(in: host.stage?.window) } }
+            screen.drawingWindows.forEach { host in host.perform { LoomHostMotion.requestFrame(in: host.stage?.window, reason: 58) } }
         }
     }
 
@@ -915,7 +915,7 @@ public final class DesktopStage: LoomWindowSystem {
         deinit { request?.cancel() }
 
         func show(_ image: LoomPixelImage?, animated: Bool) {
-            defer { if !isRequesting { loom_host_page_registered_image_changed(); loom_host_redraw() } }
+            defer { if !isRequesting { loom_host_page_registered_image_changed(); RenderWindows.current.redraw(59) } }
             answered = turn
             guard let animated = arrivals.accept(hasImage: image != nil, animated: animated) else { return }
             let older = shown
@@ -1223,7 +1223,7 @@ public final class DesktopStage: LoomWindowSystem {
         }
         LoomHostMotion.now = { Shot.uptime + RenderWindows.ahead }
         LoomHostMotion.onNeedsFrame = { RenderWindows.redraw() }
-        LoomHostMotion.onNeedsWindowFrame = { RenderWindows.redraw($0) }
+        LoomHostMotion.onNeedsWindowFrame = { RenderWindows.redraw($0, reason: $1) }
         if let presenter { LoomPresentedWindow.presenter = presenter }
         LoomDustLayer.drawsSpecks = { layer, time, draw in for patch in layer.patches { patch.specks(at: time, draw) } }
         LoomFlights.host = { FlightDeck(holding($0)?.screen, in: $0) }
@@ -1322,7 +1322,7 @@ public final class DesktopStage: LoomWindowSystem {
         let isComposing = input.markedRange.location != NSNotFound
         defer {
             inputMethodComposes = input.markedRange.location != NSNotFound
-            loom_host_redraw()
+            RenderWindows.current.redraw(60)
         }
         if text.isEmpty, range == nil, [0, 1].contains(kind) {
             if isComposing { input.mark("", selecting: none, replacing: none) }
@@ -1450,7 +1450,7 @@ public final class DesktopStage: LoomWindowSystem {
         let carries = !tracks.isEmpty && !placed.contains(where: { $0.pane != nil }) && tracks.allSatisfy { track in
             var request = track
             (request.views, request.tracks) = (placed.count, tracks.count)
-            return loom_host_redraw_window(RenderWindows.current.id, request)
+            return loom_host_redraw_window(RenderWindows.current.id, request, 0)
         }
         if !tracks.isEmpty && !carries {
             (pageClock, placed, inPlace, tracks) = (0, [], [:], [])
@@ -1607,7 +1607,7 @@ public final class DesktopStage: LoomWindowSystem {
         screen.updateLayers(next, replacing: shown)
         shown = next
         resumeHandOver()
-        if !carries, window.isOccluded != true, LoomHostMotion.isRunning(in: window) { loom_host_redraw() }
+        if !carries, window.isOccluded != true, LoomHostMotion.isRunning(in: window) { RenderWindows.current.redraw(61) }
     }
 
     private func place(_ all: [Placed], scale: CGFloat) {
@@ -1643,14 +1643,14 @@ public final class DesktopStage: LoomWindowSystem {
         guard screen.painter.field?.element != nil || screen.isRustTyping else { return moveFocus(from: own, back: back) }
         own.releaseKeyboard()
         pendingHandOver = (own, back, 0)
-        loom_host_redraw()
+        RenderWindows.current.redraw(62)
         return true
     }
 
     private func resumeHandOver() {
         guard var waiting = pendingHandOver else { return }
         waiting.turns += 1
-        guard waiting.turns >= 3 else { pendingHandOver = waiting; return loom_host_redraw() }
+        guard waiting.turns >= 3 else { pendingHandOver = waiting; return RenderWindows.current.redraw(62) }
         pendingHandOver = nil
         if !order.contains(where: { ($0.surface as? Screen)?.holdsKeyboard == true }) { _ = moveFocus(from: waiting.own, back: waiting.back) }
     }
@@ -2101,7 +2101,7 @@ public final class DesktopStage: LoomWindowSystem {
                 if let host { host.whenOpen { host.shield(true) } }
                 (host ?? RenderWindows.current).signal()
             }
-            LoomHostMotion.requestFrame(in: window)
+            LoomHostMotion.requestFrame(in: window, reason: 63)
         }
         #if os(Windows)
         return true

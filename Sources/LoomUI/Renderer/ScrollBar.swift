@@ -11,11 +11,7 @@ final class ScrollBar {
     var isFrozen = false
 
     var canShow: Bool {
-        #if LOOM_ANDROID_DEMO
-        return false
-        #else
         return !isFrozen
-        #endif
     }
 
     static func scrolls(_ e: Element) -> Bool { e.kind == .scroll || e.kind == .tokenField && !e.style.disabled }

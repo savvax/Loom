@@ -130,13 +130,6 @@ public enum LoomScreenBuild {
         return binary
     }
 
-    static func cacheInputs(_ inputs: [Input]) -> [Input] {
-        do {
-            let bytes = Array(try JSONEncoder().encode(inputs))
-            return try JSONDecoder().decode([Input].self, from: Data(loom_screen_inputs(1, bytes, bytes.count).bytes()))
-        } catch { return [] }
-    }
-
     public struct FolderResult {
         public var ok = true
         public var compiled: [String] = []

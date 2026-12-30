@@ -110,7 +110,7 @@ final class CardMotionTests: DocumentsCase {
             rest()
             XCTAssertFalse(LoomHostMotion.isRunning, kind)
             let previous = LoomHostMotion.onNeedsWindowFrame
-            LoomHostMotion.onNeedsWindowFrame = { _ in XCTFail("The resting \(kind) asked for another frame") }
+            LoomHostMotion.onNeedsWindowFrame = { _, _ in XCTFail("The resting \(kind) asked for another frame") }
             draw()
             LoomHostMotion.onNeedsWindowFrame = previous
             Desktop.close()

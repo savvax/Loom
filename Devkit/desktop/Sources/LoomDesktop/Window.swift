@@ -137,7 +137,7 @@ func frame(_ width: Float, _ height: Float, _ scale: Float, _ time: Double) {
     Shot.advance(to: now)
     RenderWindows.followFocus()
     Desktop.stepFrames()
-    if Desktop.screen?.rollWheel() == true { loom_host_redraw() }
+    if Desktop.screen?.rollWheel() == true { loom_host_redraw(34) }
     PointerLock.frame(scale: Double(scale))
     Desktop.documents?.arrange(in: size, scale: Double(scale), time: now)
     Desktop.stage?.arrange(in: size, scale: Double(scale), time: now)

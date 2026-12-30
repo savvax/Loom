@@ -2,9 +2,7 @@ import Foundation
 @_spi(LoomDesktop) import LoomCompiler
 import LoomCore
 import LoomRenderer
-#if !LOOM_ANDROID_DEMO
 import protocol LoomUI.LoomModelAssetSource
-#endif
 
 struct Options {
     struct HelpRequested: Error {}
@@ -33,11 +31,7 @@ struct Options {
     static let testUsage = ""
     #endif
 
-    #if LOOM_ANDROID_DEMO
-    private static let modelsUsage = ""
-    #else
     private static let modelsUsage = " [--models file.json]"
-    #endif
 
     #if LOOM_PORTABLE
     private static let filesUsage = " [--sounds file.json|folder] [--overrides folder]"
@@ -84,9 +78,7 @@ struct Options {
     var scenario: String?
     private var screenThemeName: String?, explicitThemeName: String?
     var icons: URL?, strings: URL?, media: URL?
-    #if !LOOM_ANDROID_DEMO
     var models: LoomModelAssetSource?
-    #endif
     #if LOOM_PORTABLE
     var sounds: SoundFiles?
     var overrides: URL?
@@ -235,9 +227,7 @@ struct Options {
             case "--icons": icons = URL(fileURLWithPath: value)
             case "--strings": strings = URL(fileURLWithPath: value)
             case "--media": media = URL(fileURLWithPath: value)
-            #if !LOOM_ANDROID_DEMO
             case "--models": models = try SceneModels(URL(fileURLWithPath: value))
-            #endif
             #if LOOM_PORTABLE
             case "--sounds": sounds = try SoundFiles(URL(fileURLWithPath: value))
             case "--overrides":
@@ -454,9 +444,7 @@ struct Options {
         var next = try Options([file.path])
         (next.prelude, next.theme, next.explicitThemeName) = (prelude, theme, explicitThemeName)
         (next.icons, next.strings, next.media, next.watch) = (icons, strings, media, watch)
-        #if !LOOM_ANDROID_DEMO
         next.models = models
-        #endif
         #if LOOM_PORTABLE
         next.sounds = sounds
         next.overrides = overrides

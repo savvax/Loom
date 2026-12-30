@@ -293,3 +293,20 @@ fn randomized_parity_against_reference() {
         }
     }
 }
+
+#[test]
+fn every_verb_has_tight_bounds() {
+    let p = Point::new;
+    let path = [
+        Move(p(0., 0.)),
+        Line(p(8., 0.)),
+        Quad(p(8., 4.), p(8., 8.)),
+        Cubic(p(4., 8.), p(2., 8.), p(0., 8.)),
+        Close,
+    ];
+    assert_eq!(outline::bounds(&path), Some(Rect::new(0., 0., 8., 8.)));
+    assert_eq!(
+        outline::bounds(&[Move(p(0., 0.)), Line(p(2., 2.))]),
+        Some(Rect::new(0., 0., 2., 2.))
+    );
+}

@@ -116,7 +116,7 @@ final class ShaderInstanceTests: XCTestCase {
         let machine = try LoomShaderMachine(XCTUnwrap(LoomShaderCode.program(info)))
         machine.set(.instanceIndex, SIMD4(1, 0, 0, 0))
         machine.setArgument(0, SIMD4(2, 0, 0, 0))
-        XCTAssertEqual(machine.place(), [14, 4, 4, 0, 0, 0, 1, 1, 0, 0, 0, 0, 1, 0, 0, 0])
+        XCTAssertEqual(machine.run(), SIMD4(14, 4, 4, 0))
     }
 
     @MainActor func testPlacedInstancesAreComputedOnTheGPUFromTheirIndex() throws {

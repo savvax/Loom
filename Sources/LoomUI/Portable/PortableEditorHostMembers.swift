@@ -48,7 +48,7 @@ public extension LoomView {
         set {
             guard newValue else { return }
             contextPaint?.invalidate()
-            LoomHostMotion.requestFrame(in: window)
+            LoomHostMotion.requestFrame(in: window, reason: 82)
         }
     }
 

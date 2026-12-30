@@ -4,11 +4,6 @@ import LoomSpelling
 import XCTest
 
 final class LoomBridgeTests: XCTestCase {
-    private func ask(_ text: String) -> LoomBridgeAnswer {
-        let letters = Array(text.utf16)
-        return loom_spelling_words(letters, letters.count)
-    }
-
     private func places(_ text: String) -> [UInt32] {
         LoomSpellingWord.words(in: text).flatMap { [UInt32($0.range.lowerBound), UInt32($0.range.upperBound)] }
     }
@@ -96,11 +91,13 @@ final class LoomBridgeTests: XCTestCase {
         let known = (0 ... UInt16.max).compactMap(Unicode.Scalar.init).filter { ($0.properties.age?.major ?? .max) <= 16 }
         let text = known.map { "ab\($0)ab ab.\($0)ab" }.joined(separator: " ")
         XCTAssertGreaterThan(known.count, 50_000)
-        XCTAssertEqual(try ask(text).numbers(), expectedUnicode16Places(known))
+        XCTAssertEqual(places(text), expectedUnicode16Places(known))
     }
 
     func testAnAnswerIsReadWholeAndFreedOnce() throws {
-        let answer = ask("one two")
+        let input: [UInt8] = [0, 0, 0, 0, 3, 0, 0, 0, 4, 0, 0, 0, 7, 0, 0, 0]
+        let stored: [UInt8] = [1, 16, 0, ~16, 0xFF] + input
+        let answer = loom_wire_bytes_unpack(LOOM_WIRE_BYTES_DEFLATE, stored, stored.count, input.count)
         XCTAssertEqual([UInt64(answer.length), UInt64(answer.state)], [16, UInt64(LOOM_BRIDGE_DONE)])
         for length in [0, 15, 17] {
             var buffer = [UInt8](repeating: 7, count: length)

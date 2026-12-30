@@ -1,8 +1,5 @@
-use crate::text::{Word, surroundings, words};
-use std::{
-    ops::Range,
-    time::{Duration, Instant},
-};
+use crate::text::{Word, in_turn, typed_at, widened, words};
+use std::{ops::Range, time::Duration};
 
 const MOST_LETTERS: usize = 4096;
 const LONGEST_TURN: Duration = Duration::from_millis(4);
@@ -151,24 +148,12 @@ impl FieldSpelling {
 
     fn check(&mut self, seen: Range<usize>, caret: Option<usize>, mut check: impl FnMut(&Word, &mut Vec<Range<usize>>)) {
         let Some(wanted) = self.pending.first_in(seen) else { return };
-        let mut range = surroundings(&self.letters, wanted);
-        if range.len() > MOST_LETTERS {
-            let cut = range.start + MOST_LETTERS;
-            range.end = surroundings(&self.letters, cut..cut).end;
-        }
+        let after = wanted.start;
+        let mut range = widened(&self.letters, wanted, MOST_LETTERS);
         let words = words(&self.letters, range.clone());
-        let typed = caret.and_then(|caret| words.iter().position(|word| word.range.start <= caret && caret <= word.range.end));
-        let (mut found, began) = (Vec::new(), Instant::now());
-        for (index, word) in words.iter().enumerate() {
-            if Some(index) == typed {
-                continue;
-            }
-            check(word, &mut found);
-            if began.elapsed() > self.longest_turn && word.range.end < range.end {
-                range.end = word.range.end;
-                break;
-            }
-        }
+        let typed = caret.and_then(|caret| typed_at(&words, caret));
+        let mut found = Vec::new();
+        range.end = in_turn(&words, typed, after, range.end, self.longest_turn, |word| check(word, &mut found));
         self.pending.remove(range.clone());
         if let Some(typed) = typed {
             self.skipped = Some(words[typed].range.clone());
@@ -266,7 +251,7 @@ mod tests {
     }
 
     fn wrong(words: &Dictionary, word: &Word, found: &mut Vec<Range<usize>>) {
-        word.misspellings(found, || words.uses_middle_dot(), |word| words.accepts(&String::from_utf16_lossy(&word.letters)));
+        word.misspellings(found, false, || words.uses_middle_dot(), |word| words.accepts(&String::from_utf16_lossy(&word.letters)));
     }
 
     fn all(words: &Dictionary, letters: &[u16]) -> Vec<Range<usize>> {

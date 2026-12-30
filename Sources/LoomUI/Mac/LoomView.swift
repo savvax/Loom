@@ -1604,12 +1604,8 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
                 pressedBy.views.insert(control.view)
                 followPress(control.view.layer, fallback: control.view.superview?.layer, pressedBy, spring: nil)
             }
-            let keyframeMask = control.followsAncestorMotion && e.kind == .media ? LoomKeyframeGeometry.detachMask(from: control.view.layer) : nil
             if e.kind == .media {
                 clipToAncestors(control, e, frame, in: presentationHost?.layer ?? container?.content, followsScroll: container != nil, unposed: followsTransforms)
-            }
-            if control.followsAncestorMotion, e.kind == .media, (e.renderObject as? LoomLayer)?.keyframes?.lists["maskRect"] != nil {
-                LoomKeyframeGeometry.syncMask(from: e, to: control.view, rootFlipped: isFlipped, detached: keyframeMask)
             }
             if e.kind == .media, mediaFollowsScroll, raisedView == nil, scrollRaisedViews.isEmpty, let container,
                control.view.superview === container.view.document {
@@ -2425,7 +2421,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
 
     private func hoverTargets(at p: CGPoint?) -> LoomHoverTargets {
         var found = LoomHoverTargets(.init(in: runtime, color: Self.buttonFeedback && Self.buttonHoverFallback || pointerCensus.contains(.hoverColor),
-                                           content: false, segments: !renderer.metalGlass.controls.isEmpty))
+                                           content: false, segments: false))
         guard let p, !found.isComplete else { return found }
         for (e, local) in hits(at: p) {
             found.take(e, at: local, hasFeedback: { $0.defaultHoverFeedback }, changesContent: { _ in false },

@@ -81,7 +81,7 @@ final class DocumentSections {
         content.runtime.set(name, LoomSectionsSpec.selecting(index, in: content.runtime.value(of: name)))
         update()
         content.send("section", [.int(index)])
-        loom_host_redraw()
+        loom_host_redraw(37)
     }
 
     func selectNext() -> Bool {

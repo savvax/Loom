@@ -294,9 +294,27 @@ impl Keyframes {
         !self.is_sampled && repeats_forever(self.options.repeat_count, 0.0)
     }
 
-    pub(super) fn matrix_frames(&self) -> Option<(&[Matrix], &Segments)> {
-        let track = self.matrices.as_deref()?;
-        Some((&track.frames, &track.segments))
+    pub(super) fn matrix_keys(&self) -> Option<&[f64]> {
+        Some(self.matrices.as_deref()?.segments.keys())
+    }
+
+    pub(super) fn plane_between(&self, from: usize, to: usize, fraction: f64, is_mirrored: bool) -> Option<Matrix> {
+        let Matrices { frames, offsets, .. } = self.matrices.as_deref()?;
+        let mut m = frames.get(from)?.interpolated(*frames.get(to)?, fraction).0;
+        for at in [2, 6, 8, 9, 11, 14] { m[at] = 0.; }
+        m[10] = 1.;
+        for (axis, values) in offsets.iter().enumerate() {
+            let Some(values) = values else { continue };
+            let by = values[from] + (values[to] - values[from]) * fraction;
+            let by = if axis == 0 && is_mirrored { -by } else { by };
+            for row in [0, 4, 12] { m[row + axis] += by * m[row + 3]; }
+        }
+        Some(Matrix(m))
+    }
+
+    pub(super) fn plane(&self, progress: f64, is_mirrored: bool) -> Option<Matrix> {
+        let part = self.matrices.as_deref()?.segments.sample(progress)?;
+        self.plane_between(part.from, part.to, part.fraction, is_mirrored)
     }
 
     pub(super) fn turns(&self) -> bool {
@@ -605,15 +623,14 @@ impl Keyframes {
             letters.copy(values, copies, fall.as_ref(), y.values.len(), &y.segments, theme);
         }
         let plain = matrices.as_ref().is_none_or(|track| {
-            track.offsets == [None, None] && track.segments.covers_all()
+            track.segments.covers_all()
                 && track.segments.keys().windows(2).enumerate().all(|(i, pair)| {
                     pair[0] < pair[1] && track.segments.curve(i).is_none_or(|[a,b,c,d]| a == b && c == d)
                 })
                 && numbers.iter().all(|n| n.channel == Channel::Opacity)
                 && track.frames.iter().all(|m| {
-                    let [a, b, c, d, e, f, g, h, i, j, k, l, _, _, z, w] = m.0;
-                    [c, g, i, j, l, z] == [0.; 6] && k == 1. && w == 1.
-                        && a * f - b * e > 0. && d.abs() < 1. && h.abs() < 1.
+                    let [a, b, _, d, e, f, _, h, _, _, _, _, _, _, _, w] = m.0;
+                    w == 1. && a * f - b * e > 0. && d.abs() < 1. && h.abs() < 1.
                 })
         }) && colors.is_empty() && !is_partial && !drives_control
             && rect_mask.as_ref().is_none_or(|mask| mask.can_play() && reveal.is_none())

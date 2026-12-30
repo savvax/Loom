@@ -66,14 +66,6 @@ fn types(l: &[Value<'_>]) -> Result<Vec<Type>> {
 impl Program {
     pub const VERSION: i64 = 1;
     pub fn from_value(v: &Value<'_>) -> Result<Self> {
-        Self::read_value(v, false, false)
-    }
-
-    pub fn from_typed_value(v: &Value<'_>, emitting: bool) -> Result<Self> {
-        Self::read_value(v, true, emitting)
-    }
-
-    fn read_value(v: &Value<'_>, typed: bool, emitting: bool) -> Result<Self> {
         let bad = "not a Loom shader program";
         let (Some(Self::VERSION), Some(Value::String(name)), Some(List(g)), Some(List(gv)), Some(List(fs))) =
             (v.field("v").and_then(Value::as_int), v.field("kind"), v.field("g"), v.field("gv"), v.field("f"))
@@ -81,7 +73,7 @@ impl Program {
             return Err(bad.into());
         };
         let kind = Kind::ALL.into_iter().find(|k| k.name() == *name).ok_or(bad)?;
-        let mut decoder = Decoder { nodes: 0, typed };
+        let mut decoder = Decoder { nodes: 0 };
         let globals = types(g)?;
         let mut global_values = Vec::new();
         for item in gv {
@@ -113,7 +105,7 @@ impl Program {
             })
         }
         let p = Self { kind, globals, global_values, functions };
-        p.check(emitting)?;
+        p.validate()?;
         Ok(p)
     }
 
@@ -208,7 +200,6 @@ fn block(body: &[Stmt]) -> Value<'static> {
 }
 
 struct Decoder {
-    typed: bool,
     nodes: usize,
 }
 impl Decoder {
@@ -278,7 +269,6 @@ impl Decoder {
         let l = v.list().filter(|_| depth <= limits::DEPTH * 4).ok_or(bad)?;
         let d = depth + 1;
         Ok(match l {
-            [Int(0), Double(x)] if self.typed && !x.is_finite() => Expr::Float(*x as f32),
             [Int(0), v] => Expr::Float(v.float()?),
             [Int(1), v] => Expr::Int(v.int32()?),
             [Int(2), v] => Expr::Uint(u32::try_from(v.int()?).map_err(|_| "bad shader integer")?),

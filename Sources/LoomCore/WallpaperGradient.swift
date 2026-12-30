@@ -38,10 +38,6 @@ public enum LoomWallpaperLayout {
         return size.x > 0 ? CGSize(width: size.x, height: size.y) : nil
     }
 
-    public static func tileRects(bounds: CGSize, image: CGSize, tiled: Bool) -> [CGRect] {
-        tileFrames(in: CGRect(origin: .zero, size: bounds), image: image, tiled: tiled, fromBottom: false)
-    }
-
     public static func tileFrames(in frame: CGRect, image: CGSize, tiled: Bool, fromBottom: Bool) -> [CGRect] {
         let rect = LoomControlRect(x: frame.minX, y: frame.minY, width: frame.width, height: frame.height)
         var tiles = [LoomControlRect](repeating: .init(), count: tiled ? 256 : 1)

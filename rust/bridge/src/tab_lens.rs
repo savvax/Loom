@@ -1,8 +1,8 @@
 use crate::{LoomBridgeAnswer, find, keep, scroll::ControlRect};
 use loom_glass::{
-    Rect, Size, frame_grid::FrameTimes,
+    Rect, frame_grid::FrameTimes,
     lens_motion::{self, LensSprings},
-    rect_ops, tab_lens::TabLens,
+    rect_ops,
 };
 use std::sync::Mutex;
 
@@ -160,61 +160,3 @@ pub(crate) fn sample(
     })
 }
 
-#[derive(Default)]
-#[repr(C)]
-pub(crate) struct Appearance {
-    progress: f64,
-    optics: f64,
-    height: f64,
-    opacity: f64,
-    magnification: f64,
-    drop: f64,
-    blur: f64,
-    shadow: f64,
-}
-
-pub(crate) fn appearance(height: f64, optics: f64, progress: f64) -> Appearance {
-    let lens = TabLens::new(Rect::default(), Size::new(0.0, height), optics, progress);
-    let (drop, blur, shadow) = lens.inner_shadow();
-    Appearance {
-        progress: lens.progress,
-        optics: lens.optics,
-        height: lens.full_height,
-        opacity: lens.icon_opacity(),
-        magnification: lens.magnification(),
-        drop,
-        blur,
-        shadow,
-    }
-}
-
-#[derive(Clone, Copy, Default)]
-#[repr(C)]
-pub(crate) struct Pixels {
-    x: isize,
-    y: isize,
-    width: isize,
-    height: isize,
-}
-
-impl From<[i64; 4]> for Pixels {
-    fn from([x, y, width, height]: [i64; 4]) -> Self {
-        Self { x: x as isize, y: y as isize, width: width as isize, height: height as isize }
-    }
-}
-
-pub(crate) fn pixels(input: ControlRect, scale: f64) -> Pixels {
-    TabLens::whole_pixels(rect(input), scale).into()
-}
-
-pub(crate) fn edges(input: ControlRect, scale: f64, area: Pixels, out: &mut [Pixels]) -> usize {
-    let lens = TabLens::new(rect(input), Size::default(), 0.0, 0.0);
-    let origin = [area.x as i64, area.y as i64];
-    let size = [area.width as i64, area.height as i64];
-    let mut count = 0;
-    for (dst, edge) in out.iter_mut().zip(lens.missed_edges(scale, origin, size)) {
-        *dst = edge.into();
-        count += 1;
-    }
-    count
-}

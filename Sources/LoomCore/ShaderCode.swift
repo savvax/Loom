@@ -42,7 +42,7 @@ public enum LoomShaderCode {
     public static let maxAppInstances = 16384
 
     public static func program(_ info: LoomShaderInfo) -> LoomShaderProgram? {
-        guard loom_shader_valid_name(info.name, info.name.utf8.count), let value = info.program, let program = try? LoomShaderProgram(value: value), program.kind.rawValue == info.kind else { return nil }
+        guard let value = info.program, let program = try? LoomShaderProgram(value: value, name: info.name), program.kind.rawValue == info.kind else { return nil }
         return program
     }
 

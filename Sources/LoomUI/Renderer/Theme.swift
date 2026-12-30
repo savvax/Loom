@@ -34,11 +34,6 @@ public struct Ink: Hashable {
 
     func mixed(_ o: Ink, _ t: Double) -> Ink { Ink(r + (o.r - r) * t, g + (o.g - g) * t, b + (o.b - b) * t, a + (o.a - a) * t) }
 
-    var hsb: (h: Double, s: Double, b: Double) {
-        let c = LoomHSBColor(red: r, green: g, blue: b)
-        return (c.hue, c.saturation, c.brightness)
-    }
-
     public init(h: Double, s: Double, v: Double, a: Double) {
         let c = LoomHSBColor(hue: h, saturation: s, brightness: v).rgb
         self.init(c.red, c.green, c.blue, a)

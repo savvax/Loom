@@ -6,7 +6,7 @@ import XCTest
 @testable import WindowsClipboard
 
 final class InteropTests: XCTestCase {
-    private let board: PlatformPasteboard = WindowsPlatform(NativeOwner()).pasteboard
+    private let board: PlatformPasteboard = WindowsPlatform(ClipboardTransport()).pasteboard
 
     func testSystemClipboard() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["LOOM_CLIPBOARD_SMOKE"] == "1")
@@ -32,6 +32,36 @@ final class InteropTests: XCTestCase {
         board.clearContents()
         XCTAssertTrue(board.types.isEmpty)
         XCTAssertNil(board.string(forType: .string))
+        XCTAssertTrue(board.setString("https://example.org/", forType: .url))
+        XCTAssertEqual(board.string(forType: .string), "https://example.org/")
+        XCTAssertFalse(WindowsPlatform.copy("bad\0value"))
+        XCTAssertEqual(board.string(forType: .string), "https://example.org/")
+    }
+
+    func testACancelledTaskLeavesTheClipboardAsItIs() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["LOOM_CLIPBOARD_SMOKE"] == "1")
+        let window = try XCTUnwrap(CreateWindowExW(0, Array("STATIC".utf16) + [0], nil, 0, 0, 0, 0, 0, HWND(bitPattern: -3), nil, nil, nil))
+        defer { DestroyWindow(window) }
+        XCTAssertTrue(board.copy("live"))
+        let board = board, count = board.changeCount
+        let calls: [() -> Bool] = [{ board.copy("cancelled") }, { board.string(forType: .string) != nil }, { WindowsPlatform.copy("cancelled") }]
+        for call in calls {
+            let ended = DispatchSemaphore(value: 0)
+            XCTAssertTrue(OpenClipboard(window))
+            let task = Task.detached {
+                XCTAssertFalse(call())
+                ended.signal()
+            }
+            Thread.sleep(forTimeInterval: 0.03)
+            task.cancel()
+            Thread.sleep(forTimeInterval: 0.02)
+            XCTAssertTrue(CloseClipboard())
+            ended.wait()
+        }
+        XCTAssertEqual(board.changeCount, count)
+        XCTAssertEqual(board.string(forType: .string), "live")
+        XCTAssertTrue(WindowsPlatform.copy("next"))
+        XCTAssertEqual(board.string(forType: .string), "next")
     }
 
     func testNativeHandlesAndBytes() throws {

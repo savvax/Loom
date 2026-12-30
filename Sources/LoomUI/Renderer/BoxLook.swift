@@ -69,12 +69,8 @@ final class BoxLook {
 
     init?(_ e: Element, _ ink: Ink?, _ shadow: BoxShadow?, _ palette: Palette) {
         let s = e.style
-        #if LOOM_ANDROID_DEMO
-        guard s.gradient.isNull else { return nil }
-        #else
         let type = s.gradient.fields?["type"]?.text
         guard type != "wallpaper", type != "shimmer", s.gradient.fields?["space"] == nil else { return nil }
-        #endif
         self.ink = ink
         self.shadow = shadow
         edge = BoxEdge(e)

@@ -4,8 +4,6 @@ import LoomCore
 import LoomGeometry
 import LoomNavigation
 
-public typealias LoomAccessibilitySubrole = LoomNavigation.LoomAccessibilitySubrole
-
 public enum LoomRedrawMarks {
     public static var show: (Bool) -> Void = { _ in }
     static let shownAtStart = ProcessInfo.processInfo.environment["LOOM_GPUI_DAMAGE"] == "1"

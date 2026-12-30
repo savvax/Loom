@@ -143,12 +143,6 @@ public final class PointerLock {
         let elapsed = time - start
         return LoomCaptureHintPlan.isVisible(after: elapsed) ? (hint, elapsed) : nil
     }
-
-    static func paintHint(on screen: Screen, _ canvas: Canvas, at time: Double) -> Double? {
-        guard let (hint, elapsed) = shownHint(on: screen, at: time), LoomCaptureHintPlan.canShow(text: hint, width: screen.size.width) else { return nil }
-        screen.painter.paint(hint: hint, opacity: LoomCaptureHintPlan.opacity(after: elapsed), in: screen.size, on: canvas)
-        return LoomCaptureHintPlan.nextFrameDelay(after: elapsed)
-    }
 }
 
 extension Screen {
@@ -174,16 +168,5 @@ extension Screen {
         painter.followsPointer = true
         runtime.perform(action: action, on: e, arguments: arguments)
         loom_host_redraw()
-    }
-}
-
-extension Painter {
-    func paint(hint text: String, opacity: Double, in size: CGSize, on canvas: Canvas) {
-        var face = palette.face(.init())
-        (face.size, face.weight) = (12, 500)
-        let block = type.block(Typesetter.Key(spans: [Span(text: text, face: face, ink: palette.ink(.token("background"), "background"))], width: Double(max(40, size.width - 40)), limit: 1))
-        let plan = LoomCaptureHintPlan(text: block.size, width: size.width, top: 0), canvas = canvas.opaque(opacity)
-        canvas.fill(plan.frame, Radii(Double(plan.frame.height / 2)), palette.ink(.token("text"), "text").opaque(0.86))
-        canvas.text(block, x: Double(plan.frame.minX + plan.label.minX), y: Double(plan.frame.minY + plan.label.minY), width: Double(plan.label.width), align: .start)
     }
 }

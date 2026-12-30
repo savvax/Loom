@@ -1,4 +1,5 @@
-use super::line_fit::Shaped;
+use super::line_fit::{Shaped, resolve_tabs};
+use super::line_metrics::{measure, settle};
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -125,6 +126,42 @@ pub fn place(cs: &[Shaped], rtl: bool, levels: &[isize], order: &[usize], start:
     Some(kept)
 }
 
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Laid {
+    pub width: f64,
+    pub trailing: f64,
+    pub kept: isize,
+    pub contains_rtl: bool,
+    pub starts_rtl: bool,
+    pub ordered: bool,
+}
+
+pub fn lay(cs: &[Shaped], rtl: bool, levels: &mut [isize], moved: &mut [Shaped], placed: &mut [Placed]) -> Option<Laid> {
+    if [levels.len(), moved.len(), placed.len()].iter().any(|&length| length != 0 && length != cs.len()) {
+        return None;
+    }
+    let cs = if moved.is_empty() {
+        cs
+    } else {
+        resolve_tabs(moved, rtl);
+        &*moved
+    };
+    let ordered = !levels.is_empty() && settle(cs, rtl, levels);
+    let levels = if ordered { &*levels } else { &[] };
+    let mut order = vec![0; levels.len()];
+    let metrics = measure(cs, rtl, levels, &mut order)?;
+    let kept = if placed.is_empty() { 0 } else { place(cs, rtl, levels, &order, metrics.start, placed)? as isize };
+    Some(Laid {
+        width: metrics.width,
+        trailing: metrics.trailing,
+        kept,
+        contains_rtl: metrics.contains_rtl,
+        starts_rtl: metrics.starts_rtl,
+        ordered,
+    })
+}
+
 pub fn caret(gs: &[Placed], count: usize, location: isize, length: isize, index: isize) -> Caret {
     let at = |i: usize| gs.get(i).filter(|_| i < count).and_then(|g| gs.get(usize::try_from(g.logical).ok()?)).copied();
     let both = |edge| Caret { primary: edge, secondary: edge };
@@ -208,7 +245,6 @@ pub fn row_of(rows: &[Row], index: isize, length: isize) -> Option<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::text::line_metrics::measure;
 
     fn cluster(location: isize, length: isize, advance: f64) -> Shaped {
         Shaped { location, length, advance, ..Default::default() }
@@ -364,6 +400,39 @@ mod tests {
         assert_eq!(caret(&gs, count, 40, 2, 40), Caret::default());
         assert_eq!(character(&gs, 9., -1), 42);
         assert_eq!(extent(&gs, 41, 1), Extent { min: 4., max: 10., found: true });
+    }
+
+    #[test]
+    fn only_a_line_of_mixed_directions_is_ordered_to_measure_it() {
+        let cases: [(&str, bool, &[isize], bool); 5] = [
+            ("plain words, 12 ", false, &[], false),
+            ("\u{05D0}\u{05D1} \u{05D2}. ", true, &[1, 1, 1, 1, 1, 1], false),
+            ("one \u{05D0}", false, &[0, 0, 0, 0, 1], true),
+            ("\u{05D0} 12", true, &[1, 1, 2, 2], true),
+            ("\u{05D0} one", true, &[1, 1, 2, 2, 2], true),
+        ];
+        for (text, rtl, levels, ordered) in cases {
+            let cs: Vec<_> = text.chars().enumerate()
+                .map(|(i, ch)| Shaped { whitespace: ch.is_whitespace() as u8, ..cluster(i as isize, 1, 10.) })
+                .collect();
+            let (mut line, mut placed) = (cs.clone(), vec![Placed::default(); cs.len()]);
+            let drawn = lay(&cs, rtl, &mut levels.to_vec(), &mut line, &mut placed).unwrap();
+            let measured = lay(&cs, rtl, &mut levels.to_vec(), &mut [], &mut []).unwrap();
+            assert_eq!((drawn.ordered, measured.ordered), (ordered, ordered), "{text}");
+            assert_eq!(Laid { kept: 0, ..drawn }, measured, "{text}");
+            assert_eq!(drawn.kept, cs.len() as isize, "{text}");
+        }
+    }
+
+    #[test]
+    fn a_laid_line_moves_the_tabs_of_its_copy_to_their_stops() {
+        let cs = [cluster(0, 1, 15.), Shaped { tab: 1, whitespace: 1, ..cluster(1, 1, 0.) }, cluster(2, 1, 15.)];
+        let (mut moved, mut placed) = (cs, [Placed::default(); 3]);
+        let drawn = lay(&cs, false, &mut [], &mut moved, &mut placed).unwrap();
+        assert_eq!((drawn.width, moved[1].advance, placed[2].x), (43., 13., 28.));
+        let measured = lay(&cs, false, &mut [], &mut cs.clone(), &mut []).unwrap();
+        assert_eq!((measured.width, measured.kept, cs[1].advance), (43., 0, 0.));
+        assert_eq!(lay(&cs, false, &mut [0], &mut [], &mut []), None);
     }
 
     #[test]

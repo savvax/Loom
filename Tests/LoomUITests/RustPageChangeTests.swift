@@ -2520,6 +2520,20 @@ final class RustPageChangeTests: XCTestCase {
         XCTAssertEqual(choose.handler?(), false); XCTAssertEqual(view.runtime.value(of: "count"), .int(1))
     }
 
+    func testSpokenRightsExpireWhenThePageMovesOn() throws {
+        let (view, _) = try makeHostedView("state count = 0\nVStack(spacing: 0) { Text(\"\\(count)\"); Rect().frame(width: 100, height: 40).accessibilityLabel(\"Add\").onTap { count += 1 } }", state: [:], size: CGSize(width: 100, height: 120))
+        func add() throws -> LoomAccessibilityElement {
+            view.updateNow(); flush(view); XCTAssertEqual(view.rustPage?.isLive, true)
+            return try XCTUnwrap((view.accessibilityChildren() as? [LoomAccessibilityElement])?.first { $0.accessibilityLabel() == "Add" })
+        }
+        let press = #selector(NSAccessibilityElement.accessibilityPerformPress), held = try add()
+        XCTAssertTrue(held.isAccessibilitySelectorAllowed(press))
+        view.runtime.set("count", .int(5)); view.updateNow(); flush(view)
+        XCTAssertFalse(held.isAccessibilitySelectorAllowed(press))
+        XCTAssertFalse(held.accessibilityPerformPress()); XCTAssertEqual(view.runtime.value(of: "count"), .int(5))
+        XCTAssertTrue(try add().isAccessibilitySelectorAllowed(press))
+    }
+
     func testDeferredSwiftLayoutSupportsClickAccessibilityAndText() throws {
         let items = Value.list((0 ..< 120).map { .record(["id": .int($0), "body": .string("row \($0) " + String(repeating: "word ", count: 1 + ($0 % 5) * 6))]) })
         func labels(_ items: [Any]) -> [String] { items.flatMap { ($0 as? NSAccessibilityElement).map { [$0.accessibilityLabel(), $0.accessibilityValue() as? String].compactMap { $0 } + labels($0.accessibilityChildren() ?? []) } ?? [] } }

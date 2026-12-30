@@ -44,7 +44,7 @@ public extension LoomView {
         surface.wakeForReading()
         guard element.moveScroll(by: dx) else { return }
         needsLayout = true
-        LoomHostMotion.requestFrame(in: window)
+        LoomHostMotion.requestFrame(in: window, reason: 75)
     }
 
     func contentOffset(of id: String, in scroll: Element) -> CGFloat? {
@@ -133,7 +133,7 @@ struct LoomBackingTarget {
         guard let element, let view, let surface, !hidden || surface === view.surface,
               view.backingHides.change(element, on: surface, hidden: hidden) else { return }
         surface.conceal(element, hidden)
-        LoomHostMotion.requestFrame(in: view.window)
+        LoomHostMotion.requestFrame(in: view.window, reason: 75)
     }
 }
 

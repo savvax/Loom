@@ -241,7 +241,12 @@ mod tests {
 
     fn has_tint(shape: &host::Shape) -> bool {
         let host::Shape::Glass(g) = shape else { panic!("expected glass") };
-        g.effect.steps.iter().any(|s| matches!(s, EffectStep::Draw { fragment: "tint_frag" | "glass_tint_rim_frag", .. }))
+        g.effect.steps.iter().any(|s| match s {
+            EffectStep::Draw { fragment: "tint_frag", .. } => true,
+            EffectStep::Draw { fragment: "glass_rim_frag", bindings, .. } =>
+                matches!(bindings.last(), Some(EffectBinding::Uniform(v)) if v[25..28] != [0.; 3]),
+            _ => false,
+        })
     }
 
     fn glass_x(built: &host::Scene) -> f32 {

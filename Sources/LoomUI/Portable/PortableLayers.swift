@@ -492,7 +492,7 @@ open class SimpleLayer: LoomHostLayer {
     }
 
     func redraw() {
-        if isInHierarchy { LoomHostMotion.requestFrame(in: movesIn) } else { masked?.redraw() }
+        if isInHierarchy { LoomHostMotion.requestFrame(in: movesIn, reason: 73) } else { masked?.redraw() }
     }
 
     private func playRuns(depth: Int = 0) {

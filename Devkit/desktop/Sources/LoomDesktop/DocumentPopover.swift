@@ -140,7 +140,7 @@ final class DocumentPopover: OpenedDocument {
         let stays = pointer.held || Desktop.window(of: screen).documents?.showsMenu == true || pointer.point.map {
             frame.insetBy(dx: -Self.reach, dy: -Self.reach).contains($0) || control?.contains($0) == true
         } == true
-        if !stays, leftAt == nil { loom_host_redraw() }
+        if !stays, leftAt == nil { loom_host_redraw(33) }
         leftAt = stays ? nil : leftAt ?? .infinity
     }
 
@@ -148,7 +148,7 @@ final class DocumentPopover: OpenedDocument {
         guard let left = leftAt.map({ min($0, time) }) else { return false }
         leftAt = left
         let rest = Self.patience - (time - left)
-        if rest > 0 { loom_host_wake(rest) }
+        if rest > 0 { loom_host_wake(rest, 101) }
         return rest <= 0
     }
 
@@ -159,7 +159,7 @@ final class DocumentPopover: OpenedDocument {
             control = visible
             let before = frame
             place(in: size)
-            if frame != before { loom_host_redraw() }
+            if frame != before { loom_host_redraw(33) }
         }
         if tracksPointer { trackLeave() }
         return true

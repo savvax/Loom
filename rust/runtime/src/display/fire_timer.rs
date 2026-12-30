@@ -8,8 +8,8 @@ use crate::{
     values::{Result, Values},
 };
 use loom_motion::{
-    FireTimer, FireTimerBlend, FireTimerGeometry, FireTimerSparksSimulation, PaceInput, Point,
-    Size, fire_angle, fire_delay, fire_share, spark_diameter, sparks,
+    FireTimer, FireTimerBlend, FireTimerEvents, FireTimerGeometry, FireTimerSparksSimulation,
+    PaceInput, Point, Size, Spark, fire_angle, fire_delay, fire_share, spark_diameter,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -19,8 +19,57 @@ pub(crate) struct TimerEvent {
     pub event: &'static str,
 }
 
+pub trait Marks {
+    fn circle(&mut self, frame: Frame, color: Rgba);
+    fn arc(&mut self, ring: Frame, radius: f64, from: f64, to: f64, width: f64, color: Rgba);
+    fn events(&mut self, events: FireTimerEvents);
+    fn again(&mut self, seconds: f64);
+    fn due(&mut self, seconds: f64);
+}
+
+struct PageMarks<'a, 'scene> {
+    pen: &'a mut Pen<'scene>,
+    instance: u32,
+    id: InstanceId,
+}
+
+impl Marks for PageMarks<'_, '_> {
+    fn circle(&mut self, frame: Frame, color: Rgba) {
+        self.pen.put(Step::Fill {
+            shell: Shell {
+                frame,
+                radii: [frame.width / 2.; 4],
+                smooth: false,
+            },
+            color,
+        });
+    }
+
+    fn arc(&mut self, ring: Frame, radius: f64, from: f64, to: f64, width: f64, color: Rgba) {
+        let arc = self.pen.trace(|tracer| arc_path(ring, radius, from, to, tracer));
+        self.pen.round_stroke(ring, arc, width, color);
+    }
+
+    fn events(&mut self, events: FireTimerEvents) {
+        let (instance, id) = (self.instance, self.id);
+        for (sent, event) in [(events.half, "half"), (events.timeout, "timeout")] {
+            if sent {
+                self.pen.into.timer_events.push(TimerEvent { instance, id, event });
+            }
+        }
+    }
+
+    fn again(&mut self, seconds: f64) {
+        self.pen.again(seconds);
+    }
+
+    fn due(&mut self, seconds: f64) {
+        self.pen.again(seconds);
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
-pub(super) struct Timer {
+pub struct Timer {
     deadline: f64,
     timeout: f64,
     paused: bool,
@@ -45,7 +94,7 @@ impl ParticleRandom {
 }
 
 #[derive(Default)]
-pub(super) struct Motion {
+pub struct Motion {
     state: FireTimer,
     overlay: Option<FireTimerSparksSimulation>,
     startup_spark_time: Option<f64>,
@@ -66,7 +115,6 @@ impl Timer {
                 .map_or(Value::Null, |p| p.value)
         };
         let has_change = props.iter().any(|p| p.key == 36 && p.action.is_some());
-        let number = |key| values.double(get(key)).filter(|x| x.is_finite());
         let mut colors = Vec::new();
         if let Value::List(range) = get(65) {
             let fields = Fields {
@@ -82,20 +130,43 @@ impl Timer {
                 }
             }
         }
-        Ok(Self {
-            deadline: values.double(get(30)).filter(|x| !x.is_nan()).unwrap_or_default(),
-            timeout: number(32).unwrap_or_default(),
-            paused: values.truth(get(168))?,
-            markers: values.truth(get(66))?,
+        Ok(Self::new(
+            values.double(get(30)).unwrap_or_default(),
+            values.double(get(32)).unwrap_or_default(),
+            values.truth(get(168))?,
+            values.truth(get(66))?,
             has_change,
-            width: line_width(values.double(get(119))),
-            disc: disc(number(124).unwrap_or_default()),
+            values.double(get(119)),
+            values.double(get(124)).unwrap_or_default(),
             colors,
-        })
+        ))
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub fn draw(
+    pub fn new(
+        deadline: f64,
+        timeout: f64,
+        paused: bool,
+        markers: bool,
+        has_change: bool,
+        width: Option<f64>,
+        inset: f64,
+        colors: Vec<Rgba>,
+    ) -> Self {
+        Self {
+            deadline: if deadline.is_nan() { 0. } else { deadline },
+            timeout: if timeout.is_finite() { timeout } else { 0. },
+            paused,
+            markers,
+            has_change,
+            width: line_width(width),
+            disc: disc(inset),
+            colors,
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn draw(
         &self,
         motion: &mut Motion,
         instance: u32,
@@ -108,15 +179,25 @@ impl Timer {
         fallback: Rgba,
         pen: &mut Pen<'_>,
     ) {
+        let marks = &mut PageMarks { pen, instance, id };
+        self.mark(motion, trusted, frame, now, wall, grid.density(), fallback, marks);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn mark(
+        &self,
+        motion: &mut Motion,
+        trusted: bool,
+        frame: Frame,
+        now: f64,
+        wall: f64,
+        density: f64,
+        fallback: Rgba,
+        marks: &mut impl Marks,
+    ) {
         let state = motion.sample(self, wall);
         if self.has_change {
-            let events = motion.events(wall);
-            if events.half {
-                pen.into.timer_events.push(TimerEvent { instance, id, event: "half" });
-            }
-            if events.timeout {
-                pen.into.timer_events.push(TimerEvent { instance, id, event: "timeout" });
-            }
+            marks.events(motion.events(wall));
         }
         let blend = if self.colors.is_empty() {
             FireTimerBlend::new(vec![Some(fallback)])
@@ -128,7 +209,7 @@ impl Timer {
             .or_else(|| self.colors.first().copied())
             .unwrap_or(fallback);
         if self.disc > 0. {
-            circle(disc_frame(frame, self.disc), color, pen);
+            marks.circle(disc_frame(frame, self.disc), color);
         }
         let Some((geometry, ring)) = ring_box(frame, self.width, state.is_timed()) else {
             motion.stop_overlay();
@@ -138,44 +219,42 @@ impl Timer {
         let share = fire_share(left, self.timeout);
         if share > 0. {
             let (from, to) = (fire_angle(share), 1.5 * std::f64::consts::PI);
-            let arc = pen.trace(|tracer| arc_path(ring, geometry.radius, from, to, tracer));
-            pen.round_stroke(ring, arc, self.width, color);
+            marks.arc(ring, geometry.radius, from, to, self.width, color);
         }
         let d = spark_diameter(self.width);
-        let draw_spark = |position: Point, opacity: f64, pen: &mut Pen<'_>| {
+        let spark_at = |position: Point, opacity: f64| {
             let mut ink = color;
             ink[3] *= opacity;
-            circle(
-                Frame {
-                    x: ring.x + position.x - d / 2.,
-                    y: ring.y + position.y - d / 2.,
-                    width: d,
-                    height: d,
-                },
-                ink,
-                pen,
-            );
+            let frame = Frame {
+                x: ring.x + position.x - d / 2.,
+                y: ring.y + position.y - d / 2.,
+                width: d,
+                height: d,
+            };
+            (frame, ink)
         };
         if self.markers && trusted && state.is_counting() && left > 0. {
             let spark_time = motion.advance(&geometry, share, now);
             if let Some(overlay) = &motion.overlay {
                 for particle in &overlay.particles {
-                    draw_spark(particle.position, particle.opacity(spark_time), pen);
+                    let (frame, ink) = spark_at(particle.position, particle.opacity(spark_time));
+                    marks.circle(frame, ink);
                 }
             }
             if share < 0.99 {
-                pen.again(FRAME);
+                marks.again(FRAME);
             }
         } else {
             motion.stop_overlay();
             if state.is_counting() {
-                let mut particles = Vec::new();
-                sparks(&geometry, self.timeout, left, &mut particles);
-                for spark in &particles {
-                    draw_spark(spark.position, spark.opacity, pen);
-                }
-                if !self.paused && !particles.is_empty() {
-                    pen.again(FRAME);
+                let mut flying = false;
+                Spark::emit(&geometry, self.timeout, left, |spark| {
+                    let (frame, ink) = spark_at(spark.position, spark.opacity);
+                    marks.circle(frame, ink);
+                    flying = true;
+                });
+                if !self.paused && flying {
+                    marks.again(FRAME);
                 }
             }
         }
@@ -185,28 +264,35 @@ impl Timer {
                 remaining: left,
                 timeout: self.timeout,
                 radius: geometry.radius,
-                scale: grid.density(),
+                scale: density,
                 wall,
                 color_count: blend.count(),
                 per_second_step: blend.redraw_step(),
             })
         {
-            pen.again(delay);
+            marks.again(delay);
         }
         if self.has_change && let Some(due) = motion.due(wall) {
-            pen.again((due - wall).max(0.));
+            marks.due((due - wall).max(0.));
         }
     }
 }
 
 impl Motion {
+    pub fn seeded(seed: u64) -> Self {
+        Self {
+            random: ParticleRandom(seed),
+            ..Self::default()
+        }
+    }
+
     pub fn sample(&mut self, timer: &Timer, wall: f64) -> FireTimer {
         self.state
             .set(timer.deadline, timer.timeout, timer.paused, false, wall);
         self.state
     }
 
-    fn events(&mut self, wall: f64) -> loom_motion::FireTimerEvents {
+    fn events(&mut self, wall: f64) -> FireTimerEvents {
         self.state.events(wall, true)
     }
 
@@ -232,17 +318,6 @@ impl Motion {
         self.overlay = None;
         self.startup_spark_time = None;
     }
-}
-
-fn circle(frame: Frame, color: Rgba, pen: &mut Pen<'_>) {
-    pen.put(Step::Fill {
-        shell: Shell {
-            frame,
-            radii: [frame.width / 2.; 4],
-            smooth: false,
-        },
-        color,
-    });
 }
 
 pub(super) fn wall() -> f64 {
@@ -481,5 +556,193 @@ mod tests {
             timer.draw(&mut motion, 3, InstanceId(9), true, frame, 9., 114.0, Grid::default(), [1., 1., 1., 1.], &mut pen);
         }
         assert!(scene5.timer_events.is_empty());
+    }
+
+    fn square() -> Frame {
+        Frame { width: 50., height: 50., ..Frame::default() }
+    }
+
+    fn opened(deadline: f64, timeout: f64, sparks_while_paused: bool) -> Timer {
+        Timer {
+            deadline,
+            timeout,
+            paused: false,
+            markers: sparks_while_paused,
+            has_change: true,
+            width: 2.,
+            disc: 0.,
+            colors: vec![],
+        }
+    }
+
+    fn shown(timer: &Timer, motion: &mut Motion, wall: f64, events: &mut Vec<&'static str>) -> super::super::Scene {
+        let mut scene = super::super::Scene::default();
+        let mut pen = scene.pen(0, 1);
+        let grid = Grid { factor: 1., backing: 2. };
+        timer.draw(motion, 1, InstanceId(7), true, square(), wall - 1000., wall, grid, [0., 0., 1., 1.], &mut pen);
+        events.extend(scene.timer_events.iter().map(|e| e.event));
+        scene
+    }
+
+    fn fill_colors(scene: &super::super::Scene) -> Vec<Rgba> {
+        scene
+            .commands
+            .iter()
+            .filter_map(|c| match c.step {
+                Step::Fill { color, .. } => Some(color),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn testFireTimerWakesThroughPauseResumeAndTimeout() {
+        for sparks_while_paused in [true, false] {
+            let mut timer = opened(1020., 20., sparks_while_paused);
+            let (mut motion, mut events) = (Motion::default(), Vec::new());
+
+            let first = shown(&timer, &mut motion, 1000., &mut events);
+            assert!((first.wake.unwrap() - 0.2).abs() < 0.000001);
+
+            let burning = shown(&timer, &mut motion, 1002., &mut events);
+            assert_eq!(burning.wake, Some(FRAME));
+            timer.paused = true;
+            shown(&timer, &mut motion, 1002., &mut events);
+            let had_paused_particles = motion.overlay.is_some();
+            let held = shown(&timer, &mut motion, 1002.125, &mut events);
+            assert_eq!(motion.state.remaining(1002.125), 18.);
+            assert!(events.is_empty());
+            if sparks_while_paused {
+                assert!(had_paused_particles);
+                assert!(motion.overlay.as_ref().unwrap().particles.iter().any(|p| p.birth == 2.125));
+                assert_eq!(held.wake, Some(FRAME));
+            } else {
+                assert!(motion.overlay.is_none());
+                assert_eq!(held.wake, Some(7.875));
+            }
+
+            timer.paused = false;
+            let resumed = shown(&timer, &mut motion, 1004., &mut events);
+            assert_eq!(motion.state.remaining(1004.), 18.);
+            assert_eq!(resumed.wake, Some(FRAME));
+            shown(&timer, &mut motion, 1010., &mut events);
+            assert_eq!(motion.state.remaining(1010.), 12.);
+            assert_eq!(events, ["half"]);
+            let last = shown(&timer, &mut motion, 1021.5, &mut events);
+            assert_eq!(motion.state.remaining(1021.5), 0.5);
+            assert_eq!(last.wake, Some(FRAME));
+            assert_eq!(events, ["half"]);
+
+            for wall in [1022., 1023.] {
+                let over = shown(&timer, &mut motion, wall, &mut events);
+                assert_eq!(motion.state.remaining(wall), 0.);
+                assert_eq!(events, ["half", "timeout"]);
+                assert!(motion.overlay.is_none());
+                assert_eq!(over.wake, None);
+            }
+        }
+    }
+
+    #[test]
+    fn testLeavingTimerDoesNotConsumeEvents() {
+        let mut timer = opened(1020., 20., true);
+        let (mut motion, mut events) = (Motion::default(), Vec::new());
+        shown(&timer, &mut motion, 1000., &mut events);
+        assert!(motion.overlay.is_some());
+
+        timer.has_change = false;
+        let leaving = shown(&timer, &mut motion, 1020., &mut events);
+        assert!(motion.overlay.is_none());
+        assert!(events.is_empty());
+        assert_ne!(leaving.wake, Some(0.));
+        let mut pending = motion.state;
+        assert_eq!(pending.events(1020., true), FireTimerEvents { half: true, timeout: true });
+    }
+
+    #[test]
+    fn testSendsHalfAndTimeoutOnce() {
+        let mut timer = opened(1010., 20., false);
+        let (mut motion, mut events) = (Motion::default(), Vec::new());
+        shown(&timer, &mut motion, 1000., &mut events);
+        assert_eq!(motion.state.remaining(1000.), 10.);
+        assert_eq!(events, ["half"]);
+        shown(&timer, &mut motion, 1005., &mut events);
+        assert_eq!(events, ["half"]);
+        shown(&timer, &mut motion, 1010., &mut events);
+        shown(&timer, &mut motion, 1011., &mut events);
+        assert_eq!(events, ["half", "timeout"]);
+        timer.deadline = 1030.;
+        shown(&timer, &mut motion, 1012., &mut events);
+        assert_eq!(motion.state.remaining(1012.), 18.);
+        assert_eq!(events, ["half", "timeout"]);
+        shown(&timer, &mut motion, 1020., &mut events);
+        assert_eq!(events, ["half", "timeout", "half"]);
+    }
+
+    #[test]
+    fn testVeryLongTimersAreDrawn() {
+        for (deadline, timeout) in [(1010., 1e30), (1e30, 1e30), (1e30, 20.), (1010., 0.000000001)] {
+            for (colors, sparks) in [(vec![], false), (vec![[0., 0., 0., 1.], [1., 1., 1., 1.]], true)] {
+                let timer = Timer { colors, ..opened(deadline, timeout, sparks) };
+                let (mut motion, mut events) = (Motion::default(), Vec::new());
+                shown(&timer, &mut motion, 1000., &mut events);
+                let scene = shown(&timer, &mut motion, 1001., &mut events);
+                assert!(motion.state.is_counting(), "{deadline} {timeout}");
+                assert!(scene.wake.is_none_or(|w| w.is_finite() && w >= 0.), "{deadline} {timeout}");
+                assert!(scene.commands.iter().all(|c| match c.step {
+                    Step::Fill { shell, color } =>
+                        shell.frame.x.is_finite() && shell.frame.y.is_finite() && color.iter().all(|c| c.is_finite()),
+                    _ => true,
+                }));
+            }
+        }
+    }
+
+    #[test]
+    fn testPauseHoldsTheRing() {
+        let mut timer = opened(1010., 20., false);
+        let (mut motion, mut events) = (Motion::default(), Vec::new());
+        shown(&timer, &mut motion, 1000., &mut events);
+        timer.paused = true;
+        shown(&timer, &mut motion, 1002., &mut events);
+        shown(&timer, &mut motion, 1015., &mut events);
+        assert_eq!(motion.state.remaining(1015.), 8.);
+        assert_eq!(events, ["half"]);
+        timer.paused = false;
+        shown(&timer, &mut motion, 1016., &mut events);
+        assert_eq!(motion.state.remaining(1018.), 6.);
+    }
+
+    #[test]
+    fn testColorsBlendOverThePeriod() {
+        let timer = Timer { disc: 36., colors: vec![[0., 0., 0., 1.], [1., 1., 1., 1.]], ..opened(1010., 20., false) };
+        let (mut motion, mut events) = (Motion::default(), Vec::new());
+        let middle = shown(&timer, &mut motion, 1000., &mut events);
+        assert_eq!(fill_colors(&middle)[0], [0.5, 0.5, 0.5, 1.]);
+        let end = shown(&timer, &mut motion, 1010., &mut events);
+        assert_eq!(fill_colors(&end)[0], [1., 1., 1., 1.]);
+        let plain = Timer { disc: 36., ..opened(1010., 20., false) };
+        let only = shown(&plain, &mut Motion::default(), 1000., &mut events);
+        assert_eq!(fill_colors(&only)[0], [0., 0., 1., 1.]);
+    }
+
+    #[test]
+    fn testSparksKeepComingWhilePausedOnlyWhenAsked() {
+        let mut timer = opened(1010., 20., true);
+        let (mut motion, mut events) = (Motion::default(), Vec::new());
+        shown(&timer, &mut motion, 1000., &mut events);
+        timer.paused = true;
+        for step in 1..=30 {
+            shown(&timer, &mut motion, 1000. + f64::from(step) / 60., &mut events);
+        }
+        assert!(motion.overlay.as_ref().unwrap().particles.len() > 10);
+        let mut plain = Motion::default();
+        shown(&opened(1010., 20., false), &mut plain, 1000., &mut events);
+        assert!(plain.overlay.is_none());
+        shown(&timer, &mut motion, 1040., &mut events);
+        timer.paused = false;
+        shown(&timer, &mut motion, 1041., &mut events);
+        shown(&timer, &mut motion, 1060., &mut events);
+        assert!(motion.overlay.is_none());
     }
 }

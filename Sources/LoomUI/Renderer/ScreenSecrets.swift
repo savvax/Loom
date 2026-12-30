@@ -21,11 +21,4 @@ extension Screen {
             if look.forgetUndrawnText(generation: type.looks, turn: painter.turn) { holdsOldSecrets = true }
         }
     }
-
-    func forgetDrawnSecrets() {
-        lifted.values.forEach { $0.forgetOldSecrets() }
-        raised.values.forEach { $0.screen.forgetOldSecrets() }
-        nested.values.forEach { $0.forgetOldSecrets() }
-        if !painter.awaitsParts { forgetOldSecrets() }
-    }
 }

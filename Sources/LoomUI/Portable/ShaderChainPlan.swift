@@ -3,7 +3,7 @@ import Foundation
 import LoomCore
 
 enum LoomShaderChainPlan {
-    static func draws(_ passes: [LoomShaderPass], width: Int, height: Int, size: CGSize, scale: CGFloat) -> [LoomShaderChainDraw] {
+    static func draws(_ passes: [LoomShaderPass], width: Int, height: Int, size: CGSize, scale: CGFloat) -> [(step: LoomShaderChainDraw, blur: [Float]?)] {
         guard !passes.isEmpty else { return [] }
         let input = passes.map { pass in
             let within = pass.within ?? .zero
@@ -12,24 +12,21 @@ enum LoomShaderChainPlan {
             return LoomShaderChainPass(scale: (pass.scale, pass.scaleY), radius: (pass.radius, pass.radiusY),
                                        within: (within.x, within.y, within.z, within.w), flags: flags)
         }
-        var draws = [LoomShaderChainDraw](repeating: .init(), count: input.count * 4 + 1)
-        var count = loom_shader_chain_plan(input, input.count, width, height, Double(size.width), Double(size.height), Double(scale), &draws, draws.count)
-        if count > draws.count {
-            draws = .init(repeating: .init(), count: count)
-            count = loom_shader_chain_plan(input, input.count, width, height, Double(size.width), Double(size.height), Double(scale), &draws, draws.count)
+        let length = Int(LOOM_SHADER_CHAIN_UNIFORM)
+        var draws: [LoomShaderChainDraw] = []
+        var uniforms = [Float](repeating: 0, count: passes.reduce(0) { $0 + ($1.name == nil ? 2 : 0) } * length)
+        func plan(_ capacity: Int) -> Int {
+            draws = .init(repeating: .init(), count: capacity)
+            return loom_shader_chain_plan(input, input.count, width, height, Double(size.width), Double(size.height), Double(scale),
+                                          &draws, capacity, &uniforms, uniforms.count)
         }
-        return Array(draws.prefix(count))
-    }
-
-    static func uniform(_ draw: LoomShaderChainDraw) -> [Float]? {
-        var out = [Float](repeating: 0, count: Int(LOOM_SHADER_CHAIN_UNIFORM))
-        return loom_shader_chain_uniform([draw], &out, out.count) == LOOM_BRIDGE_DONE ? out : nil
-    }
-
-    static func normalizedWithin(_ rect: SIMD4<Float>?, size: CGSize) -> SIMD4<Float>? {
-        guard let rect else { return nil }
-        var out = [Float](repeating: 0, count: 4)
-        let done = loom_shader_chain_within([rect.x, rect.y, rect.z, rect.w], 4, Double(size.width), Double(size.height), &out, out.count)
-        return done == LOOM_BRIDGE_DONE ? SIMD4(out) : nil
+        var count = plan(input.count * 4 + 1)
+        if count > draws.count { count = plan(count) }
+        var used = 0
+        return draws.prefix(count).map { step in
+            guard step.kind == Int(LOOM_SHADER_CHAIN_BLUR) else { return (step, nil) }
+            defer { used += length }
+            return (step, Array(uniforms[used ..< used + length]))
+        }
     }
 }

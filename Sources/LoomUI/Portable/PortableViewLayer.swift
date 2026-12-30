@@ -130,7 +130,7 @@ public final class LoomViewLayer: SimpleLayer {
         }
     }
 
-    override func redraw() { if view.window != nil { LoomHostMotion.requestFrame(in: view.window) } }
+    override func redraw() { if view.window != nil { LoomHostMotion.requestFrame(in: view.window, reason: 74) } }
 }
 
 public enum LoomPaintedPart {

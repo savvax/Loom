@@ -23,13 +23,6 @@ typedef struct {
     bool settled;
 } LoomTabSample;
 
-typedef struct {
-    double progress, optics, height, opacity, magnification, drop, blur, shadow;
-} LoomTabAppearance;
-
-typedef struct { intptr_t x, y, width, height; } LoomTabPixels;
-
-
 LoomBridgeAnswer loom_tab_motion_new(bool follows_tabs);
 LoomBridgeAnswer loom_tab_motion_copy(uint64_t id);
 void loom_tab_motion_follows(uint64_t id, bool tabs);
@@ -51,9 +44,4 @@ LoomTabQueue loom_tab_motion_start(uint64_t id, LoomTabStart start, LoomTabClock
 LoomTabSample loom_tab_motion_sample(uint64_t id, uint32_t mode, double time, LoomControlRect frame, LoomTabClock clock,
                                      const double *_Nullable known, size_t count, const double *_Nullable links, size_t length);
 void loom_tab_motion_centers(uint64_t id, double center, double start, double progress, double time, double period, bool has_period);
-
-double loom_tab_lift(void);
-LoomTabAppearance loom_tab_appearance(double height, double optics, double progress);
-LoomTabPixels loom_tab_pixels(LoomControlRect frame, double scale);
-size_t loom_tab_edges(LoomControlRect frame, double scale, LoomTabPixels bounds, LoomTabPixels *_Nonnull edges, size_t capacity);
 #endif

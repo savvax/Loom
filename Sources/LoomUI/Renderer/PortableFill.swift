@@ -122,7 +122,6 @@ final class PortableFills {
 
     private let programs: [String: LoomShaderProgram]
     private var machines: [String: LoomShaderMachine] = [:]
-    private var works: [String: Double] = [:]
     private var shown: [ObjectIdentifier: Shown] = [:]
     private var spent = 0.0
     private var movers = 0
@@ -240,10 +239,9 @@ final class PortableFills {
         let held = hold(e, turn: turn)
         let key = Key(width: width, height: height, size: size, arguments: arguments.values, time: time, place: place, count: count)
         if held.key == key { return (held.bgra, width) }
-        var color = [SIMD4<Float>](repeating: .zero, count: width * height)
-        guard LoomPlacedSprites.draw(fragment: fragment, placer: placer, count: count, size: SIMD2(Float(size.width), Float(size.height)),
-                                     width: width, height: height, time: time, arguments: arguments.values, into: &color) else { return nil }
-        let bgra = LoomShaderMachine.bgra(color)
+        var bgra = [UInt8](repeating: 0, count: width * height * 4)
+        guard LoomPlacedSprites.draw([(fragment, placer, count, arguments.values)], size: SIMD2(Float(size.width), Float(size.height)),
+                                     width: width, height: height, time: time, front: true, bgra: true, into: &bgra) else { return nil }
         held.key = key
         held.bgra = bgra
         computed += 1
@@ -263,13 +261,6 @@ final class PortableFills {
         let made = image.pixels()
         if let made, image.stamp > 0 { instancePixels[image] = (made, turn) }
         return (made, false)
-    }
-
-    private func work(_ name: String) -> Double {
-        if let known = works[name] { return known }
-        let made = programs[name]?.work ?? 1
-        works[name] = made
-        return made
     }
 
     func records(_ name: String, targets: [LoomShaderInstanceSpec], positions: [[Float]], asset: LoomShaderTextureSpec?, image: InstanceImage?, atlas: GlyphAtlas? = nil, inputs: [BoundInput] = [], passes: [LoomShaderPass] = [],
@@ -303,7 +294,7 @@ final class PortableFills {
         let share = Self.movingBudget / Double(max(1, movingLists)), left = max(Self.movingBudget - recorded, Self.movingBudget / 16)
         let limit = keeps ? Self.recordBudget : holds ? share : min(share, left)
         let steps = passes.map { ShaderStep($0, shaders) }, chain = steps.reduce(0) { $0 + $1.cost }
-        let weight = Self.pixelWork + (fragment.map { max($0.cost, work(name)) } ?? 0)
+        let weight = Self.pixelWork + (fragment.map { max($0.cost, $0.work) } ?? 0)
         let cells = atlas?.cells ?? texture.map { LoomShaderAtlas($0.grid) }
         var packed = LoomShaderInstanceSpec.pack(targets, shown: positions, atlas: cells)
         var missing = 0

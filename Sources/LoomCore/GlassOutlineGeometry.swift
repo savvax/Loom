@@ -45,14 +45,6 @@ public enum GlassOutlineGeometry {
         return (steps(values, from: 4), CGRect(glassBox: values))
     }
 
-    public static func bounds(_ content: VectorContent, _ node: VectorNode) -> CGRect? {
-        var data = GlassProgramWords()
-        _ = path(content, node, into: &data)
-        var box = [Double](repeating: 0, count: 4)
-        guard loom_glass_bounds(data.words, data.words.count, &box, box.count) == LOOM_BRIDGE_DONE else { return nil }
-        return CGRect(glassBox: box)
-    }
-
     public static func outline(steps: [MetalGlassPathSDF.Step], box: CGRect, rect: CGRect, origin: CGPoint, scale: Double) -> GlassProgramOutline {
         var data = GlassProgramWords()
         data.rect(box)
@@ -68,17 +60,5 @@ public enum GlassOutlineGeometry {
             guard width > 0, height > 0, width <= 4096, height <= 4096 else { return nil }
             return try? shape.use { try loom_glass_outline_mask($0, width, height).bytes() }
         }
-    }
-
-    public static func coverage(_ rings: [[(x: Double, y: Double)]], rect: CGRect, scale: Double, width: Int, height: Int) -> [UInt8]? {
-        guard width > 0, height > 0, width <= 4096, height <= 4096 else { return nil }
-        var data = GlassProgramWords()
-        data.rect(rect)
-        data.number(scale)
-        for ring in rings {
-            data.integer(ring.count)
-            for p in ring { data.number(p.x); data.number(p.y) }
-        }
-        return try? loom_glass_ring_mask(data.words, data.words.count, width, height).bytes()
     }
 }

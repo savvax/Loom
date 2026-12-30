@@ -14,7 +14,6 @@ public struct Dirty: OptionSet {
     public static let transform = Dirty(rawValue: 64)
     public static let moved = Dirty(rawValue: 128)
     public static let motion: Dirty = [.opacity, .transform]
-    public static let unpainted: Dirty = [.opacity, .transform, .moved]
 }
 
 final class ScrollState {
@@ -130,7 +129,6 @@ public final class Element {
     public var pageDistance: CGFloat { loom_style_page_distance(frame.height, contentInsetTop, contentInsetBottom) }
     public var elasticOffsets: Bool { get { scroll?.elastic ?? false } set { if newValue || scroll != nil { scrollState.elastic = newValue } } }
     public var contentLead: CGFloat { get { scroll?.contentLead ?? 0 } set { if newValue != 0 || scroll != nil { scrollState.contentLead = newValue } } }
-    public var resizeDeferred: Bool { get { scroll?.resizeDeferred ?? false } set { if newValue || scroll != nil { scrollState.resizeDeferred = newValue } } }
     var measuresPages: Bool { get { scroll?.measuresPages ?? false } set { if newValue || scroll != nil { scrollState.measuresPages = newValue } } }
 
     private var scrollState: ScrollState {
@@ -261,10 +259,6 @@ public final class Element {
     package func adoptPager(selected: Int, keeping: Int) {
         (styleValue.value, pagerShown, pagerKeep) = (Double(selected), selected, keeping)
     }
-    public func takePagerShift() -> CGFloat {
-        defer { scroll?.pagerShift = 0 }
-        return scroll?.pagerShift ?? 0
-    }
     func setPagerShift(_ shift: CGFloat) { scrollState.pagerShift = shift }
     public func pageAttached(_ page: Element) -> Bool {
         let pages = layoutChildren
@@ -383,8 +377,6 @@ public final class Element {
         }
     }
 
-    public func acceptRevision() { isRevised = false }
-
     private var measuredProposal = CGSize.zero
     private var measuredSize = CGSize.zero
     var storedProposal: CGSize { measuredProposal }
@@ -419,7 +411,6 @@ public final class Element {
     var storedTextLayout: AnyObject?
     public var dirty: Dirty { get { storedDirty } set { storedDirty = newValue } }
     public var uniformPaint: Bool { get { storedPaintKinds == Element.shaderPaint } set { storedPaintKinds = newValue ? Element.shaderPaint : Element.otherPaint } }
-    public var backgroundPaint: Bool { storedPaintKinds == Element.backgroundPaint }
     public var textPaint: Bool { storedPaintKinds == Element.textPaint }
     static let revisedBit: UInt8 = 0x80
     static let invalidatedBit: UInt8 = 0x40
@@ -434,7 +425,6 @@ public final class Element {
         set { storedPaintFlags = newValue ? storedPaintFlags | Element.revisedBit : storedPaintFlags & ~Element.revisedBit }
     }
     static let shaderPaint: UInt8 = 1
-    static let backgroundPaint: UInt8 = 2
     static let otherPaint: UInt8 = 4
     static let textPaint: UInt8 = 8
     public var touched: Bool { get { bit(Element.touchedBit) } set { setBit(Element.touchedBit, newValue) } }

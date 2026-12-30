@@ -24,7 +24,7 @@ extension Screen {
             if let wake = screen.hostEffects(at: time)?(canvas.moved(screen.placement)) { screen.painter.again(wake); screen.painter.asksFrame(wake) }
             for then in screen.overlayEffects.takeFinished() { then() }
         }
-        if hostedPage != nil, parent == nil, let next = describe(at: time) { RenderWindows.current.wake(after: next) }
+        if hostedPage != nil, parent == nil, let next = describe(at: time) { RenderWindows.current.wake(after: next, reason: 105) }
     }
 
     func rustNodes(readsSensitive: Bool, in area: CGRect) -> [Access.Node]? {

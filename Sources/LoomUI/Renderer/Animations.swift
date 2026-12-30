@@ -608,11 +608,9 @@ private final class DesktopKeyframes {
         }
         if gradientColors != nil || gradientStops != nil || gradientAngle != nil,
            let gradient = e.style.gradient.fields, let count = gradient["colors"]?.asList?.count, count > 0 {
-            #if !LOOM_ANDROID_DEMO
             if let angle = gradientAngle?.value(at: u), angle.isFinite, gradient["type"]?.asString == "conic" {
                 look.gradientAngle = angle
             }
-            #endif
             look.gradientColors = gradientColors?.sample(u, count: max(2, count)) { a, b, t in
                 palette.ink(a, "clear").mixed(palette.ink(b, "clear"), t)
             }

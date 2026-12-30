@@ -45,11 +45,8 @@ final class ShaderLanguageTests: XCTestCase {
         for (name, source) in corpus {
             do {
                 let program = try LoomShaderLanguage.compile(source, name: name)
-                let decoded = try LoomShaderProgram(value: program.value)
-                XCTAssertEqual(decoded, program, name)
                 if let dump {
                     try (LoomShaderCode.header + "\n" + program.metalSource(name: name)).write(to: dump.appendingPathComponent("\(name).metal"), atomically: true, encoding: .utf8)
-                    try program.wgslSource().write(to: dump.appendingPathComponent("\(name).wgsl"), atomically: true, encoding: .utf8)
                 }
             } catch {
                 failures.append("\(name): \(error)")

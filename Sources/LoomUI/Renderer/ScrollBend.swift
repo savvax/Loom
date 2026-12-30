@@ -14,9 +14,6 @@ struct ScrollBend {
     private static let length = loom_scroll_bend_length()
 
     init?(_ size: CGSize, _ canvas: Canvas, _ clips: [RoundedClip]) {
-        #if LOOM_ANDROID_DEMO
-        return nil
-        #else
         let t = canvas.t
         let view = LoomBendView(a: t.a, b: t.b, c: t.c, d: t.d, tx: t.tx, ty: t.ty, width: size.width, height: size.height, scale: canvas.scale)
         var corners = [Double]()
@@ -30,7 +27,6 @@ struct ScrollBend {
         guard plan.valid else { return nil }
         func area(_ r: LoomControlRect) -> Area { Area(left: r.x, top: r.y, right: r.x + r.width, bottom: r.y + r.height) }
         (head, edge, source, fade, geometry) = (area(plan.head), area(plan.edge), area(plan.source), plan.fade, values)
-        #endif
     }
 
     func finish(cancelled: Bool) -> Bool {

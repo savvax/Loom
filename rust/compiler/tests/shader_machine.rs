@@ -4,7 +4,7 @@ use std::fs;
 use std::path::Path;
 
 use loom_compiler::shader::compile;
-use loom_shader_program::{Input, Machine, Placement, Target};
+use loom_shader_program::{Coverage, Input, Machine, PlacedLayer, Placement, Quad, Target};
 
 fn machine(source: &str) -> Machine<4> {
     Machine::<4>::new(&compile(source, "s").unwrap()).unwrap()
@@ -561,4 +561,334 @@ fn built_in_corpus_runs_on_the_cpu() {
             }
         }
     }
+}
+
+#[test]
+fn work_without_end_is_never_counted_as_none() {
+    let loops = "for (int i = 0; i < 1024; i++) { for (int j = 0; j < 64; j++) {";
+    let call = "sum += wave51(1);";
+    let waves = (0..52)
+        .map(|n| {
+            let step = if n == 0 { "sum = x; ".to_owned() } else { format!("sum = wave{}(x); ", n - 1) };
+            format!("static float wave{n}(float x) {{ float sum = 0; {loops} {} }} }} return sum; }}", step.repeat(16))
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    for body in [
+        call.to_owned(),
+        format!("for (int i = 0; i < 0; i++) {{ {call} }} {call}"),
+        format!("{call} for (int i = 0; i < 2; i++) {{ sum += 1; }}"),
+    ] {
+        let program = compile(&format!("{waves}\nLOOM_FILL(s) {{ float sum = 0; {body} return half4(sum); }}"), "s").unwrap();
+        assert_eq!(program.work().unwrap(), f64::INFINITY, "{body}");
+        assert_eq!(Machine::<8>::new(&program).unwrap().cost(), f64::INFINITY, "{body}");
+    }
+}
+
+fn sprite_pair(fragment_source: &str) -> (Machine<8>, Machine<8>) {
+    let placer_source = r#"
+    LOOM_PLACE(spot) {
+        float4 at = u.args[0];
+        float4 step = u.args[2];
+        float i = instance.index;
+        return float4x4(float4(at.xy + step.xy * i, at.z, at.w + step.z * i),
+                        u.args[1], float4(0), float4(step.w, 0, 0, 0));
+    }"#;
+    (
+        Machine::<8>::new(&compile(fragment_source, "dot").unwrap()).unwrap(),
+        Machine::<8>::new(&compile(placer_source, "spot").unwrap()).unwrap(),
+    )
+}
+
+#[test]
+fn sparse_tiles_match_dense_float_bits_for_overlapping_rotated_clipped_sprites() {
+    let (width, height, size) = (67, 35, [67.0_f32, 35.0]);
+    let mut layer = PlacedLayer::new(width, height).unwrap();
+    let mut dense = vec![[0.0_f32; 4]; width * height];
+    let paint = "LOOM_INSTANCE(dot) { return half4(instance.args); }";
+    let uv = "LOOM_INSTANCE(dot) { return half4(instance.args.rgb + float3(instance.uv.x, instance.uv.y, instance.index * 0.125), instance.args.w); }";
+    let cases = [
+        (paint, [[33.0, 17.0, 100.0, 0.0], [0.125, -0.25, 0.5, 0.25], [0.0, 0.0, 0.0, 1.0]], 1),
+        (uv, [[31.0, 31.0, 26.0, 0.7], [0.75, 0.25, 2.0, 0.6], [4.0, -7.0, 0.15, 1.0]], 4),
+        (paint, [[66.2, 34.0, 17.0, 0.3], [3.0, 0.75, -0.5, 1.5], [-2.0, -1.0, 0.2, 2.0]], 3),
+        (uv, [[-2.0, 4.0, 17.0, -0.4], [0.25, 0.125, 0.75, -0.5], [5.0, 1.0, 0.2, 1.0]], 2),
+    ];
+    for (shader, args, count) in cases {
+        let (mut f, mut p) = sprite_pair(shader);
+        let (mut g, mut q) = sprite_pair(shader);
+        let batch = Placement { width, height, size, time: 0.25, arguments: &args, count };
+        batch.draw(&mut f, &mut p, Target::Dense(&mut dense), &mut |_, _, _| [0.0; 4]);
+        batch.draw(&mut g, &mut q, Target::Layer(&mut layer), &mut |_, _, _| [0.0; 4]);
+    }
+    let mut sparse = vec![[0.0_f32; 4]; dense.len()];
+    let mut seen = std::collections::HashSet::new();
+    layer.for_each_pixel(|at, value| {
+        assert!(seen.insert(at));
+        sparse[at] = value;
+    });
+    assert_eq!(seen.len(), dense.len());
+    let bits = |v: &[f32; 4]| v.map(f32::to_bits);
+    assert_eq!(sparse.iter().map(bits).collect::<Vec<_>>(), dense.iter().map(bits).collect::<Vec<_>>());
+}
+
+#[test]
+fn sparse_tile_keeps_source_over_encounter_order_past_the_tile_edges() {
+    let mut layer = PlacedLayer::new(65, 33).unwrap();
+    let (mut f, mut p) = sprite_pair("LOOM_INSTANCE(dot) { return half4(instance.args); }");
+    let red = [0.5_f32, 0.0, 0.0, 0.5];
+    let blue = [0.0_f32, 0.0, 0.5, 0.5];
+    for color in [red, blue] {
+        let args = [[32.5, 31.5, 7.0, 0.0], color, [0.0, 0.0, 0.0, 1.0]];
+        let batch = Placement { width: 65, height: 33, size: [65.0, 33.0], time: 0.0, arguments: &args, count: 1 };
+        batch.draw(&mut f, &mut p, Target::Layer(&mut layer), &mut |_, _, _| [0.0; 4]);
+    }
+    let mut found = std::collections::HashMap::new();
+    layer.for_each_pixel(|at, value| { found.insert(at, value); });
+    let expected: [f32; 4] = std::array::from_fn(|i| blue[i] + red[i] * (1.0 - blue[3]));
+    assert_eq!(found.get(&(31 * 65 + 31)), Some(&expected));
+    assert_eq!(found.get(&(32 * 65 + 32)), Some(&expected));
+    assert!(!found.contains_key(&0));
+}
+
+#[test]
+fn shaders_read_target_size_in_pixels_and_opacity_stops_at_one() {
+    let mut fragment = Machine::<8>::new(&compile(
+        "LOOM_INSTANCE(dot) { return half4(u.targetSize.x, u.targetSize.y, 0, instance.opacity); }",
+        "dot",
+    ).unwrap()).unwrap();
+    let mut placer = Machine::<8>::new(&compile(
+        "LOOM_PLACE(spot) { return float4x4(float4(u.size * 0.5, u.targetSize.x * 0.25, 0), float4(0), float4(0), float4(2, 0, 0, 0)); }",
+        "spot",
+    ).unwrap()).unwrap();
+    let mut coverage = Coverage::<8>::new(32, 32, [16.0, 16.0]).unwrap();
+    assert!(!coverage.add(&mut placer, 1, 0.0, &[[0.0; 4]; 8]));
+    let mut color = vec![[0.0_f32; 4]; 256];
+    let batch = Placement { width: 16, height: 16, size: [4.0, 4.0], time: 0.0, arguments: &[], count: 1 };
+    batch.draw(&mut fragment, &mut placer, Target::Dense(&mut color), &mut |_, _, _| [0.0; 4]);
+    assert_eq!(color, vec![[16.0, 16.0, 0.0, 1.0]; 256]);
+}
+
+#[test]
+fn stacked_bright_sprites_stay_finite() {
+    let (mut fragment, mut placer) = sprite_pair("LOOM_INSTANCE(dot) { return half4(FLT_MAX, 0, 0, instance.index < 2 ? 0 : 1); }");
+    let mut color = vec![[0.0_f32; 4]; 16];
+    let args = [[2.0, 2.0, 8.0, 0.0], [1.0, 0.0, 0.0, 1.0], [0.0, 0.0, 0.0, 1.0]];
+    let batch = Placement { width: 4, height: 4, size: [4.0, 4.0], time: 0.0, arguments: &args, count: 3 };
+    batch.draw(&mut fragment, &mut placer, Target::Dense(&mut color), &mut |_, _, _| [0.0; 4]);
+    assert_eq!(color, vec![[65_504.0, 0.0, 0.0, 1.0]; 16]);
+}
+
+#[test]
+fn coverage_restores_time_and_instance_index_registers() {
+    let source = "LOOM_PLACE(p) { return float4x4(u.args[0], float4(u.time), float4(instance.index), float4(1)); }";
+    let mut m = Machine::<8>::new(&compile(source, "p").unwrap()).unwrap();
+    m.set_argument(0, [7.0, 9.0, 3.0, 0.1]);
+    m.set(Input::Time, &[23.0]);
+    m.set(Input::InstanceIndex, &[33.0]);
+    let saved = m.place().unwrap();
+    assert_eq!(saved[4], 23.0);
+    assert_eq!(saved[8], 33.0);
+    let mut check = Coverage::<8>::new(64, 64, [64.0, 64.0]).unwrap();
+    let mut args = [[0.0_f32; 4]; 8];
+    args[0] = [16.0, 16.0, 2.0, 0.0];
+    assert!(check.add(&mut m, 1, 2.0, &args));
+    assert_eq!(m.place().unwrap(), saved);
+    args[0] = [32.0, 32.0, 64.0, 0.0];
+    assert!(!check.add(&mut m, 1, 3.0, &args));
+    assert_eq!(m.place().unwrap(), saved);
+}
+
+#[test]
+fn overlapping_sprites_remain_visible_when_movement_stops() {
+    let mut f = Machine::<8>::new(&compile("LOOM_INSTANCE(s) { return half4(1, 0, 0, 1); }", "s").unwrap()).unwrap();
+    let mut p = Machine::<8>::new(&compile(
+        "LOOM_PLACE(p) { return float4x4(float4(u.size * 0.5, u.size.x, 0), float4(0), float4(0), float4(1)); }",
+        "p",
+    ).unwrap()).unwrap();
+    for side in [128, 384] {
+        let mut pixels = vec![[0.0_f32; 4]; side * side];
+        let batch = Placement { width: side, height: side, size: [384.0, 384.0], time: 0.0, arguments: &[], count: 114 };
+        batch.draw(&mut f, &mut p, Target::Dense(&mut pixels), &mut |_, _, _| [0.0; 4]);
+        assert!(pixels.iter().all(|&px| px == [1.0, 0.0, 0.0, 1.0]));
+    }
+}
+
+#[test]
+fn packed_instances_use_cell_uv_and_blend_in_order() {
+    let mut m = Machine::<8>::new(&compile("LOOM_INSTANCE(s) { return half4(instance.cellUV, instance.index, 0.5); }", "s").unwrap()).unwrap();
+    let quad: [f32; 20] = [1.0, 0.5, 2.0, 1.0, 1.0, 0.0, 1.0, 0.0, 0.25, 0.0, 0.5, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0];
+    let packed = [quad, quad].concat();
+    let mut pixels = [[0.0_f32; 4]; 2];
+    let batch = Placement { width: 2, height: 1, size: [2.0, 1.0], time: 0.0, arguments: &[], count: 2 };
+    assert!(batch.draw_records(&mut m, &packed, &mut pixels, &mut |_, _, _| [0.0; 4], false));
+    assert_eq!(pixels, [[0.5625, 0.75, 1.0, 0.75], [0.9375, 0.75, 1.0, 0.75]]);
+}
+
+#[test]
+fn packed_instance_blends_over_picture_and_leaves_neighbour_alone() {
+    let mut m = Machine::<8>::new(&compile("LOOM_INSTANCE(s) { return half4(0.5, 0, 0, 0.5); }", "s").unwrap()).unwrap();
+    let quad: [f32; 20] = [0.5, 0.5, 1.0, 1.0, 1.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0];
+    let mut pixels = [[0.0, 0.0, 1.0, 1.0]; 2];
+    let batch = Placement { width: 2, height: 1, size: [2.0, 1.0], time: 0.0, arguments: &[], count: 1 };
+    assert!(batch.draw_records(&mut m, &quad, &mut pixels, &mut |_, _, _| [0.0; 4], false));
+    assert_eq!(pixels, [[0.5, 0.0, 0.5, 1.0], [0.0, 0.0, 1.0, 1.0]]);
+}
+
+#[test]
+fn thin_turned_instance_pays_for_its_area_and_not_the_whole_box() {
+    let mut m = Machine::<8>::new(&compile(
+        "LOOM_INSTANCE(s) { float a = 0; for (int i = 0; i < 455; i++) { a += 1; } return half4(a, 0, 0, 1); }",
+        "s",
+    ).unwrap()).unwrap();
+    let quad: [f32; 20] = [
+        256.0, 256.0, 724.0, 0.5, 1.0, std::f32::consts::FRAC_PI_4, 1.0, 0.0, 0.0, 0.0, 1.0, 1.0,
+        0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+    ];
+    let (count, _, covered) = Quad::workload(Quad::record(&quad, 0, false).into_iter(), 512, 512, [512.0, 512.0]);
+    assert_eq!(count, 1);
+    assert!(m.cost() * (512 * 512) as f64 > 600_000_000.0);
+    assert!(m.cost() * covered <= 600_000_000.0);
+    let mut pixels = vec![[0.0_f32; 4]; 512 * 512];
+    let batch = Placement { width: 512, height: 512, size: [512.0, 512.0], time: 0.0, arguments: &[], count: 1 };
+    assert!(batch.draw_records(&mut m, &quad, &mut pixels, &mut |_, _, _| [0.0; 4], false));
+    assert_eq!(pixels.iter().filter(|&&px| px == [1.0, 0.0, 0.0, 1.0]).count(), 512);
+}
+
+#[test]
+fn a_frame_writes_every_pixel_of_every_row() {
+    let mut m = Machine::<8>::new(&compile("LOOM_FILL(s) { return half4(position, u.time, u.args[0].x); }", "s").unwrap()).unwrap();
+    m.set(Input::Time, &[7.0]);
+    m.set_argument(0, [0.25, 0.0, 0.0, 0.0]);
+    let mut pixels = vec![[0.0_f32; 4]; 33];
+    for (y, row) in pixels.chunks_exact_mut(11).enumerate() {
+        m.row(0.5, y as f32 + 0.5, 1.0, row, &mut |_, _, _| [0.0; 4]);
+    }
+    for (i, pixel) in pixels.iter().enumerate() {
+        assert_eq!(*pixel, [(i % 11) as f32 + 0.5, (i / 11) as f32 + 0.5, 7.0, 0.25]);
+    }
+}
+
+#[test]
+fn a_placement_of_a_document_shader_runs_on_the_cpu() {
+    let source = r#"LOOM_PLACE(dotsPlace) {
+        float i = instance.index;
+        float x = 4.0 + i * 8.0 + u.args[0].x;
+        float4 look = i < 1.0 ? float4(1, 0, 0, 1) : float4(0, 0, 1, 1);
+        return float4x4(float4(x, 4, 4, 0), look, float4(0), float4(i < 2.0 ? 1.0 : 0.0, 0, 0, 0));
+    }"#;
+    let mut m = Machine::<8>::new(&compile(source, "dotsPlace").unwrap()).unwrap();
+    m.set(Input::InstanceIndex, &[1.0]);
+    m.set_argument(0, [2.0, 0.0, 0.0, 0.0]);
+    assert_eq!(m.place(), Some([14.0, 4.0, 4.0, 0.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0]));
+}
+
+fn painted_placer() -> Machine<8> {
+    sprite_pair("LOOM_INSTANCE(dot) { return half4(instance.args); }").1
+}
+
+fn painted(center: [f32; 2], side: f32, turn: f32, opacity: f32) -> [[f32; 4]; 8] {
+    let mut args = [[0.0; 4]; 8];
+    args[0] = [center[0], center[1], side, turn];
+    args[1] = [1.0, 0.0, 0.0, 1.0];
+    args[2] = [0.0, 0.0, 0.0, opacity];
+    args
+}
+
+#[test]
+fn coverage_admits_small_sprites_across_batches_and_leaves_large_ones_to_the_dense_picture() {
+    let mut placer = painted_placer();
+    let size = [128.0, 128.0];
+    let coverage = || Coverage::<8>::new(128, 128, size).unwrap();
+    let small = painted([64.0, 64.0], 16.0, 0.0, 1.0);
+    let mut sparse = coverage();
+    assert!(sparse.add(&mut placer, 4, 0.0, &small));
+    assert!(sparse.add(&mut placer, 4, 0.0, &small));
+    assert!(!sparse.add(&mut placer, 1, 0.0, &small));
+    assert!(!coverage().add(&mut placer, 1, 0.0, &painted([64.0, 64.0], 64.0, 0.0, 1.0)));
+    assert!(!coverage().add(&mut placer, 1, 0.0, &painted([64.0, 64.0], 40.0, std::f32::consts::FRAC_PI_4, 1.0)));
+}
+
+#[test]
+fn coverage_clips_bounds_the_preflight_and_restores_the_placer() {
+    let mut placer = painted_placer();
+    let size = [128.0, 64.0];
+    let coverage = || Coverage::<8>::new(128, 64, size).unwrap();
+    let outside = painted([-300.0, -300.0], 16.0, 0.0, 1.0);
+    let clipped = painted([-24.0, 32.0], 64.0, 0.0, 1.0);
+    let hidden = painted([64.0, 32.0], 120.0, 0.0, 0.0);
+    placer.set(Input::InstanceIndex, &[33.0]);
+    placer.set_argument(0, [7.0, 9.0, 3.0, 0.1]);
+    let saved = placer.place().unwrap();
+    let mut check = coverage();
+    assert!(check.add(&mut placer, 1, 3.0, &outside));
+    assert!(check.add(&mut placer, 1, 4.0, &hidden));
+    assert!(check.add(&mut placer, 2, 5.0, &clipped));
+    assert!(!check.add(&mut placer, 1, 6.0, &clipped));
+    assert_eq!(placer.place().unwrap(), saved);
+    let mut bounded = coverage();
+    assert!(bounded.add(&mut placer, 512, 0.0, &outside));
+    assert!(!bounded.add(&mut placer, 1, 0.0, &outside));
+    let mut unknown = coverage();
+    assert!(!unknown.add(&mut placer, 1, 0.0, &[]));
+    assert!(!unknown.add(&mut placer, usize::MAX, 0.0, &outside));
+    assert!(unknown.add(&mut placer, 1, 0.0, &painted([3e38, 32.0], 3e38, 0.0, 1.0)));
+    assert!(Coverage::<8>::new(16_385, 1, size).is_none());
+    assert!(Coverage::<8>::new(1, 1, [f32::INFINITY, 1.0]).is_none());
+}
+
+fn placed(fragment: &mut Machine<8>, placer: &mut Machine<8>, size: [usize; 2], points: [f32; 2], args: &[[f32; 4]], target: Target<'_>) {
+    let batch = Placement { width: size[0], height: size[1], size: points, time: 0.0, arguments: args, count: 1 };
+    batch.draw(fragment, placer, target, &mut |_, _, _| [0.0; 4]);
+}
+
+fn colored(layer: &PlacedLayer) -> std::collections::HashMap<usize, [f32; 4]> {
+    let mut found = std::collections::HashMap::new();
+    layer.for_each_pixel(|at, value| {
+        if value.iter().any(|&v| v > 0.0) {
+            found.insert(at, value);
+        }
+    });
+    found
+}
+
+#[test]
+fn a_layer_refuses_invalid_sizes_and_takes_the_exact_limit() {
+    for invalid in [usize::MAX, 0, 16_385, i32::MAX as usize, isize::MAX as usize] {
+        assert!(PlacedLayer::new(invalid, 1).is_none());
+        assert!(PlacedLayer::new(1, invalid).is_none());
+    }
+    let edge = 16_384;
+    let mut layer = PlacedLayer::new(edge, edge).unwrap();
+    let (mut f, mut p) = sprite_pair("LOOM_INSTANCE(dot) { return half4(instance.args); }");
+    let point = edge as f32 - 0.5;
+    let args = painted([point, point], 1.0, 0.0, 1.0);
+    placed(&mut f, &mut p, [edge, edge], [edge as f32; 2], &args[..3], Target::Layer(&mut layer));
+    assert_eq!(colored(&layer), [(edge * edge - 1, [1.0, 0.0, 0.0, 1.0])].into());
+}
+
+#[test]
+fn empty_and_clipped_sprites_leave_nothing_and_an_extreme_edge_stays_sparse() {
+    let (width, height) = (16_383, 16_384);
+    let points = [width as f32, height as f32];
+    let mut layer = PlacedLayer::new(width, height).unwrap();
+    let nothing = "LOOM_INSTANCE(dot) { return half4(-0.0, 0, -0.0, 0); }";
+    let (mut zero, mut place) = sprite_pair(nothing);
+    let (mut color, mut other) = sprite_pair("LOOM_INSTANCE(dot) { return half4(instance.args); }");
+    let far = painted([-1e20, 1e20], 1.0, 0.0, 1.0);
+    placed(&mut color, &mut other, [width, height], points, &far[..3], Target::Layer(&mut layer));
+    let mut near = painted([100.0, 100.0], 4.0, 0.0, 1.0);
+    near[1] = [0.0; 4];
+    placed(&mut zero, &mut place, [width, height], points, &near[..3], Target::Layer(&mut layer));
+    assert!(colored(&layer).is_empty());
+
+    let mut dense = [[0.0_f32; 4]; 16];
+    let (mut zero, mut place) = sprite_pair(nothing);
+    let mut wide = painted([2.0, 2.0], 8.0, 0.0, 1.0);
+    wide[1] = [0.0; 4];
+    placed(&mut zero, &mut place, [4, 4], [4.0, 4.0], &wide[..3], Target::Dense(&mut dense));
+    assert_eq!(dense.map(|pixel| pixel.map(f32::to_bits)), [[0; 4]; 16]);
+
+    let corner = painted([points[0] - 0.5, points[1] - 0.5], 1.0, 0.0, 1.0);
+    placed(&mut color, &mut other, [width, height], points, &corner[..3], Target::Layer(&mut layer));
+    assert_eq!(colored(&layer), [(width * height - 1, [1.0, 0.0, 0.0, 1.0])].into());
 }

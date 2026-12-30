@@ -9,26 +9,31 @@ struct LoomTextEdit {
     var caret: Int { selection.upperBound }
 }
 
-struct LoomSpellingWord: Equatable {
-    let range: Range<Int>
-
-    static func typed(at caret: Int, in words: [Self]) -> Self? { words.first { $0.range.lowerBound <= caret && caret <= $0.range.upperBound } }
-
-    static func words(in letters: [UInt16], _ range: Range<Int>) -> [Self] {
-        letters[range].split(separator: 0x20).filter { $0.count > 1 }.map { Self(range: $0.startIndex..<$0.endIndex) }
-    }
-
-    static func surroundings(of range: Range<Int>, in letters: [UInt16]) -> Range<Int> {
-        var start = range.lowerBound, end = range.upperBound
-        while start > 0, letters[start - 1] != 0x20 { start -= 1 }
-        while end < letters.count, letters[end] != 0x20 { end += 1 }
-        return start..<end
-    }
-}
-
 final class LoomSpellingChecker {
+    struct Check {
+        let checked: Range<Int>
+        let misspellings: [Range<Int>]
+        let typed: Range<Int>?
+    }
+
     var revision = 0
-    func misspellings(among words: [LoomSpellingWord]) -> [Range<Int>] { words.map(\.range).filter { ($0.count + revision) % 3 == 1 } }
+
+    func check(_ letters: [UInt16], in range: Range<Int>, typingAt caret: Int?, mostLetters: Int, longestTurn _: UInt64) -> Check {
+        func surroundings(_ range: Range<Int>) -> Range<Int> {
+            var start = range.lowerBound, end = range.upperBound
+            while start > 0, letters[start - 1] != 0x20 { start -= 1 }
+            while end < letters.count, letters[end] != 0x20 { end += 1 }
+            return start..<end
+        }
+        var checked = surroundings(range)
+        if checked.count > mostLetters {
+            let cut = checked.lowerBound + mostLetters
+            checked = checked.lowerBound..<surroundings(cut..<cut).upperBound
+        }
+        let words = letters[checked].split(separator: 0x20).filter { $0.count > 1 }.map { $0.startIndex..<$0.endIndex }
+        let typed = caret.flatMap { caret in words.first { $0.lowerBound <= caret && caret <= $0.upperBound } }
+        return Check(checked: checked, misspellings: words.filter { $0 != typed && ($0.count + revision) % 3 == 1 }, typed: typed)
+    }
 }
 
 var state: UInt64 = 4622

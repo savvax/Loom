@@ -24,12 +24,9 @@ fn joined(pos: vec4f, color: vec4f, rim: f32, tint: f32, values: array<vec4f, 13
 @fragment fn glass_rim_frag(@builtin(position) pos: vec4f) -> @location(0) vec4f {
     let pt = canvas_point(pos);
     let s = scene_sdf(pt, false);
-    return joined(pos, vec4f(glass_color(pos, s)), rim_amount(pt, vec4f(s)), 0.0, V);
-}
-
-@fragment fn glass_tint_rim_frag(@builtin(position) pos: vec4f) -> @location(0) vec4f {
-    let pt = canvas_point(pos);
-    let s = scene_sdf(pt, false);
-    let tint = tint_amount(pt, f32(s.x), tint_values);
+    var tint = 0.0;
+    if (any(tint_values[6].yzw != vec3f(0.0))) {
+        tint = tint_amount(pt, f32(s.x), tint_values);
+    }
     return joined(pos, vec4f(glass_color(pos, s)), rim_amount(pt, vec4f(s)), tint, tint_values);
 }

@@ -609,3 +609,50 @@ fn a_busy_or_disabled_segments_keeps_its_choice() {
     );
     assert_eq!(screen.press(&["tab", "right"]), Vec::<String>::new());
 }
+
+#[test]
+fn a_field_focused_by_its_host_keeps_the_keyboard_as_its_page_fades_in() {
+    use loom_runtime::controls::typing::{Found, InputTarget};
+    for field in [
+        r#"TextField("Message").lineLimit(4)"#,
+        r#"TextField("Name")"#,
+        r#"SearchField("Search")"#,
+        r#"TextField("Password").secure(true)"#,
+    ] {
+        let mut screen = FocusScreen::open(
+            &format!(r#"state fade = 0
+                VStack {{ {field} }}.opacity(fade)"#),
+            false,
+        );
+        let id = screen.screen.page.session().instances().iter()
+            .find(|node| Kind::from_code(node.kind).is_some_and(Kind::is_input))
+            .unwrap().identity;
+        assert!(screen.type_input(Typed::Find(InputTarget::Mounted(id), Found::Caret)), "{field}");
+        screen.screen.set("fade", Input::Double(0.01));
+        assert!(screen.editing(), "{field}");
+        screen.enter_text("a");
+        screen.screen.set("fade", Input::Int(1));
+        assert!(screen.editing(), "{field}");
+        assert_eq!(screen.screen.page.field_edit().unwrap().length(), 1, "{field}");
+        screen.screen.set("fade", Input::Int(0));
+        assert!(!screen.editing(), "{field}");
+        screen.screen.set("fade", Input::Int(1));
+        assert!(!screen.editing(), "{field}");
+    }
+}
+
+#[test]
+fn an_opening_field_still_loses_focus_when_hidden_or_disabled() {
+    use loom_runtime::controls::typing::{Found, InputTarget};
+    for modifier in ["hidden", "disabled"] {
+        let mut screen = FocusScreen::open(
+            &format!(r#"state off = false
+                TextField("Name").id("name").opacity(0).{modifier}(off)"#),
+            false,
+        );
+        assert!(screen.type_input(Typed::Find(InputTarget::Name("name"), Found::Caret)));
+        assert!(screen.editing());
+        screen.screen.set("off", Input::Bool(true));
+        assert!(!screen.editing(), "{modifier}");
+    }
+}

@@ -97,7 +97,7 @@ impl WindowInner {
             Ok(()) => (state.surface, state.is_given_back) = (Some(surface.clone()), false),
             Err(error) => log::error!("surface: {error:#}"),
         }
-        self.require_redraw();
+        self.require_redraw(90);
     }
 
     pub fn detach(&self) {
@@ -117,7 +117,8 @@ impl WindowInner {
         state.is_given_back = true;
     }
 
-    fn require_redraw(&self) {
+    fn require_redraw(&self, reason: u32) {
+        crate::requested(reason);
         self.needs_redraw.set(true);
         self.needs_frame.set(true);
     }
@@ -141,14 +142,14 @@ impl WindowInner {
         };
         if is_resized {
             self.callbacks.resize.with(|callback| callback(content, scale));
-            self.require_redraw();
+            self.require_redraw(91);
         }
         if let Some(insets) = moved {
             self.callbacks.insets_changed.with(|callback| callback(insets));
         }
         if is_recolored {
             self.callbacks.appearance_changed.with(|callback| callback());
-            self.require_redraw();
+            self.require_redraw(92);
         }
         if self.is_visible.replace(is_visible) != is_visible {
             self.callbacks.visibility_change.with(|callback| callback(self.visibility()));
@@ -255,6 +256,7 @@ impl WindowInner {
         if let Err(error) = renderer.recover(surface) {
             log::error!("graphics: {error:#}");
         }
+        crate::requested(94);
         self.needs_redraw.set(true);
     }
 
@@ -271,11 +273,12 @@ impl WindowInner {
             state.renderer.draw(scene)
         };
         if state.renderer.needs_redraw() {
-            self.require_redraw();
+            self.require_redraw(93);
         }
         if is_presented {
             return DrawOutcome::Presented;
         }
+        crate::requested(95);
         self.needs_frame.set(true);
         DrawOutcome::Deferred
     }
@@ -431,6 +434,7 @@ impl PlatformWindow for AndroidWindow {
         let inner = Rc::downgrade(&self.inner);
         Some(Rc::new(move || {
             if let Some(inner) = inner.upgrade() {
+                crate::requested(96);
                 inner.needs_frame.set(true);
             }
         }))
@@ -449,6 +453,7 @@ impl PlatformWindow for AndroidWindow {
     }
 
     fn schedule_frame(&self) {
+        crate::requested(97);
         self.inner.needs_frame.set(true);
     }
 

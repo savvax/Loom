@@ -28,12 +28,10 @@ double loom_glass_margin(double side, bool dark);
 LoomGlassFieldRect loom_glass_image_rect(LoomGlassFieldRect box, bool dark);
 LoomGlassFieldRect loom_glass_group_image_rect(LoomGlassFieldRect box, double side, double spacing, bool dark);
 LoomGlassFieldSize loom_glass_field_size(double width, double height, double scale);
-bool loom_glass_affordable(int64_t width, int64_t height, int64_t segments);
 uint32_t loom_glass_halves(const float *_Nonnull values, size_t count, uint8_t *_Nonnull bytes, size_t length);
 bool loom_glass_fillable(const uint64_t *_Nonnull words, size_t count, double scale);
 bool loom_glass_field_exact(const uint64_t *_Nonnull words, size_t count, int64_t width, int64_t height);
 bool loom_glass_field_buildable(const uint64_t *_Nonnull words, size_t count, int64_t width, int64_t height, double scale);
-LoomBridgeAnswer loom_glass_segments(const uint64_t *_Nonnull words, size_t count, double tolerance, size_t limit);
 bool loom_glass_segments_read(uint64_t id, float *_Nonnull values, size_t length);
 LoomBridgeAnswer loom_glass_field_schedule(const uint64_t *_Nonnull words, size_t count, int64_t width, int64_t height,
                                           LoomGlassFieldStage *_Nonnull stages, size_t length);

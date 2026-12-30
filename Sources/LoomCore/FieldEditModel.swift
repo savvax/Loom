@@ -67,7 +67,6 @@ public struct LoomFieldEditor: Equatable, Sendable {
     public var selection: Range<Int> { characters(edit.selection) }
     public var marked: Range<Int>? { edit.marked.map(characters) }
     public var selectedText: String { edit.selected }
-    public var markedText: String? { edit.marked.map { edit[$0] } }
     public var utf16Count: Int { edit.length }
     public var utf16Selection: LoomUTF16Range { Self.units(edit.selection) }
     public var utf16Marked: LoomUTF16Range? { edit.marked.map(Self.units) }
@@ -89,8 +88,6 @@ public struct LoomFieldEditor: Equatable, Sendable {
     }
 
     private func unit(_ offset: Int, _ rounding: LoomUTF16Boundary) -> Int { edit.offset(character: characterIndex(forUTF16: offset, rounding: rounding)) }
-
-    public mutating func beginSession(_ id: UInt64) { edit.send(.beginSession, session: id) }
 
     @discardableResult
     public mutating func event(_ action: LoomTextEdit.Action, _ text: String = "", start: Int = 0, end: Int = 0, cursor: Int = 0, session: UInt64? = nil) -> LoomFieldEditResult {

@@ -50,7 +50,6 @@ extension Screen {
     }
 
     func stepSlides(at time: Double, pagers: Bool? = nil) {
-        if pagers == true { steppedPagers = true }
         for (id, slide) in slides {
             guard let strip = slide.strip else {
                 slides[id] = nil

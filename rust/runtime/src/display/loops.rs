@@ -121,6 +121,31 @@ impl Loop {
         Self { lag: self.lag + by, ..self.clone() }
     }
 
+    pub fn span(&self) -> Option<[f64; 4]> {
+        let [start, duration, reverses, repeats] = self.keys()?.timing();
+        Some([start + self.lag, duration, reverses, repeats])
+    }
+
+    pub fn progress(&self, time: f64) -> Option<f64> {
+        self.keys()?.progress(time - self.lag)
+    }
+
+    pub fn plane(&self, progress: f64) -> Option<loom_motion::transforms::Matrix> {
+        let Movement::Keys { playing, is_mirrored } = &*self.movement else { return None };
+        playing.source.plane(progress, *is_mirrored)
+    }
+
+    pub fn window(&self, progress: f64, size: [f64; 2]) -> Option<super::rect_mask::Window> {
+        self.keys()?.window(Some(progress), size)
+    }
+
+    pub fn placing_times(&self) -> impl Iterator<Item = f64> + '_ {
+        let source = self.keys().map(|keys| &keys.source);
+        let turns = source.and_then(|source| source.matrix_keys()).unwrap_or(&[]);
+        let masks = source.and_then(|source| Some(source.rect_mask.as_ref()?.segments().keys())).unwrap_or(&[]);
+        turns.iter().chain(masks).copied()
+    }
+
     pub fn media_start(&self) -> Option<f64> {
         if self.lag == 0. { self.keys()?.media_start() } else { None }
     }
@@ -187,9 +212,10 @@ impl Loop {
             Movement::Finite(..) => return,
             Movement::Keys { playing, is_mirrored } => (playing, *is_mirrored),
         };
-        if part == LoopPart::Matrix && let Some((frames, segments)) = playing.source.matrix_frames() {
+        if part == LoopPart::Matrix && let Some(keys) = playing.source.matrix_keys() {
             let [start, duration, reverses, repeats] = playing.timing();
             rows.push([7., 22., 0., start + self.lag, duration, reverses, repeats]);
+            let plane = |at: usize, fraction| playing.source.plane_between(at, at + 1, fraction, mirrored).unwrap_or(loom_motion::transforms::Matrix::IDENTITY);
             let mut push = |time, frame: loom_motion::transforms::Matrix| {
                 rows.push([8., time, 3., 0., 0., 1., 1.]);
                 for chunk in frame.0.chunks(6) {
@@ -199,16 +225,16 @@ impl Loop {
                 }
             };
             let resolution = (duration * 480.).min(super::timing::MOST_FRAMES as f64);
-            for (pair, times) in frames.windows(2).zip(segments.keys().windows(2)) {
+            for (at, times) in keys.windows(2).enumerate() {
                 let span = times[1] - times[0];
-                let projected = [1, 3, 4, 7].iter().any(|&i| pair[0].0[i] != 0. || pair[1].0[i] != 0.);
+                let projected = [plane(at, 0.), plane(at, 1.)].iter().any(|frame| [1, 3, 4, 7].iter().any(|&i| frame.0[i] != 0.));
                 let pieces = if projected { ((span * resolution).ceil() as usize).next_power_of_two() } else { 1 };
                 for step in 0..pieces {
                     let fraction = step as f64 / pieces as f64;
-                    push(times[0] + span * fraction, pair[0].interpolated(pair[1], fraction));
+                    push(times[0] + span * fraction, plane(at, fraction));
                 }
             }
-            push(1., frames[frames.len() - 1]);
+            push(1., plane(keys.len() - 2, 1.));
             rows[base][2] = ((rows.len() - base - 1) / 4) as f64;
             return;
         }

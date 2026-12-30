@@ -1,5 +1,4 @@
 use crate::border::{Number, guard, lend, lend_written};
-use loom_vectors::keyframe_mask::Planar;
 use loom_motion::{Property, Rect, KeyframeClock, KeyframeOptions, KeyframeTimeline, KeyframeWarp, Segments, Timing, Track};
 
 impl Number for KeyframeWarp {}
@@ -42,8 +41,6 @@ control_calls! {
         let mix = |a: f64, b: f64| a + (b - a) * progress;
         Rect::new(mix(x, u), mix(y, v), mix(w, width), mix(h, height))
     };
-    fn loom_sampling_conjugate(matrix:Planar,x:f64,y:f64,sx:f64,sy:f64) -> Planar = matrix,
-        matrix.conjugated([x, y], [sx, sy]);
     fn loom_sampling_clock(start:f64,duration:f64,offset:f64,repeats:f32,reverse:bool,phase:f64) -> KeyframeClock =
         KeyframeClock::starting(&KeyframeOptions::default(), 0.), {
             let options = KeyframeOptions {
@@ -175,6 +172,7 @@ control_calls! {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use loom_vectors::keyframe_mask::Planar;
 
     fn close(matrix: Planar, expected: [f64; 9]) {
         let found = [
@@ -210,16 +208,16 @@ mod tests {
 
     #[test]
     fn a_conjugated_matrix_scales_and_conjugates_around_the_pivot() {
-        let identity = loom_sampling_conjugate(planar([1., 0., 0., 0., 1., 0., 0., 0., 1.]), 10., 20., 2., 4.);
+        let identity = planar([1., 0., 0., 0., 1., 0., 0., 0., 1.]).conjugated([10., 20.], [2., 4.]);
         assert!((identity.m11 - 1.).abs() <= 1e-9);
         assert!((identity.m22 - 1.).abs() <= 1e-9);
         assert!(identity.m41.abs() <= 1e-9);
         assert!(identity.m42.abs() <= 1e-9);
         assert!((identity.m44 - 1.).abs() <= 1e-9);
-        let scaled = loom_sampling_conjugate(planar([1., 0., 0., 0., 1., 0., 5., 3., 1.]), 10., 20., 2., 4.);
+        let scaled = planar([1., 0., 0., 0., 1., 0., 5., 3., 1.]).conjugated([10., 20.], [2., 4.]);
         assert!((scaled.m41 - 10.).abs() <= 1e-9);
         assert!((scaled.m42 - 12.).abs() <= 1e-9);
-        let around = loom_sampling_conjugate(planar([2., 0., 0., 0., 2., 0., 0., 0., 1.]), 10., 20., 0., 0.);
+        let around = planar([2., 0., 0., 0., 2., 0., 0., 0., 1.]).conjugated([10., 20.], [0., 0.]);
         assert!((around.m11 - 2.).abs() <= 1e-9);
         assert!((around.m22 - 2.).abs() <= 1e-9);
         assert!((around.m41 + 10.).abs() <= 1e-9);
@@ -230,7 +228,7 @@ mod tests {
     fn a_conjugated_matrix_handles_shear_perspective_and_negative_scale() {
         let matrix = planar([1.5, 0.25, 0.002, -0.5, 2.0, -0.004, 8.0, -12.0, 1.25]);
         close(
-            loom_sampling_conjugate(matrix, 10., -5., -2., 4.),
+            matrix.conjugated([10., -5.], [-2., 4.]),
             [1.49, -0.495, -0.001, 0.24, 2.005, -0.001, -17.2, -39.275, 1.255],
         );
     }

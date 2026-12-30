@@ -370,7 +370,6 @@ final class ShaderPassTests: XCTestCase {
         XCTAssertTrue(pass.extendsEdges)
         XCTAssertTrue(pass.linearLight)
         XCTAssertNil(LoomShaderPass.list(.list([.record(["blur": .int(2), "within": .list([.int(0), .int(0), .int(0), .int(4)])])]), trusted: true, theme: .light, space: space))
-        XCTAssertEqual(LoomShaderChainPlan.normalizedWithin(SIMD4(12, 0, 24, 60), size: CGSize(width: 48, height: 48)), SIMD4(0.25, 0, 0.75, 1))
 
         guard LoomShaders.isAvailable, LoomShaders.shared.passBuiltins != nil else { throw XCTSkip("Metal device and LoomUI shader library required") }
         let width = 48, height = 48

@@ -38,7 +38,9 @@ struct InstanceTexture {
 enum InstanceRaster {
     static func draw(_ packed: [Float], width: Int, height: Int, size: CGSize, fragment: LoomShaderMachine?,
                      texture: InstanceTexture?, inputs: [BoundInput], arguments: [SIMD4<Float>], time: Float, covers: Bool) -> [UInt8] {
-        var color = [SIMD4<Float>](repeating: .zero, count: width * height)
+        let pixels = width * height
+        guard pixels > 0, pixels <= 16 << 20 else { return [] }
+        var bgra = [UInt8](repeating: 0, count: pixels * 4)
         if !inputs.isEmpty {
             fragment?.sampler = { image, uv, level in
                 guard image == .input0 || image == .input1, let input = image == .input0 ? inputs.first : inputs.dropFirst().first else { return .zero }
@@ -48,7 +50,7 @@ enum InstanceRaster {
         defer { if !inputs.isEmpty { fragment?.sampler = { _, _, _ in .zero } } }
         guard packed.isEmpty || LoomShaderMachine.drawRecords(packed, fragment: fragment, width: width, size: SIMD2(Float(size.width), Float(size.height)),
                                                               arguments: arguments, time: time, texture: texture?.bgra ?? [], columns: texture?.width ?? 0,
-                                                              linear: texture?.linear ?? false, into: &color) else { return [] }
-        return LoomShaderMachine.bgra(color, covers: covers)
+                                                              linear: texture?.linear ?? false, covers: covers, into: &bgra) else { return [] }
+        return bgra
     }
 }

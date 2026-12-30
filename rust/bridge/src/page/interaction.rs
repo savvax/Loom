@@ -2945,6 +2945,229 @@ pub(super) mod tests {
         assert!(crate::free(id));
     }
 
+    fn shown_edit(id: u64) -> (String, usize) {
+        crate::with_page_snapshot(id, |s| {
+            let edit = &s.layout.focused_field().unwrap().1.edit;
+            (edit.text().to_owned(), edit.caret())
+        })
+        .unwrap()
+    }
+
+    fn typed_over(own: &str, options: &str, inputs: &[Typed<'_>]) -> (String, usize) {
+        let id = open(&format!(
+            "state own = \"{own}\"\nTextField(\"Name\", text: $own){options}"
+        ));
+        type_field(id, Typed::Focus(Some(0), None));
+        for input in inputs {
+            type_field(id, *input);
+        }
+        let shown = shown_edit(id);
+        let stored = crate::with_page_snapshot(id, |s| {
+            s.session
+                .values()
+                .text(s.session.state()[0])
+                .unwrap()
+                .to_owned()
+        })
+        .unwrap();
+        assert_eq!(stored, shown.0);
+        assert!(crate::free(id));
+        shown
+    }
+
+    #[test]
+    fn a_text_of_the_document_longer_than_the_limit_can_be_replaced_and_does_not_grow() {
+        let all = Typed::Select([0, 6]);
+        let marked = Typed::Marked {
+            text: "uvwxyz1",
+            start: 7,
+            end: 7,
+        };
+        for (name, inputs, text, caret) in [
+            ("same text", &[all, Typed::Text("abcdef")][..], "abcdef", 6),
+            ("typing", &[all, Typed::Text("uvwxyz1")], "uvwxyz", 6),
+            ("paste", &[all, Typed::Paste("uvwxyz1")], "uvwxyz", 6),
+            (
+                "replace",
+                &[Typed::Replace {
+                    range: [0, 6],
+                    text: "uvwxyz1",
+                    marked: None,
+                }],
+                "uvwxyz",
+                6,
+            ),
+            (
+                "a part",
+                &[Typed::Select([1, 3]), Typed::Text("xyz")],
+                "axydef",
+                3,
+            ),
+            ("composition", &[all, marked, Typed::Unmark], "uvwxyz", 6),
+            ("at the end", &[Typed::Text("g")], "abcdef", 6),
+            (
+                "after a deletion",
+                &[
+                    Typed::Replace {
+                        range: [5, 6],
+                        text: "",
+                        marked: None,
+                    },
+                    Typed::Text("gh"),
+                ],
+                "abcde",
+                5,
+            ),
+            (
+                "after a short text",
+                &[all, Typed::Text("xy"), Typed::Text("zab")],
+                "xyz",
+                3,
+            ),
+        ] {
+            assert_eq!(
+                typed_over("abcdef", ".limit(3)", inputs),
+                (text.to_owned(), caret),
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_field_within_its_limit_cuts_what_was_typed_and_keeps_whole_characters() {
+        for (limit, own, at, typed, text, caret) in [
+            (4, "", 0, "123456", "1234", 4),
+            (4, "234", 0, "19", "1234", 1),
+            (3, "ab", 2, "cd", "abc", 3),
+            (2, "", 0, "ab👩‍👩‍👧", "ab", 2),
+            (3, "yz", 0, "👍🏽x", "👍🏽yz", 4),
+        ] {
+            let inputs = [Typed::Select([at, at]), Typed::Text(typed)];
+            assert_eq!(
+                typed_over(own, &format!(".limit({limit})"), &inputs),
+                (text.to_owned(), caret),
+                "{typed}"
+            );
+        }
+        let all = [Typed::Select([0, 99]), Typed::Text("👍🏽👍🏽👍🏽x")];
+        assert_eq!(
+            typed_over("👩‍👩‍👧be\u{301}", ".limit(2)", &all),
+            ("👍🏽👍🏽👍🏽".into(), 12)
+        );
+    }
+
+    #[test]
+    fn a_limit_follows_a_text_set_by_the_document_and_undo_brings_back_a_longer_one() {
+        use loom_runtime::controls::keyboard::{COMMAND, SHIFT};
+        let id = open("state own = \"ab\"\nTextField(\"Name\", text: $own).limit(3)");
+        type_field(id, Typed::Focus(Some(0), None));
+        update_first_slot(id, Input::Text("abcdefgh"));
+        type_field(id, Typed::Select([0, 8]));
+        type_field(id, Typed::Text("123456789"));
+        assert_eq!(shown_edit(id).0, "12345678");
+        let undo = Typed::Key {
+            code: 6,
+            letter: Some("z"),
+            flags: COMMAND,
+        };
+        type_field(id, undo);
+        assert_eq!(shown_edit(id).0, "abcdefgh");
+        type_field(
+            id,
+            Typed::Key {
+                code: 6,
+                letter: Some("z"),
+                flags: COMMAND | SHIFT,
+            },
+        );
+        assert_eq!(shown_edit(id).0, "12345678");
+        type_field(id, undo);
+        type_field(id, Typed::Select([8, 8]));
+        type_field(id, Typed::Text("i"));
+        assert_eq!(shown_edit(id).0, "abcdefgh");
+        update_first_slot(id, Input::Text("a"));
+        type_field(id, Typed::Select([1, 1]));
+        type_field(id, Typed::Text("bcd"));
+        assert_eq!(shown_edit(id).0, "abc");
+        assert!(crate::free(id));
+    }
+
+    #[test]
+    fn a_word_moves_inside_a_text_longer_than_the_limit() {
+        install_field_host();
+        let moved = |options: &str| {
+            let id = open(&format!(
+                "state own = \"alpha beta\"\nTextField(\"Name\", text: $own){options}.frame(width: 200, height: 50)"
+            ));
+            press_word(id);
+            let point = Point { x: 199., y: 25. };
+            {
+                let handle = find::<PageHandle>(id).unwrap();
+                let mut guard = handle.lock().unwrap();
+                assert!(
+                    guard
+                        .as_mut()
+                        .unwrap()
+                        .page
+                        .typing()
+                        .unwrap()
+                        .lift_text(point)
+                );
+            }
+            type_field(
+                id,
+                Typed::Drop {
+                    point,
+                    offset: None,
+                    flags: 0,
+                },
+            );
+            let shown = shown_edit(id).0;
+            assert!(crate::free(id));
+            shown
+        };
+        assert_ne!(moved(""), "alpha beta");
+        assert_eq!(moved(".limit(3)"), moved(""));
+    }
+
+    #[test]
+    fn only_a_tall_text_field_takes_a_line_break() {
+        use loom_runtime::controls::keyboard::SHIFT;
+        install_field_host();
+        let broken = |field: &str, input: Typed<'_>| {
+            let id = hosted(&format!(
+                "state own = \"a\"\n{field}.frame(width: 180, height: 80)"
+            ));
+            type_field(id, Typed::Focus(Some(0), None));
+            type_field(id, Typed::Select([1, 1]));
+            let answer = type_field(id, input);
+            let shown = shown_edit(id).0;
+            assert!(crate::free(id));
+            (answer, shown)
+        };
+        let enter = Typed::Key {
+            code: 36,
+            letter: None,
+            flags: SHIFT,
+        };
+        for input in [enter, Typed::Paste("b\nc")] {
+            let tall = r#"TextField("Note", text: $own).lineLimit(2)"#;
+            assert!(broken(tall, input).1.contains('\n'));
+            for field in [
+                r#"SearchField("Find", text: $own)"#,
+                r#"TokenField("People", text: $own, tokens: [])"#,
+            ] {
+                let single = broken(field, input);
+                assert!(!single.1.contains('\n'), "{field}");
+                assert_eq!(
+                    broken(&format!("{field}.lineLimit(2)"), input),
+                    single,
+                    "{field}"
+                );
+            }
+        }
+    }
+
     #[test]
     fn hosted_field_filters_typing_and_paste_before_counting() {
         let id = open(r#"state digits = ""

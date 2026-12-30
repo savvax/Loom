@@ -120,8 +120,8 @@ private final class PicturesWindow: LoomRenderWindow {
 
     func perform<T>(_ work: () throws -> T) rethrows -> T { try work() }
     func retitle(_ title: String) {}
-    func redraw() {}
-    func wake(after seconds: Double) {}
+    func redraw(_ reason: UInt32) {}
+    func wake(after seconds: Double, reason: UInt32) {}
     func pace(_ seconds: Double) {}
     func shield(_ isShielded: Bool) {}
     func signal() {}

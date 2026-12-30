@@ -441,7 +441,7 @@ pub(super) mod tests {
     pub(in super::super) fn glass_uniforms(shape: &host::Shape) -> Option<Vec<f32>> {
         let host::Shape::Glass(glass) = shape else { return None };
         glass.effect.steps.iter().find_map(|step| match step {
-            EffectStep::Draw { fragment: "glass_frag" | "glass_rim_frag" | "glass_tint_rim_frag", bindings, .. } => match bindings.get(2) {
+            EffectStep::Draw { fragment: "glass_frag" | "glass_rim_frag", bindings, .. } => match bindings.get(2) {
                 Some(EffectBinding::Uniform(values)) => Some(values.to_vec()),
                 _ => None,
             },
@@ -520,7 +520,7 @@ pub(super) mod tests {
                     let shape = &s.frame.items.last()?.shape;
                     let host::Shape::Glass(glass) = shape else { return None };
                     let refraction = *glass_uniforms(shape)?.get(6)?;
-                    let has_rim = glass.effect.steps.iter().any(|step| matches!(step, EffectStep::Draw { fragment: "rim_frag" | "glass_rim_frag" | "glass_tint_rim_frag", .. }));
+                    let has_rim = glass.effect.steps.iter().any(|step| matches!(step, EffectStep::Draw { fragment: "rim_frag" | "glass_rim_frag", .. }));
                     Some((refraction, has_rim, Rc::clone(&glass.effect), glass::cached_lens_totals()))
                 })
             })

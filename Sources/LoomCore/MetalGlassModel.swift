@@ -402,7 +402,7 @@ public enum MetalGlassRimPacker {
     }
 }
 
-private extension LoomGlassPixels {
+extension LoomGlassPixels {
     var pair: [Int] { [x, y] }
 }
 
@@ -429,13 +429,14 @@ public struct MetalGlassPyramidPlan: Equatable {
     public var captureHalf: Bool { get { raw.captureHalf } set { raw.captureHalf = newValue } }
     public var extent: [Double] { get { [raw.extent.0, raw.extent.1] } set { raw.extent = (newValue[0], newValue[1]) } }
 
-    public var skipsPyramid: Bool { loom_glass_skips_pyramid(raw) }
-    public var captureLossyByRule: Bool { loom_glass_capture_lossy_by_rule(raw) }
-    public var pyramidLossyByRule: Bool { loom_glass_pyramid_lossy_by_rule(raw) }
-    public var texCoordBase: [Int] { loom_glass_tex_coord_base(raw).pair }
-    public var capOriginCanvas: [Int] { loom_glass_cap_origin_canvas(raw).pair }
-    public var storedSize: [Int] { loom_glass_stored_size(raw).pair }
-    public var geometry: MetalGlassCapture { MetalGlassCapture(loom_glass_geometry(raw)) }
+    var derived: LoomGlassDerived { loom_glass_geometry(raw) }
+    public var skipsPyramid: Bool { derived.skipsPyramid }
+    public var captureLossyByRule: Bool { derived.captureLossyByRule }
+    public var pyramidLossyByRule: Bool { derived.pyramidLossyByRule }
+    public var texCoordBase: [Int] { derived.texCoordBase.pair }
+    public var capOriginCanvas: [Int] { derived.capOriginCanvas.pair }
+    public var storedSize: [Int] { derived.storedSize.pair }
+    public var geometry: MetalGlassCapture { MetalGlassCapture(derived.capture) }
 
     public init(scene: MetalGlassScene) {
         let opts = scene.renderOptions, n = scene.inputs.numbers

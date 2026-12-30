@@ -183,6 +183,7 @@ pub(super) fn prepare(window: &mut Window, cx: &App) {
             flush();
             super::loom_host_drawing();
             frame_log::asked(Why::Scroll);
+            frame_log::count(frame_log::Work::Refill);
             super::restage_at(window, cx, Some(time));
             if let Some(change) = held
                 && NEXT.with_borrow(|s| s.as_ref().is_some_and(|s| eligible(s, window) && s.scene.indicator_offset().is_some()))
@@ -496,23 +497,29 @@ fn pointer_travel_across_a_hosted_page_only_reports_an_action() {
 #[cfg(all(test, feature = "capture", feature = "desktop"))]
 #[test]
 fn a_long_wheel_scroll_requests_each_new_strip_outside_dispatch_and_draw() {
-    check_rows(Source::Wheel);
+    check_rows(Source::Wheel, false);
 }
 
 #[cfg(all(test, feature = "capture", feature = "desktop"))]
 #[test]
 fn a_drag_and_its_fling_refill_outside_the_window_frame() {
-    check_rows(Source::Drag);
+    let reference = check_rows(Source::Drag, false);
+    let echo = check_rows(Source::Drag, true);
+    assert_eq!(reference.len(), 5);
+    assert_eq!(echo.len(), reference.len());
+    for (i, (a, b)) in reference.iter().zip(echo).enumerate() {
+        assert!(a == &b, "scroll report changed sample {i}");
+    }
 }
 
 #[cfg(all(test, feature = "capture", feature = "desktop"))]
 #[test]
 fn a_trackpad_glide_moves_rows_without_host_calls_on_moving_frames() {
-    check_rows(Source::Fling);
+    check_rows(Source::Fling, false);
 }
 
 #[cfg(all(test, feature = "capture", feature = "desktop"))]
-fn check_rows(source: Source) {
+fn check_rows(source: Source, echo: bool) -> Vec<Vec<u8>> {
     use gpui::{ScrollSource, TouchPhase};
     use super::{TEST_TIME, capture_context, forget, install_hooks, screen, loom_host_page_begin, loom_host_page_place};
     use gpui::{AnyWindowHandle, AppContext, PlatformInput, ScrollDelta, ScrollEvent, point, px, size};
@@ -520,6 +527,7 @@ fn check_rows(source: Source) {
         static ROOT: Cell<u64> = const { Cell::new(0) };
         static PAGE: Cell<u64> = const { Cell::new(0) };
         static CALLS: Cell<usize> = const { Cell::new(0) };
+        static ECHO: Cell<bool> = const { Cell::new(false) };
         static SUM: Cell<f32> = const { Cell::new(0.) };
         static WHEELS: Cell<usize> = const { Cell::new(0) };
     }
@@ -580,6 +588,10 @@ fn check_rows(source: Source) {
     let root = loom_bridge::loom_page_open(body.as_ptr(), body.len(), 2, config.as_ptr(), config.len());
     assert_eq!(root.state, 0);
     assert_eq!(loom_bridge::loom_page_advance(root.id, config.as_ptr(), config.len()).state, 0);
+    ECHO.set(echo);
+    WHEELS.set(0);
+    SUM.set(0.);
+    let mut pictures = Vec::new();
     ROOT.set(root.id);
     PAGE.set(page.id);
     install_hooks(draw, mouse, wheel, key);
@@ -591,7 +603,13 @@ fn check_rows(source: Source) {
         window.draw(cx).clear(cx);
     }).unwrap();
     extern "C" fn glide(x: f32, y: f32, dx: f32, dy: f32) -> bool {
-        if dy != 0. { wheel(x, y, dx, dy, true); }
+        if dy != 0. {
+            wheel(x, y, dx, dy, true);
+            if ECHO.get() {
+                super::redraw_from_host(51);
+                super::redraw_alone();
+            }
+        }
         dy != 0.
     }
     extern "C" fn lift(_: f64, _: f64) -> bool { false }
@@ -629,6 +647,7 @@ fn check_rows(source: Source) {
     }
     if dragging {
         assert!(WHEELS.get() >= 2);
+        frame_log::system::open(true);
         cx.update_window(handle, |_, window, cx| {
             super::scroll_event(&ScrollEvent { position: at, source: if trackpad { ScrollSource::default() } else { ScrollSource::Touch }, touch_phase: TouchPhase::Ended, delta: ScrollDelta::Pixels(Default::default()), ..Default::default() }, window, cx);
         }).unwrap();
@@ -645,6 +664,9 @@ fn check_rows(source: Source) {
             cx.update_window(handle, |_, window, cx| {
                 super::turn_scene(window, cx);
                 window.draw(cx).clear(cx);
+                if matches!(painted, 1 | 25 | 50 | 75 | 100) {
+                    pictures.push(window.render_to_image().unwrap().into_bytes());
+                }
                 let expected = motion.position_at(time);
                 let shown = SHOWN.with_borrow(|s| s.as_ref()?.scene.indicator_offset());
                 assert_eq!(shown, Some(expected), "fling frame {painted}");
@@ -652,7 +674,20 @@ fn check_rows(source: Source) {
             }).unwrap();
             assert_eq!(CALLS.get(), 0, "calls before queued delivery on frame {painted}");
             cx.run_until_parked();
+            if !trackpad && painted == 100 {
+                use frame_log::{Work, total};
+                assert_eq!(total(Work::Presented), 100);
+                assert_eq!(total(Work::Refill), 7);
+                assert_eq!(total(Work::Frame), total(Work::Refill));
+                assert_eq!(total(Work::Staged), total(Work::Refill));
+                assert_eq!(total(Work::Placed), total(Work::Refill));
+                assert_eq!(total(Work::Scene), 14);
+                assert_eq!(total(Work::Redraw), if echo { 7 } else { 0 });
+                assert_eq!(total(Work::Window), if echo { 7 } else { 0 });
+                assert_eq!(total(Work::Queued), 0);
+            }
         }
+        frame_log::system::open(false);
         if trackpad {
             assert!(painted > 10);
             assert!((1..painted as usize / 2).contains(&(WHEELS.get() - before)));
@@ -673,4 +708,5 @@ fn check_rows(source: Source) {
     assert!(loom_bridge::loom_bridge_free(page.id) && loom_bridge::loom_bridge_free(root.id));
     TEST_TIME.set(None);
     forget();
+    pictures
 }

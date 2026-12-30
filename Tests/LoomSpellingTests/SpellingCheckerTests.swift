@@ -73,7 +73,7 @@ final class SpellingCheckerTests: XCTestCase {
         let dictionary = try SpellingSamples.dictionary("SET UTF-8\nTRY ·\n", "1\npel\n")
         let checker = LoomSpellingChecker { _, done in done([dictionary]) }
         let text = "👍🏽 pel·licula-pelk"
-        XCTAssertEqual(checker.misspellings(among: LoomSpellingWord.words(in: text)), [5..<15, 16..<20])
+        XCTAssertEqual(checker.misspellings(in: text), [5..<15, 16..<20])
         checker.learn("pel·licula")
         XCTAssertEqual(marked(checker, text), ["pelk"])
         checker.ignore("pelk")
@@ -141,15 +141,15 @@ final class SpellingCheckerTests: XCTestCase {
         XCTAssertEqual(texts("~/wrold ./wrold ../wrold /wrold this/that"), ["this", "that"])
         let short = String(repeating: "wrold,", count: 42), long = String(repeating: "wrold,", count: 43)
         XCTAssertEqual(texts(short + " hello " + long).count, 43)
-        XCTAssertEqual(LoomSpellingWord.surroundings(of: 5_000..<5_000, in: Array(repeating: 0x61, count: 10_000)), 4_743..<5_257)
     }
 
-    func testAPartOfATextIsReadAsInTheWhole() {
-        let letters = Array("one two-three, @four five".utf16)
-        XCTAssertEqual(LoomSpellingWord.surroundings(of: 6..<6, in: letters), 4..<14)
-        XCTAssertEqual(LoomSpellingWord.surroundings(of: 3..<4, in: letters), 0..<14)
-        XCTAssertEqual(LoomSpellingWord.surroundings(of: 90..<99, in: letters), 21..<25)
-        XCTAssertEqual(LoomSpellingWord.words(in: letters, 4..<20).map(\.range), [4..<13])
+    func testAPartOfATextIsReadAsInTheWhole() throws {
+        let checker = try checker(), letters = Array("one two-three, @four five".utf16)
+        XCTAssertEqual(checker.check(letters, in: 6..<6).checked, 4..<14)
+        XCTAssertEqual(checker.check(letters, in: 3..<4).checked, 0..<14)
+        XCTAssertEqual(checker.check(letters, in: 90..<99).checked, 21..<25)
+        XCTAssertEqual(checker.check(Array(repeating: 0x61, count: 10_000), in: 5_000..<5_000).checked, 4_743..<5_257)
+        XCTAssertEqual(checker.check(letters, in: 0..<letters.count, typingAt: 5).typed, 4..<13)
     }
 
     func testLongTextChecksWholeTextAndMatchesWordByWord() throws {
@@ -157,9 +157,15 @@ final class SpellingCheckerTests: XCTestCase {
         let chunk = "hello wrold машина-лапма привет мошина "
         let long = String(repeating: chunk, count: 400)
         let whole = checker.misspellings(in: long)
-        let among = checker.misspellings(among: LoomSpellingWord.words(in: long))
+        let letters = Array(long.utf16)
+        var turns: [Range<Int>] = [], at = 0
+        while at < letters.count {
+            let turn = checker.check(letters, in: at..<letters.count, longestTurn: 0)
+            turns = turns.filter { !$0.overlaps(turn.checked) } + turn.misspellings
+            at = turn.checked.upperBound
+        }
         XCTAssertEqual(whole.count, 1_200)
-        XCTAssertEqual(whole, among)
+        XCTAssertEqual(whole, turns)
         checker.learn("wrold")
         XCTAssertEqual(checker.misspellings(in: long).count, 800)
     }

@@ -24,30 +24,26 @@ final class GlassBoardTests: XCTestCase {
         }
     }
 
-    private typealias Board = LoomGlassBoard<Glass, Glass>
+    private typealias Board = LoomGlassBoard<Glass>
 
     private func draw(_ board: Board, root: Layer, _ drawn: inout [String], changes: Set<String> = []) -> Int {
         var names: [String] = []
         let count = board.draw(board.ordered(from: root) { $0.children }, group: {
             names.append($0.name)
             return changes.contains($0.name)
-        }, commit: { names.append("commit") }, control: {
-            names.append($0.name)
-            return changes.contains($0.name)
-        })
+        }, commit: { names.append("commit") })
         drawn = names
         return count
     }
 
-    func testGlassIsDrawnInPaintOrderAndControlsComeLast() {
+    func testGlassIsDrawnInPaintOrderBeforeTheCommit() {
         let front = Layer(), inner = Layer(), back = Layer([inner])
         let root = Layer([back, front])
         let board = Board()
-        board.register(control: Glass("control"), owner: root)
         for (name, owner) in [("front", front), ("inner", inner), ("back", back)] { board.register(Glass(name), owner: owner) }
         var names: [String] = []
-        XCTAssertEqual(draw(board, root: root, &names, changes: ["inner", "control"]), 2)
-        XCTAssertEqual(names, ["back", "inner", "front", "commit", "control"])
+        XCTAssertEqual(draw(board, root: root, &names, changes: ["inner"]), 1)
+        XCTAssertEqual(names, ["back", "inner", "front", "commit"])
     }
 
     func testGlassOutsideTheTreeIsDrawnAfterTheRest() {
@@ -59,48 +55,41 @@ final class GlassBoardTests: XCTestCase {
     }
 
     func testUnmountedGlassLeavesTheBoard() {
-        let root = Layer(), other = Layer()
-        let board = Board(), gone = Glass("gone"), control = Glass("control")
+        let root = Layer()
+        let board = Board(), gone = Glass("gone")
         gone.isMounted = false
         gone.isBusy = true
-        control.isMounted = false
         board.register(gone, owner: root)
-        board.register(control: control, owner: other)
         var names: [String] = []
-        XCTAssertEqual(draw(board, root: root, &names, changes: ["gone", "control"]), 0)
+        XCTAssertEqual(draw(board, root: root, &names, changes: ["gone"]), 0)
         XCTAssertEqual(names, ["commit"])
         XCTAssertTrue(board.isEmpty)
         XCTAssertFalse(board.busy)
-        XCTAssertEqual([gone.unmounts, control.unmounts], [1, 1])
+        XCTAssertEqual(gone.unmounts, 1)
     }
 
     func testTheBoardIsBusyWhileSomethingOnItMoves() {
-        let root = Layer(), other = Layer()
-        let board = Board(), glass = Glass("glass"), control = Glass("control")
+        let root = Layer()
+        let board = Board(), glass = Glass("glass")
         board.register(glass, owner: root)
-        board.register(control: control, owner: other)
         var names: [String] = []
-        for moving in [glass, control] {
-            moving.isBusy = true
-            _ = draw(board, root: root, &names)
-            XCTAssertTrue(board.busy)
-            moving.isBusy = false
-        }
+        glass.isBusy = true
+        _ = draw(board, root: root, &names)
+        XCTAssertTrue(board.busy)
+        glass.isBusy = false
         _ = draw(board, root: root, &names)
         XCTAssertFalse(board.busy)
     }
 
     func testOnlyGlassWithAnotherKeyStateBecomesDirty() {
-        let board = Board(), active = Glass("active"), inactive = Glass("inactive"), control = Glass("control")
+        let board = Board(), active = Glass("active"), inactive = Glass("inactive")
         inactive.key = false
-        let owners = [Layer(), Layer(), Layer()]
+        let owners = [Layer(), Layer()]
         board.register(active, owner: owners[0])
         board.register(inactive, owner: owners[1])
-        board.register(control: control, owner: owners[2])
         board.follow(keyWindow: false)
         XCTAssertTrue(active.dirty)
         XCTAssertFalse(inactive.dirty)
-        XCTAssertTrue(control.dirty)
     }
 
     func testOnePassIsScheduledAtATimeAndTimesAreKeptApart() {

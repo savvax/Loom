@@ -8,9 +8,8 @@ protocol LoomGlassBoardMember: AnyObject {
     func follow(keyWindow: Bool) -> Bool
 }
 
-final class LoomGlassBoard<Group: LoomGlassBoardMember, Control: LoomGlassBoardMember> {
+final class LoomGlassBoard<Group: LoomGlassBoardMember> {
     private(set) var groups: [ObjectIdentifier: Group] = [:]
-    private(set) var controls: [ObjectIdentifier: Control] = [:]
     var stopFrames: (() -> Void)?
     private(set) var scheduled = false
     var watch = MetalGlassFrameWatch()
@@ -20,12 +19,10 @@ final class LoomGlassBoard<Group: LoomGlassBoardMember, Control: LoomGlassBoardM
     private(set) var lastPassSeconds = 0.0
     private(set) var lastHashSeconds = 0.0
 
-    var isEmpty: Bool { groups.isEmpty && controls.isEmpty }
+    var isEmpty: Bool { groups.isEmpty }
 
     func register(_ group: Group, owner: AnyObject) { groups[ObjectIdentifier(owner)] = group }
     func drop(owner: AnyObject) { groups[ObjectIdentifier(owner)] = nil }
-    func register(control: Control, owner: AnyObject) { controls[ObjectIdentifier(owner)] = control }
-    func drop(control owner: AnyObject) { controls[ObjectIdentifier(owner)] = nil }
 
     func schedule() -> Bool {
         guard !scheduled else { return false }
@@ -36,7 +33,6 @@ final class LoomGlassBoard<Group: LoomGlassBoardMember, Control: LoomGlassBoardM
     func startScheduled() { scheduled = false }
 
     func follow(keyWindow: Bool) {
-        for control in controls.values where control.follow(keyWindow: keyWindow) { control.dirty = true }
         for group in groups.values where group.follow(keyWindow: keyWindow) { group.dirty = true }
     }
 
@@ -50,7 +46,7 @@ final class LoomGlassBoard<Group: LoomGlassBoardMember, Control: LoomGlassBoardM
         return groups.sorted { (order[$0.key] ?? Int.max) < (order[$1.key] ?? Int.max) }.map { (id: $0.key, group: $0.value) }
     }
 
-    func draw(_ ordered: [(id: ObjectIdentifier, group: Group)], group: (Group) -> Bool, commit: () -> Void, control: (Control) -> Bool) -> Int {
+    func draw(_ ordered: [(id: ObjectIdentifier, group: Group)], group: (Group) -> Bool, commit: () -> Void) -> Int {
         var drawn = 0
         var busy = false
         for (id, member) in ordered {
@@ -63,15 +59,6 @@ final class LoomGlassBoard<Group: LoomGlassBoardMember, Control: LoomGlassBoardM
             busy = busy || member.isBusy
         }
         commit()
-        for (id, member) in controls {
-            guard member.isMounted else {
-                member.unmount()
-                controls[id] = nil
-                continue
-            }
-            if control(member) { drawn += 1 }
-            busy = busy || member.isBusy
-        }
         self.busy = busy
         return drawn
     }

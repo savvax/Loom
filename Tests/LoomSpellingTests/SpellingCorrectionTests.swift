@@ -9,7 +9,7 @@ final class SpellingCorrectionTests: XCTestCase {
         let word = try XCTUnwrap(LoomSpellingWord.words(in: "wrold").first), name = try XCTUnwrap(LoomSpellingWord.words(in: "Wrold").first)
         for checker in [own, served] {
             var answers: [String?] = []
-            _ = checker.misspellings(among: [word])
+            _ = checker.misspellings(in: word.text)
             checker.correction(for: word, startsSentence: false) { answers.append($0) }
             checker.correction(for: name, startsSentence: true) { answers.append($0) }
             checker.correction(for: name, startsSentence: false) { answers.append($0) }

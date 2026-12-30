@@ -1,4 +1,7 @@
-use super::characters::{Characters, Clusters};
+use super::{
+    characters::{Characters, Clusters},
+    limits::Limit,
+};
 use std::{borrow::Cow, collections::VecDeque, ops::Range, sync::Arc};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -96,6 +99,7 @@ pub struct TextEdit {
     pub multiline: bool,
     pub upstream: bool,
     pub limit: usize,
+    document_count: usize,
     pub allow: String,
     source: Option<Range<usize>>,
     marked: Option<Range<usize>>,
@@ -120,6 +124,7 @@ impl TextEdit {
             multiline,
             upstream: false,
             limit,
+            document_count: 0,
             allow: String::new(),
             source: None,
             marked: None,
@@ -129,6 +134,22 @@ impl TextEdit {
             undo: VecDeque::new(),
             future: Vec::new(),
         }
+    }
+
+    pub(crate) fn follow_limit(
+        &mut self,
+        rules: &impl Characters,
+        limit: usize,
+        document: &str,
+        secret: bool,
+    ) -> Result<(), FieldError> {
+        self.limit = limit;
+        self.document_count = if secret || limit == 0 || document.len() <= limit {
+            0
+        } else {
+            count(rules, document)?
+        };
+        Ok(())
     }
 
     pub fn shared_text(&self) -> Arc<str> {
@@ -323,6 +344,12 @@ impl TextEdit {
         if self.limit == 0 || insert.is_empty() {
             return Ok(insert);
         }
+        let limit = Limit {
+            count: self.limit,
+            document_count: self.document_count,
+            secret: false,
+        }
+        .most();
         let range = self.bytes(range);
         let head = &self.text()[..range.start];
         let tail = &self.text()[range.end..];
@@ -331,16 +358,16 @@ impl TextEdit {
             && !self.text().contains('\r')
             && !insert.contains('\r')
         {
-            let remaining = self.limit.saturating_sub(head.len() + tail.len());
+            let remaining = limit.saturating_sub(head.len() + tail.len());
             return Ok(&insert[..remaining.min(insert.len())]);
         }
         if head.encode_utf16().count() + tail.encode_utf16().count() + insert.encode_utf16().count()
-            <= self.limit
+            <= limit
         {
             return Ok(insert);
         }
         let kept = count(chars, &[head, tail].concat())?;
-        let available = self.limit.saturating_sub(kept);
+        let available = limit.saturating_sub(kept);
         let allowance = 2 * usize::from(!head.is_empty()) + 2 * usize::from(!tail.is_empty());
         let mut ends = Vec::new();
         let mut end = 0;
@@ -359,7 +386,7 @@ impl TextEdit {
             joined.push_str(head);
             joined.push_str(&insert[..end]);
             joined.push_str(tail);
-            if count(chars, &joined)? <= self.limit {
+            if count(chars, &joined)? <= limit {
                 return Ok(&insert[..end]);
             }
         }

@@ -104,6 +104,7 @@ pub(in super::super) fn stop_trackpad() -> bool {
 }
 
 fn present(flight: Flight, scene: stage::Scene) {
+    super::frame_log::moving(super::frame_log::Work::Retained);
     GLIDE_GENERATION.set(flight.generation);
     FLIGHT.set(Some(flight));
     let queued = NEXT.with_borrow(Option::is_some);
@@ -133,13 +134,14 @@ pub(in super::super) fn attach(scene: &mut stage::Scene, time: f64) {
 
 fn end(flight: Flight) {
     FLIGHT.take();
+    super::frame_log::rested();
     step(flight.at.x.into(), flight.at.y.into(), 0., 0.);
 }
 
 fn update(mut flight: Flight, position: f64, finished: bool) {
     FLIGHT.take();
     let dy = (flight.position - position) as f32;
-    if dy != 0. && !step(flight.at.x.into(), flight.at.y.into(), 0., dy) { return; }
+    if dy != 0. && !step(flight.at.x.into(), flight.at.y.into(), 0., dy) { return super::frame_log::rested(); }
     if finished { return end(flight); }
     flight.position = position;
     FLIGHT.set(Some(flight));
@@ -148,9 +150,9 @@ fn update(mut flight: Flight, position: f64, finished: bool) {
 pub(in super::super) fn restage(time: f64) {
     if let Some(flight) = FLIGHT.get() {
         let sample = flight.motion.sample(time);
-        let pending = super::super::PENDING.with_borrow(|p| p.redraw);
+        let pending = super::super::PENDING.with_borrow(|p| (p.redraw, p.redraw_alone));
         update(flight, sample.position, sample.finished);
-        super::super::PENDING.with_borrow_mut(|p| p.redraw = pending);
+        super::super::PENDING.with_borrow_mut(|p| (p.redraw, p.redraw_alone) = pending);
     }
 }
 

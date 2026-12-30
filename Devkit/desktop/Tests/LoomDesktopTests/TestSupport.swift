@@ -322,8 +322,8 @@ class TestRenderWindow: LoomRenderWindow {
         return try work()
     }
 
-    func redraw() { redraws += 1 }
-    func wake(after seconds: Double) { wake = seconds }
+    func redraw(_ reason: UInt32) { redraws += 1 }
+    func wake(after seconds: Double, reason: UInt32) { wake = seconds }
     func pace(_ seconds: Double) { loom_host_pace(seconds) }
     func retitle(_ title: String) {}
     func show(cursor: UInt32) { cursors.append(cursor) }

@@ -19,13 +19,8 @@ LoomAccessActions loom_access_actions(uint8_t kind, bool disabled, bool interact
 uint8_t loom_access_part(uint8_t kind, bool hidden, bool sensitive, bool reads, bool owns, bool native, bool scroll, bool pager);
 double loom_access_distance(double start, double end, double low, double high);
 typedef struct { LoomControlRect bounds; double shown; uint32_t slide; } LoomSpokenSurface;
-typedef struct { uint64_t page, identity, revision; uint32_t instance; bool focused, linked, sensitive; } LoomSpokenItem;
-typedef struct { uint8_t press, adjust; bool menu, focus, reveal; int8_t selected; bool changes, unclipped; double value; } LoomSpokenRights;
-typedef struct { LoomControlRect frame; bool present, selected, press, menu; } LoomSpokenSegment;
-LoomSpokenSegment loom_access_segment(LoomSpokenItem item, size_t index, const uint8_t *_Nonnull text, size_t count);
-LoomSpokenRights loom_access_rights(LoomSpokenItem item, int32_t direction);
+typedef struct { uint64_t page, identity, revision; uint32_t instance; } LoomSpokenPlace;
 LoomBridgeAnswer loom_access_tree(uint64_t id, bool sensitive, LoomSpokenSurface surface, double x, double y, uint64_t focus);
-LoomBridgeAnswer loom_access_commands(LoomSpokenItem item);
-LoomControlRect loom_access_bounds(LoomSpokenItem item, LoomSpokenSurface surface, bool clipped);
+LoomControlRect loom_access_bounds(LoomSpokenPlace item, LoomSpokenSurface surface, bool clipped);
 uint8_t loom_access_press(bool disabled, bool text, bool link, bool handler, bool single, bool field, bool toggle);
 #endif

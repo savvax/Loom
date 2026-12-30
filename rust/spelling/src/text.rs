@@ -1,6 +1,9 @@
 use crate::dictionary::{Dictionary, LONGEST_WORD};
 use crate::letters::{Letters, composed, is_digit, is_letter, is_upper};
-use std::ops::Range;
+use std::{
+    ops::Range,
+    time::{Duration, Instant},
+};
 
 const LONGEST_RUN: usize = 256;
 const MIDDLE_DOT: u16 = 0xB7;
@@ -87,21 +90,23 @@ impl Word {
     pub fn misspellings<'a>(
         &'a self,
         ranges: &mut Vec<Range<usize>>,
+        is_served: bool,
         uses_middle_dot: impl FnOnce() -> bool,
         mut accepts: impl FnMut(&'a Word) -> bool,
     ) {
         if self.joined.is_none() {
-            return self.check_parts(ranges, &mut accepts);
+            return self.check_parts(ranges, is_served, &mut accepts);
         }
         let start = ranges.len();
         for piece in &self.parts {
-            piece.check_parts(ranges, &mut accepts);
+            piece.check_parts(ranges, is_served, &mut accepts);
         }
         if ranges.len() == start {
             return;
         }
-        let dotted = self.letters.contains(&MIDDLE_DOT);
-        if dotted && !uses_middle_dot() {
+        let has_dot = self.letters.contains(&MIDDLE_DOT);
+        let dotted = has_dot && uses_middle_dot();
+        if has_dot && !dotted && !is_served {
             return;
         }
         if accepts(self) {
@@ -130,9 +135,10 @@ impl Word {
     fn check_parts<'a>(
         &'a self,
         ranges: &mut Vec<Range<usize>>,
+        is_served: bool,
         accepts: &mut impl FnMut(&'a Word) -> bool,
     ) {
-        if accepts(self) {
+        if !is_served && accepts(self) {
             return;
         }
         let before = ranges.len();
@@ -141,7 +147,9 @@ impl Word {
                 ranges.push(part.range.clone());
             }
         }
-        if ranges.len() == before {
+        if is_served && accepts(self) {
+            ranges.truncate(before);
+        } else if ranges.len() == before {
             ranges.push(self.range.clone());
         }
     }
@@ -207,6 +215,40 @@ pub fn words(letters: &[u16], range: Range<usize>) -> Vec<Word> {
         at += length + 1;
     }
     result
+}
+
+pub fn widened(letters: &[u16], wanted: Range<usize>, most: usize) -> Range<usize> {
+    let mut range = surroundings(letters, wanted);
+    if range.len() > most {
+        let cut = range.start + most;
+        range.end = surroundings(letters, cut..cut).end;
+    }
+    range
+}
+
+pub fn typed_at(words: &[Word], caret: usize) -> Option<usize> {
+    words.iter().position(|word| word.range.start <= caret && caret <= word.range.end)
+}
+
+pub fn in_turn<'a>(
+    words: &'a [Word],
+    typed: Option<usize>,
+    after: usize,
+    end: usize,
+    longest: Duration,
+    mut check: impl FnMut(&'a Word),
+) -> usize {
+    let began = Instant::now();
+    for (index, word) in words.iter().enumerate() {
+        if Some(index) == typed {
+            continue;
+        }
+        check(word);
+        if began.elapsed() > longest && word.range.end > after && word.range.end < end {
+            return word.range.end;
+        }
+    }
+    end
 }
 
 pub(crate) fn is_space(letter: u16) -> bool {
@@ -456,6 +498,7 @@ mod tests {
         for word in words(&text, 0..text.len()) {
             word.misspellings(
                 &mut wrong,
+                false,
                 || panic!("no dot to check"),
                 |part| {
                     let text = String::from_utf16_lossy(&part.letters);
@@ -484,6 +527,7 @@ mod tests {
             for word in words(&letters, 0..letters.len()) {
                 word.misspellings(
                     &mut found,
+                    false,
                     || false,
                     |part| dictionary.accepts(&String::from_utf16_lossy(&part.letters)),
                 );

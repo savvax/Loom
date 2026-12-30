@@ -103,10 +103,6 @@ public enum LoomRuntimeLimits {
         return remaining >= 0
     }
 
-    static func itemNodes(_ value: Value) -> Int {
-        consumed(value, depth: valueDepth - 1)
-    }
-
     static func consumed(_ value: Value, depth: Int = valueDepth) -> Int {
         var budget = valueNodes
         return fits(value, &budget, depth) ? valueNodes - budget : valueNodes + 1

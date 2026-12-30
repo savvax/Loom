@@ -79,50 +79,103 @@ public struct LoomSpellingWord: Equatable, Sendable {
     public let range: Range<Int>
     public let text: String
     public let script: LoomSpellingScript
-    let parts: [LoomSpellingWord]
-    let joined: [LoomSpellingWord]
+    private let changes: UInt8
 
-    public static func typed(at caret: Int, in words: [LoomSpellingWord]) -> LoomSpellingWord? {
-        words.first { $0.range.lowerBound <= caret && caret <= $0.range.upperBound }
+    public static func words(in text: String) -> [LoomSpellingWord] { SpellingReading(Array(text.utf16)).words }
+
+    func mayChange(startsSentence: Bool) -> Bool { changes > (startsSentence ? 0 : 1) }
+
+    fileprivate init?(_ answer: inout SpellingAnswer) {
+        guard let start = answer.number(), let end = answer.number(), start <= end, let script = answer.byte().flatMap(LoomSpellingScript.init(code:)),
+              let changes = answer.byte(), let text = answer.text() else { return nil }
+        (range, self.text, self.script, self.changes) = (start ..< end, text, script, changes)
     }
+}
 
-    public static func words(in text: String) -> [LoomSpellingWord] {
-        let letters = Array(text.utf16)
-        return words(in: letters, 0 ..< letters.count)
-    }
+struct SpellingLists {
+    var ignored: [UInt16] = []
+    var learned: [UInt16] = []
+    var refused: [UInt16] = []
+}
 
-    public static func words(in letters: [UInt16], _ range: Range<Int>) -> [LoomSpellingWord] {
-        let range = range.clamped(to: letters.indices)
-        guard !range.isEmpty, let bytes = LoomSpellingDictionary.read(loom_spelling_scan(letters, letters.count, range.lowerBound, range.upperBound)), !bytes.isEmpty else { return [] }
-        var result: [LoomSpellingWord] = [], at = 0
-        while let word = decode(bytes, &at) { result.append(word) }
-        return result
-    }
+struct SpellingReading {
+    var checked: Range<Int>
+    var misspellings: [Range<Int>] = []
+    var asked: [(word: String, script: LoomSpellingScript)] = []
+    var finished: (word: LoomSpellingWord, startsSentence: Bool)?
+    var typed: Range<Int>?
+    var present = 0
+    private var rest = SpellingAnswer(bytes: [])
 
-    public static func surroundings(of range: Range<Int>, in letters: [UInt16]) -> Range<Int> {
-        let start = min(max(0, range.lowerBound), letters.count), end = min(max(start, range.upperBound), letters.count)
-        let found = loom_spelling_surroundings(letters, letters.count, start, end)
-        return found.ok ? found.start ..< found.end : start ..< end
-    }
-
-    static func decode(_ bytes: [UInt8], _ at: inout Int) -> LoomSpellingWord? {
-        guard at + 12 < bytes.count, let script = LoomSpellingScript(code: bytes[at + 8]) else { return nil }
-        let start = Int(LoomSpellingDictionary.u32(bytes, at)), end = Int(LoomSpellingDictionary.u32(bytes, at + 4))
-        let partCount = Int(bytes[at + 9]), joinedCount = Int(bytes[at + 10])
-        let textCount = Int(LoomSpellingDictionary.u16(bytes, at + 11))
-        at += 13
-        guard at + textCount <= bytes.count else { return nil }
-        let text = LoomSpellingDictionary.decodeUTF8(bytes, at, textCount)
-        at += textCount
-        func children(_ count: Int) -> [LoomSpellingWord]? {
-            var result: [LoomSpellingWord] = []
-            for _ in 0 ..< count {
-                guard let word = decode(bytes, &at) else { return nil }
-                result.append(word)
-            }
-            return result
+    var words: [LoomSpellingWord] {
+        var answer = rest, words: [LoomSpellingWord] = []
+        for _ in 0 ..< (answer.number() ?? 0) {
+            guard let word = LoomSpellingWord(&answer) else { break }
+            words.append(word)
         }
-        guard let parts = children(partCount), let joined = children(joinedCount) else { return nil }
-        return LoomSpellingWord(range: start ..< end, text: text, script: script, parts: parts, joined: joined)
+        return words
+    }
+
+    init(_ letters: [UInt16], in range: Range<Int>? = nil, dictionaries: [LoomSpellingScript: [LoomSpellingDictionary]] = [:], served: Set<LoomSpellingScript> = [],
+         lists: SpellingLists = SpellingLists(), mostLetters: Int = .max, caret: Int = .max, longestTurn: UInt64 = .max) {
+        checked = (range ?? 0 ..< letters.count).clamped(to: letters.indices)
+        guard !letters.isEmpty else { return }
+        var ids: [UInt64] = [], scripts: [UInt8] = []
+        for (script, list) in dictionaries {
+            for dictionary in list {
+                ids.append(dictionary.id)
+                scripts.append(script.code)
+            }
+        }
+        let system = served.reduce(UInt32(0)) { $0 | 1 << $1.code }
+        guard let bytes = withExtendedLifetime(dictionaries, {
+            LoomSpellingDictionary.read(loom_spelling_misspellings(ids, scripts, ids.count, system, letters, letters.count, checked.lowerBound, checked.upperBound, mostLetters,
+                                                                   caret, longestTurn, lists.ignored, lists.ignored.count, lists.learned, lists.learned.count,
+                                                                   lists.refused, lists.refused.count))
+        }) else { return }
+        var answer = SpellingAnswer(bytes: bytes)
+        guard let start = answer.number(), let end = answer.number(), start <= end, let typedStart = answer.number(), let typedEnd = answer.number(), typedStart <= typedEnd,
+              let mask = answer.number(), let found = answer.number() else { return }
+        checked = start ..< end
+        typed = typedStart < Int(UInt32.max) ? typedStart ..< typedEnd : nil
+        present = mask
+        for _ in 0 ..< found {
+            guard let start = answer.number(), let end = answer.number(), start <= end else { return }
+            misspellings.append(start ..< end)
+        }
+        guard let unknown = answer.number() else { return }
+        for _ in 0 ..< unknown {
+            guard let script = answer.byte().flatMap(LoomSpellingScript.init(code:)), let word = answer.text() else { return }
+            asked.append((word, script))
+        }
+        guard let isFinished = answer.byte() else { return }
+        if isFinished != 0 {
+            guard let starts = answer.byte(), let word = LoomSpellingWord(&answer) else { return }
+            finished = (word, starts != 0)
+        }
+        rest = answer
+    }
+}
+
+private struct SpellingAnswer {
+    let bytes: [UInt8]
+    var at = 0
+
+    mutating func byte() -> UInt8? {
+        guard at < bytes.count else { return nil }
+        defer { at += 1 }
+        return bytes[at]
+    }
+
+    mutating func number() -> Int? {
+        guard at + 4 <= bytes.count else { return nil }
+        defer { at += 4 }
+        return Int(LoomSpellingDictionary.u32(bytes, at))
+    }
+
+    mutating func text() -> String? {
+        guard let count = number(), at + count <= bytes.count else { return nil }
+        defer { at += count }
+        return LoomSpellingDictionary.decodeUTF8(bytes, at, count)
     }
 }

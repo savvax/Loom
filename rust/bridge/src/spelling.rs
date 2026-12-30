@@ -1,34 +1,22 @@
 #![forbid(unsafe_code)]
 
 use crate::{DONE, LoomBridgeAnswer, REFUSED_ANSWER, bytes, find, keep};
-use loom_spelling::{Checker, Dictionary, QuoteMarks, Script, Word};
-use std::{collections::HashMap, ffi::c_char};
+use loom_spelling::{Checker, Dictionary, Listed, QuoteMarks, Script, Word, WordList};
+use std::{cell::RefCell, collections::HashMap, rc::Rc, time::Duration};
 
-#[repr(C)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct LoomSpellingRange {
+pub(crate) struct Reading<'a> {
+    pub(crate) dictionaries: Option<&'a [u64]>,
+    pub(crate) scripts: Option<&'a [u8]>,
+    pub(crate) served: u32,
+    pub(crate) text: Option<&'a [u16]>,
     pub(crate) start: usize,
     pub(crate) end: usize,
-    pub(crate) ok: bool,
-}
-
-impl LoomSpellingRange {
-    pub(crate) const REFUSED: Self = Self {
-        start: 0,
-        end: 0,
-        ok: false,
-    };
-}
-
-pub(crate) fn words(text: Option<&[u16]>) -> LoomBridgeAnswer {
-    bytes(|| {
-        let text = text.filter(|text| u32::try_from(text.len()).is_ok())?;
-        let places = loom_spelling::words(text, 0..text.len())
-            .into_iter()
-            .map(|word| word.range);
-        let ends = places.flat_map(|place| [place.start, place.end]);
-        Some(ends.flat_map(|end| (end as u32).to_le_bytes()).collect())
-    })
+    pub(crate) most: usize,
+    pub(crate) caret: usize,
+    pub(crate) longest_ns: u64,
+    pub(crate) ignored: Option<&'a [u16]>,
+    pub(crate) learned: Option<&'a [u16]>,
+    pub(crate) refused: Option<&'a [u16]>,
 }
 
 pub(crate) fn open(affixes: Option<&[u8]>, words: Option<&[u8]>) -> LoomBridgeAnswer {
@@ -37,60 +25,16 @@ pub(crate) fn open(affixes: Option<&[u8]>, words: Option<&[u8]>) -> LoomBridgeAn
     })
 }
 
-pub(crate) fn flags(dictionary: u64, _: &[u8], output: &mut [u8]) -> bool {
-    let (Some(dictionary), [dots]) = (find::<Dictionary>(dictionary), output) else {
-        return false;
-    };
-    *dots = u8::from(dictionary.uses_middle_dot());
-    true
-}
-
-pub(crate) fn accepts_one(dictionary: u64, word: Option<&[c_char]>) -> bool {
-    let Some((dictionary, word)) = find::<Dictionary>(dictionary).zip(word) else {
-        return true;
-    };
-    if word.len() <= 64 {
-        let mut bytes = [0u8; 64];
-        for (dst, &src) in bytes.iter_mut().zip(word) {
-            *dst = src as u8;
-        }
-        return std::str::from_utf8(&bytes[..word.len()])
-            .is_ok_and(|text| dictionary.accepts(text));
-    }
-    let bytes: Vec<u8> = word.iter().map(|&byte| byte as u8).collect();
-    std::str::from_utf8(&bytes).is_ok_and(|text| dictionary.accepts(text))
-}
-
-pub(crate) fn accepts(dictionaries: &[u64], words: &[u16], output: &mut [u8]) -> bool {
-    let Some(words) = unpack(words) else {
-        return false;
-    };
-    if words.len() != output.len() {
-        return false;
-    }
-    let Some(kept) = dictionaries
-        .iter()
-        .map(|&id| find::<Dictionary>(id))
-        .collect::<Option<Vec<_>>>()
-    else {
-        return false;
-    };
-    let mut checkers: Vec<_> = kept.iter().map(|dictionary| dictionary.checker()).collect();
-    for (word, slot) in words.into_iter().zip(output) {
-        *slot = u8::from(checkers.iter_mut().any(|checker| checker.accepts(word)));
-    }
-    true
-}
-
-pub(crate) fn misspellings(
-    dictionaries: Option<&[u64]>,
-    scripts: Option<&[u8]>,
-    text: Option<&[u16]>,
-) -> LoomBridgeAnswer {
+pub(crate) fn misspellings(reading: Reading<'_>) -> LoomBridgeAnswer {
     bytes_or_empty(|| {
-        let dictionaries = dictionaries?;
-        let scripts = scripts?;
-        let text = text.filter(|text| u32::try_from(text.len()).is_ok())?;
+        let (dictionaries, scripts) = (reading.dictionaries?, reading.scripts?);
+        let text = reading.text.filter(|text| u32::try_from(text.len()).is_ok())?;
+        let (ignored, learned) = (word_list(0, reading.ignored?)?, word_list(1, reading.learned?)?);
+        let listed = Listed {
+            ignored: &ignored,
+            learned: &learned,
+        };
+        let refused = word_list(2, reading.refused?)?;
         if dictionaries.len() != scripts.len() {
             return None;
         }
@@ -99,37 +43,66 @@ pub(crate) fn misspellings(
             .zip(scripts)
             .map(|(&id, &code)| Some((script_from_code(code)?, find::<Dictionary>(id)?)))
             .collect::<Option<_>>()?;
-        let mut by_script: [Vec<Checker<'_>>; 17] = std::array::from_fn(|_| Vec::new());
+        let mut by_script: [Vec<Lazy<'_>>; 17] = std::array::from_fn(|_| Vec::new());
         for (script, dictionary) in &kept {
-            by_script[usize::from(script_code(*script))].push(dictionary.checker());
+            by_script[usize::from(script_code(*script))].push((dictionary, None));
         }
-        let found = loom_spelling::words(text, 0..text.len());
-        let mut seen = Vec::new();
-        let mut seen_mask = 0u32;
-        let mut known: HashMap<&[u16], bool> = HashMap::with_capacity(found.len().min(2048));
-        let mut ranges = Vec::new();
-        for word in &found {
+        let is_served = |script| reading.served & (1 << script_code(script)) != 0;
+        let range = loom_spelling::widened(text, reading.start..reading.end, reading.most);
+        let words = loom_spelling::words(text, range.clone());
+        let typed = loom_spelling::typed_at(&words, reading.caret);
+        let mut known: HashMap<&[u16], bool> = HashMap::with_capacity(words.len().min(2048));
+        let (mut ranges, mut asked) = (Vec::new(), Vec::new());
+        let longest = Duration::from_nanos(reading.longest_ns);
+        let end = loom_spelling::in_turn(&words, typed, reading.start, range.end, longest, |word| {
             let dotted = || {
                 kept.iter().any(|(script, dictionary)| {
                     *script == word.script && dictionary.uses_middle_dot()
                 })
             };
-            word.misspellings(&mut ranges, dotted, |piece| {
-                let code = script_code(piece.script);
-                if seen_mask & (1 << code) == 0 {
-                    seen_mask |= 1 << code;
-                    seen.push(code);
+            word.misspellings(&mut ranges, is_served(word.script), dotted, |piece| {
+                if is_served(piece.script) {
+                    if listed.contains(&piece.letters) {
+                        return true;
+                    }
+                    asked.push(piece);
+                    return !refused.contains(&piece.letters);
                 }
-                let checkers = &mut by_script[usize::from(code)];
-                checkers.is_empty() || accepts_cached(&piece.letters, checkers, &mut known)
+                let checkers = &mut by_script[usize::from(script_code(piece.script))];
+                checkers.is_empty()
+                    || accepts_cached(&piece.letters, checkers, &mut known)
+                    || listed.contains(&piece.letters)
             });
-        }
-        let mut out = Vec::with_capacity(1 + seen.len() + ranges.len() * 8);
-        out.push(seen.len() as u8);
-        out.extend_from_slice(&seen);
+        });
+        let mut out = Vec::with_capacity(32 + ranges.len() * 8 + words.len() * 24);
+        push_number(range.start, &mut out);
+        push_number(end, &mut out);
+        let none = u32::MAX as usize;
+        let typed_range = typed.map_or(none..none, |at| words[at].range.clone());
+        push_number(typed_range.start, &mut out);
+        push_number(typed_range.end, &mut out);
+        let present = words.iter().enumerate().filter(|(at, word)| Some(*at) != typed && word.range.start < end);
+        push_number(present.fold(0, |mask, (_, word)| mask | 1 << script_code(word.script)), &mut out);
+        push_number(ranges.len(), &mut out);
         for range in ranges {
-            out.extend_from_slice(&(range.start as u32).to_le_bytes());
-            out.extend_from_slice(&(range.end as u32).to_le_bytes());
+            push_number(range.start, &mut out);
+            push_number(range.end, &mut out);
+        }
+        push_number(asked.len(), &mut out);
+        for piece in asked {
+            out.push(script_code(piece.script));
+            push_utf8_u32(&piece.letters, &mut out);
+        }
+        let finished = (reading.start >= text.len()).then(|| loom_spelling::finished(text)).flatten();
+        out.push(u8::from(finished.is_some()));
+        if let Some(finished) = finished {
+            out.push(u8::from(finished.starts_sentence));
+            push_word(&finished.word, &mut out);
+        }
+        let listed_words: &[Word] = if reading.dictionaries.is_some_and(<[u64]>::is_empty) && reading.served == 0 { &words } else { &[] };
+        push_number(listed_words.len(), &mut out);
+        for word in listed_words {
+            push_word(word, &mut out);
         }
         Some(out)
     })
@@ -145,46 +118,6 @@ pub(crate) fn suggestions(dictionary: u64, word: Option<&[u16]>, limit: usize) -
         }
         Some(out)
     })
-}
-
-pub(crate) fn scan(text: Option<&[u16]>, start: usize, end: usize) -> LoomBridgeAnswer {
-    bytes_or_empty(|| {
-        let text = text.filter(|text| u32::try_from(text.len()).is_ok())?;
-        let found = loom_spelling::words(text, start..end);
-        let mut out = Vec::with_capacity(found.len() * 24);
-        for word in &found {
-            push_word(word, &mut out);
-        }
-        Some(out)
-    })
-}
-
-pub(crate) fn surroundings(text: Option<&[u16]>, start: usize, end: usize) -> LoomSpellingRange {
-    let Some(text) = text else {
-        return LoomSpellingRange::REFUSED;
-    };
-    let found = loom_spelling::surroundings(text, start..end);
-    LoomSpellingRange {
-        start: found.start,
-        end: found.end,
-        ok: true,
-    }
-}
-
-pub(crate) fn finished(text: Option<&[u16]>) -> LoomBridgeAnswer {
-    bytes_or_empty(|| {
-        let text = text.filter(|text| u32::try_from(text.len()).is_ok())?;
-        let mut out = Vec::new();
-        if let Some(found) = loom_spelling::finished(text) {
-            out.push(u8::from(found.starts_sentence));
-            push_word(&found.word, &mut out);
-        }
-        Some(out)
-    })
-}
-
-pub(crate) fn may_change(word: Option<&[u16]>, starts_sentence: bool) -> bool {
-    word.is_some_and(|word| loom_spelling::may_change_utf16(word, starts_sentence))
 }
 
 pub(crate) fn choice(word: Option<&[u16]>, candidates: Option<&[u16]>) -> LoomBridgeAnswer {
@@ -252,17 +185,42 @@ fn bytes_or_empty(work: impl FnOnce() -> Option<Vec<u8>>) -> LoomBridgeAnswer {
     bytes(|| Some(data))
 }
 
+type Lazy<'a> = (&'a Dictionary, Option<Checker<'a>>);
+
 fn accepts_cached<'a>(
     word: &'a [u16],
-    checkers: &mut [Checker<'_>],
+    checkers: &mut [Lazy<'_>],
     known: &mut HashMap<&'a [u16], bool>,
 ) -> bool {
     if let Some(&answer) = known.get(word) {
         return answer;
     }
-    let answer = checkers.iter_mut().any(|checker| checker.accepts(word));
+    let answer = checkers.iter_mut().any(|(dictionary, checker)| checker.get_or_insert_with(|| dictionary.checker()).accepts(word));
     known.insert(word, answer);
     answer
+}
+
+type Kept = Option<([u16; 4], Rc<WordList>)>;
+
+thread_local! {
+    static WORD_LISTS: RefCell<[Kept; 3]> = const { RefCell::new([None, None, None]) };
+}
+
+fn word_list(slot: usize, data: &[u16]) -> Option<Rc<WordList>> {
+    if data.is_empty() {
+        return Some(Rc::new(WordList::new(Vec::new())));
+    }
+    let (&stamp, packed) = data.split_first_chunk::<4>()?;
+    WORD_LISTS.with_borrow_mut(|kept| {
+        if let Some((known, list)) = &kept[slot]
+            && *known == stamp
+        {
+            return Some(list.clone());
+        }
+        let list = Rc::new(WordList::new(unpack(packed)?));
+        kept[slot] = Some((stamp, list.clone()));
+        Some(list)
+    })
 }
 
 fn unpack(mut data: &[u16]) -> Option<Vec<&[u16]>> {
@@ -294,15 +252,6 @@ fn append_utf8(units: &[u16], out: &mut Vec<u8>) {
     }
 }
 
-fn push_utf8_u16(units: &[u16], out: &mut Vec<u8>) {
-    let pos = out.len();
-    out.extend_from_slice(&[0u8; 2]);
-    let start = out.len();
-    append_utf8(units, out);
-    let len = (out.len() - start) as u16;
-    out[pos..pos + 2].copy_from_slice(&len.to_le_bytes());
-}
-
 fn push_utf8_u32(units: &[u16], out: &mut Vec<u8>) {
     let pos = out.len();
     out.extend_from_slice(&[0u8; 4]);
@@ -312,24 +261,20 @@ fn push_utf8_u32(units: &[u16], out: &mut Vec<u8>) {
     out[pos..pos + 4].copy_from_slice(&len.to_le_bytes());
 }
 
-fn push_word(word: &Word, out: &mut Vec<u8>) {
-    let joined = word.joined();
-    push_header(word, word.parts.len(), joined.len(), out);
-    for part in &word.parts {
-        push_word(part, out);
-    }
-    for whole in joined {
-        push_header(whole, 0, 0, out);
-    }
+fn push_number(number: usize, out: &mut Vec<u8>) {
+    out.extend_from_slice(&(number as u32).to_le_bytes());
 }
 
-fn push_header(word: &Word, parts: usize, joined: usize, out: &mut Vec<u8>) {
-    out.extend_from_slice(&(word.range.start as u32).to_le_bytes());
-    out.extend_from_slice(&(word.range.end as u32).to_le_bytes());
+fn push_word(word: &Word, out: &mut Vec<u8>) {
+    push_number(word.range.start, out);
+    push_number(word.range.end, out);
     out.push(script_code(word.script));
-    out.push(parts as u8);
-    out.push(joined as u8);
-    push_utf8_u16(&word.letters, out);
+    out.push(if loom_spelling::may_change_utf16(&word.letters, false) {
+        2
+    } else {
+        u8::from(loom_spelling::may_change_utf16(&word.letters, true))
+    });
+    push_utf8_u32(&word.letters, out);
 }
 
 fn script_code(script: Script) -> u8 {
@@ -386,10 +331,6 @@ mod tests {
         text.encode_utf16().collect()
     }
 
-    fn chars(text: &str) -> Vec<c_char> {
-        text.bytes().map(|byte| byte as c_char).collect()
-    }
-
     fn pack(words: &[&str]) -> Vec<u16> {
         let mut out = Vec::new();
         for word in words {
@@ -400,6 +341,12 @@ mod tests {
             out.extend_from_slice(&u);
         }
         out
+    }
+
+    fn stamped(words: &[&str]) -> Vec<u16> {
+        static STAMP: std::sync::atomic::AtomicU16 = std::sync::atomic::AtomicU16::new(1);
+        let stamp = STAMP.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        [vec![stamp, 0, 0, 0], pack(words)].concat()
     }
 
     fn take_bytes(answer: LoomBridgeAnswer) -> Vec<u8> {
@@ -415,55 +362,124 @@ mod tests {
         data
     }
 
+    #[derive(Debug, PartialEq)]
+    struct Read {
+        checked: (usize, usize),
+        typed: Option<(usize, usize)>,
+        present: usize,
+        ranges: Vec<(usize, usize)>,
+        asked: Vec<(u8, String)>,
+        finished: Option<(bool, Shown)>,
+        words: Vec<Shown>,
+    }
+
+    type Shown = (usize, usize, u8, u8, String);
+
+    fn number(data: &mut &[u8]) -> usize {
+        let (head, rest) = data.split_at(4);
+        *data = rest;
+        u32::from_le_bytes(head.try_into().unwrap()) as usize
+    }
+
+    fn byte(data: &mut &[u8]) -> u8 {
+        let first = data[0];
+        *data = &data[1..];
+        first
+    }
+
+    fn text_of(data: &mut &[u8]) -> String {
+        let length = number(data);
+        let (head, rest) = data.split_at(length);
+        *data = rest;
+        String::from_utf8(head.to_vec()).unwrap()
+    }
+
+    fn word(data: &mut &[u8]) -> Shown {
+        (number(data), number(data), byte(data), byte(data), text_of(data))
+    }
+
+    fn read(answer: LoomBridgeAnswer) -> Read {
+        let bytes = take_bytes(answer);
+        let data = &mut bytes.as_slice();
+        let checked = (number(data), number(data));
+        let typed = Some((number(data), number(data))).filter(|&(start, _)| start != u32::MAX as usize);
+        let present = number(data);
+        let ranges = (0..number(data)).map(|_| (number(data), number(data))).collect();
+        let asked = (0..number(data)).map(|_| (byte(data), text_of(data))).collect();
+        let finished = (byte(data) != 0).then(|| (byte(data) != 0, word(data)));
+        let words = (0..number(data)).map(|_| word(data)).collect();
+        assert!(data.is_empty());
+        Read { checked, typed, present, ranges, asked, finished, words }
+    }
+
+    struct Given<'a> {
+        dictionaries: &'a [u64],
+        scripts: &'a [u8],
+        served: u32,
+        text: &'a [u16],
+    }
+
+    fn given<'a>(given: &Given<'a>) -> Reading<'a> {
+        Reading {
+            dictionaries: Some(given.dictionaries),
+            scripts: Some(given.scripts),
+            served: given.served,
+            text: Some(given.text),
+            start: 0,
+            end: given.text.len(),
+            most: usize::MAX,
+            caret: usize::MAX,
+            longest_ns: u64::MAX,
+            ignored: Some(&[]),
+            learned: Some(&[]),
+            refused: Some(&[]),
+        }
+    }
+
+    fn at_end<'a>(of: &Given<'a>) -> Reading<'a> {
+        Reading { start: usize::MAX, end: usize::MAX, ..given(of) }
+    }
+
+    fn opened(affixes: &[u8], words: &[u8]) -> LoomBridgeAnswer {
+        open(Some(affixes), Some(words))
+    }
+
     #[test]
-    fn dictionary_open_accepts_misspellings_and_suggestions_round_trip() {
+    fn dictionary_open_check_and_suggestions_round_trip() {
         let aff = b"SET UTF-8\nTRY aehlorstw\nSFX S Y 1\nSFX S 0 s .\n";
         let dic = b"3\nhello\nworld/S\nthe\n";
-        let opened = open(Some(aff), Some(dic));
+        let opened = opened(aff, dic);
         assert_eq!((opened.state, opened.length), (DONE, 3));
         assert_eq!(open(Some(b"SET KLINGON\n"), Some(dic)).state, REFUSED);
         assert_eq!(open(None, Some(dic)).state, REFUSED);
 
-        assert!(accepts_one(opened.id, Some(&chars("hello"))));
-        assert!(accepts_one(opened.id, Some(&chars("worlds"))));
-        assert!(!accepts_one(opened.id, Some(&chars("wrold"))));
-        assert!(accepts_one(opened.id, Some(&[])));
-        assert!(accepts_one(999_999, Some(&chars("wrold"))));
-        assert!(accepts_one(opened.id, None));
+        let ids = [opened.id];
+        let latin = [script_code(Script::Latin)];
+        let text = units("hello worlds wrold world-wrold привет");
+        let found = read(misspellings(given(&Given {
+            dictionaries: &ids,
+            scripts: &latin,
+            served: 0,
+            text: &text,
+        })));
+        assert_eq!(found.checked, (0, text.len()));
+        assert_eq!(found.ranges, [(13, 18), (25, 30)]);
+        assert!(found.words.is_empty());
+        assert_eq!(found.present, 0b101);
+        let listed = read(misspellings(given(&Given { dictionaries: &[], scripts: &[], served: 0, text: &text })));
+        assert_eq!(listed.words.len(), 5);
+        assert_eq!(listed.words[4], (31, 37, 2, 2, "привет".into()));
+        assert!(found.asked.is_empty() && found.typed.is_none() && found.finished.is_none());
 
-        let batch = pack(&["hello", "worlds", "wrold", ""]);
-        let mut out = vec![0u8; 4];
-        assert!(accepts(&[opened.id], &batch, &mut out));
-        assert_eq!(out, vec![1, 1, 0, 1]);
-        assert!(!accepts(&[999_999], &batch, &mut out));
-        assert!(!accepts(&[opened.id], &batch, &mut [0u8; 3]));
-        assert!(!accepts(&[opened.id], &[5], &mut [0u8; 1]));
-        assert!(!accepts(&[opened.id], &[5, 0, 1], &mut [0u8; 1]));
-
-        let text = units("hello wrold world-wrold привет");
-        let raw = take_bytes(misspellings(
-            Some(&[opened.id]),
-            Some(&[script_code(Script::Latin)]),
-            Some(&text),
-        ));
-        assert_eq!(raw[0], 2);
-        assert_eq!(
-            &raw[1..3],
-            &[script_code(Script::Latin), script_code(Script::Cyrillic)]
-        );
-        let nums: Vec<u32> = raw[3..]
-            .chunks_exact(4)
-            .map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]]))
-            .collect();
-        assert_eq!(nums, vec![6, 11, 18, 23]);
-        assert_eq!(
-            misspellings(Some(&[opened.id]), Some(&[99]), Some(&text)).state,
-            REFUSED
-        );
-        assert_eq!(
-            misspellings(Some(&[opened.id]), Some(&[]), Some(&text)).state,
-            REFUSED
-        );
+        let refuses = |reading: Reading<'_>| assert_eq!(misspellings(reading).state, REFUSED);
+        let base = Given { dictionaries: &ids, scripts: &latin, served: 0, text: &text };
+        refuses(Reading { scripts: Some(&[99]), ..given(&base) });
+        refuses(Reading { scripts: Some(&[]), ..given(&base) });
+        refuses(Reading { dictionaries: Some(&[999_999]), ..given(&base) });
+        refuses(Reading { text: None, ..given(&base) });
+        refuses(Reading { ignored: Some(&[5]), ..given(&base) });
+        refuses(Reading { learned: Some(&[5, 0, 1]), ..given(&base) });
+        refuses(Reading { refused: None, ..given(&base) });
 
         let sug = take_bytes(suggestions(opened.id, Some(&units("wrold")), 4));
         let len = u32::from_le_bytes([sug[0], sug[1], sug[2], sug[3]]) as usize;
@@ -480,7 +496,14 @@ mod tests {
         at_limit[..7].copy_from_slice(b"1\nhello");
         let big = open(Some(aff), Some(&at_limit));
         assert_eq!((big.state, big.length), (DONE, 1));
-        assert!(accepts_one(big.id, Some(&chars("hello"))));
+        let hello = units("hello wrold");
+        let checked = read(misspellings(given(&Given {
+            dictionaries: &[big.id],
+            scripts: &latin,
+            served: 0,
+            text: &hello,
+        })));
+        assert_eq!(checked.ranges, [(6, 11)]);
         assert!(free(big.id));
         at_limit.push(b' ');
         assert_eq!(open(Some(aff), Some(&at_limit)).state, REFUSED);
@@ -488,66 +511,85 @@ mod tests {
 
     #[test]
     fn dots_follow_any_dictionary_of_the_same_script() {
-        let plain = open(Some(b"SET UTF-8\n"), Some(b"1\npel\n"));
-        let ca = open(
-            Some("SET UTF-8\nTRY ·\n".as_bytes()),
-            Some("1\npel·lícula\n".as_bytes()),
-        );
-        let mut flag = [0];
-        assert!(!flags(ca.id, &[], &mut []));
-        assert!(flags(ca.id, &[], &mut flag));
-        assert_eq!(flag, [1]);
+        let plain = opened(b"SET UTF-8\n", b"1\npel\n");
+        let ca = opened("SET UTF-8\nTRY ·\n".as_bytes(), "1\npel·lícula\n".as_bytes());
+        assert!(find::<Dictionary>(ca.id).unwrap().uses_middle_dot());
+        assert!(!find::<Dictionary>(plain.id).unwrap().uses_middle_dot());
         let text = units("pel·lícula xpel·licula2 pel·licula-pelk");
+        let ids = [plain.id, ca.id];
         let check = |other| {
-            let raw = take_bytes(misspellings(
-                Some(&[plain.id, ca.id]),
-                Some(&[0, script_code(other)]),
-                Some(&text),
-            ));
-            let (ends, rest) = raw[2..].as_chunks::<4>();
-            assert!(rest.is_empty());
-            ends.iter()
-                .copied()
-                .map(u32::from_le_bytes)
-                .collect::<Vec<_>>()
+            let scripts = [0, script_code(other)];
+            read(misspellings(given(&Given {
+                dictionaries: &ids,
+                scripts: &scripts,
+                served: 0,
+                text: &text,
+            })))
+            .ranges
         };
-        assert_eq!(check(Script::Hebrew), [4, 10, 11, 15, 28, 34, 35, 39]);
-        assert_eq!(check(Script::Latin), [11, 22, 24, 34, 35, 39]);
+        assert_eq!(check(Script::Hebrew), [(4, 10), (11, 15), (28, 34), (35, 39)]);
+        assert_eq!(check(Script::Latin), [(11, 22), (24, 34), (35, 39)]);
         assert!(free(plain.id) && free(ca.id));
     }
 
     #[test]
-    fn scan_surroundings_finished_and_correction_round_trip() {
-        let text = units("one two-three, @four five");
-        let around = surroundings(Some(&text), 6, 6);
-        assert_eq!(
-            around,
-            LoomSpellingRange {
-                start: 4,
-                end: 14,
-                ok: true
-            }
-        );
-        assert_eq!(surroundings(None, 0, 0), LoomSpellingRange::REFUSED);
+    fn listed_served_and_typed_words_of_a_part_of_a_text() {
+        let words = opened(b"SET UTF-8\n", b"2\nhello\nthe\n");
+        let ids = [words.id];
+        let latin = [script_code(Script::Latin)];
+        let text = units("Teh loomy wrold, привет мри hello ");
+        let base = Given {
+            dictionaries: &ids,
+            scripts: &latin,
+            served: 1 << script_code(Script::Cyrillic),
+            text: &text,
+        };
+        let found = read(misspellings(given(&base)));
+        assert_eq!(found.ranges, [(0, 3), (4, 9), (10, 15)]);
+        assert_eq!(found.asked, [(2, "привет".into()), (2, "мри".into())]);
+        let bare = Given { dictionaries: &[], scripts: &[], served: 0, text: &text };
+        let listed = read(misspellings(given(&bare)));
+        assert_eq!(listed.words[0], (0, 3, 0, 1, "Teh".into()));
+        assert_eq!(found.finished, None);
+        let ended = read(misspellings(at_end(&base)));
+        assert_eq!(ended.finished, Some((false, (28, 33, 0, 2, "hello".into()))));
+        assert!(ended.ranges.is_empty() && ended.words.is_empty());
 
-        let scanned = take_bytes(scan(Some(&text), 4, 20));
-        assert!(!scanned.is_empty());
-        assert_eq!(u32::from_le_bytes(scanned[0..4].try_into().unwrap()), 4);
-        assert_eq!(u32::from_le_bytes(scanned[4..8].try_into().unwrap()), 13);
-        assert_eq!(scanned[8], script_code(Script::Latin));
-        assert_eq!(scanned[9], 2);
+        let (ignored, learned, refused) = (stamped(&["loomy"]), stamped(&["teh", "мри"]), stamped(&["привет", "мри"]));
+        let filtered = read(misspellings(Reading {
+            ignored: Some(&ignored),
+            learned: Some(&learned),
+            refused: Some(&refused),
+            ..given(&base)
+        }));
+        assert_eq!(filtered.ranges, [(10, 15), (17, 23)]);
+        assert_eq!(filtered.asked, [(2, "привет".into())]);
+        let relearned = stamped(&["loomy"]);
+        let again = read(misspellings(Reading { learned: Some(&relearned), ..given(&base) }));
+        assert_eq!(again.ranges, [(0, 3), (10, 15)]);
 
-        let done = take_bytes(finished(Some(&units("One. Teh "))));
-        assert_eq!(done[0], 1);
-        assert_eq!(u32::from_le_bytes(done[1..5].try_into().unwrap()), 5);
-        assert_eq!(u32::from_le_bytes(done[5..9].try_into().unwrap()), 8);
-        assert!(take_bytes(finished(Some(&units("teh")))).is_empty());
+        let typed = read(misspellings(Reading { caret: 20, ..given(&base) }));
+        assert_eq!((typed.typed, typed.ranges.len()), (Some((listed.words[3].0, listed.words[3].1)), 3));
+        assert_eq!(typed.asked, [(2, "мри".into())]);
 
-        assert!(may_change(Some(&units("teh")), false));
-        assert!(!may_change(Some(&units("Teh")), false));
-        assert!(may_change(Some(&units("Teh")), true));
-        assert!(!may_change(None, true));
+        let part = read(misspellings(Reading { start: 6, end: 6, ..given(&base) }));
+        assert_eq!((part.checked, part.ranges), ((4, 9), vec![(4, 9)]));
+        let cut = read(misspellings(Reading { most: 5, ..given(&base) }));
+        let few = read(misspellings(Reading { most: 5, ..given(&bare) }));
+        assert_eq!((cut.checked, few.words.len()), ((0, 9), 2));
+        let one = read(misspellings(Reading { longest_ns: 0, ..given(&base) }));
+        assert_eq!(one.checked.0, 0);
+        assert!(one.checked.1 == 3 || one.checked.1 == text.len());
+        assert_eq!(listed.words.len(), 6);
 
+        let names = units("One. Wrold ");
+        let finished = read(misspellings(at_end(&Given { dictionaries: &[], scripts: &[], served: 0, text: &names })));
+        assert_eq!(finished.finished, Some((true, (5, 10, 0, 1, "Wrold".into()))));
+        assert!(free(words.id));
+    }
+
+    #[test]
+    fn choice_round_trip() {
         let picked = take_bytes(choice(
             Some(&units("teh")),
             Some(&pack(&["tech", "the", "eh"])),

@@ -43,8 +43,6 @@ pub struct TabLens {
 }
 
 impl TabLens {
-    pub const LIFT: f64 = LIFT;
-
     pub fn new(rect: Rect, size: Size, optics: f64, progress: f64) -> Self {
         let (optics, progress) = (clamp01(optics), clamp01(progress));
         Self {

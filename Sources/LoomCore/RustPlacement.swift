@@ -18,11 +18,6 @@ public final class LoomHostLayout {
     private weak var lastPage: LoomRustSession?
     public var holdsHiddenPages = false
     public private(set) var hasDeferredResize = false
-    public func takeDeferredResize() -> Bool {
-        guard hasDeferredResize, var reply = lastPage?.handle?.observe([.string("finishResize")]) else { return false }
-        hasDeferredResize = false
-        return reply.byte() == 1
-    }
     public var rowsResized = false
     package var awaitsRows = false
     public func pagesToShape(in pager: Element) -> [Element] {

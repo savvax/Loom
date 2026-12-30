@@ -924,7 +924,7 @@ extension Screen {
         if changed { _ = page.tick() }
         if let active, active.edit.selection.isEmpty, painter.glass.keyWindow(),
            var reply = page.observe([.string("fieldWake"), .double(active.since)]), let delay = reply.double() { painter.again(delay) }
-        if let wake = painter.wake { RenderWindows.current.wake(after: wake) }
+        if let wake = painter.wake { RenderWindows.current.wake(after: wake, reason: 106) }
     }
 
     var rustRowHole: Int? {

@@ -97,6 +97,7 @@ struct LivePage {
     key_calls: Vec<swipes::KeyCall>,
     activation: Option<(u64, u32)>,
     told: Option<(u64, u64, bool)>,
+    spoken_acts: Option<SpokenActs>,
     spoken_step: Option<interaction::SpokenStep>,
     media: media_slots::Changes,
     element_scratch: Vec<u8>,
@@ -178,6 +179,7 @@ impl LivePage {
             key_calls: Vec::new(),
             activation: None,
             told: None,
+            spoken_acts: None,
             spoken_step: None,
             media: Default::default(),
             element_scratch: Vec::new(),
@@ -466,15 +468,17 @@ impl TextSample {
 struct TextCache {
     first: TextSample,
     extra: Vec<TextSample>,
+    ideal_baseline: Option<f64>,
     next_evict: u8,
 }
 
 impl TextCache {
     #[inline]
-    fn new(sample: TextSample) -> Self {
+    fn new(sample: TextSample, baseline: Option<f64>) -> Self {
         Self {
             first: sample,
             extra: Vec::new(),
+            ideal_baseline: baseline.filter(|_| sample.is_ideal()),
             next_evict: 0,
         }
     }
@@ -505,7 +509,10 @@ impl TextCache {
         None
     }
 
-    fn put(&mut self, sample: TextSample) {
+    fn put(&mut self, sample: TextSample, baseline: Option<f64>) {
+        if sample.raw_width == f64::INFINITY || self.ideal_baseline.is_none() && sample.is_ideal() {
+            self.ideal_baseline = baseline;
+        }
         if self.extra.len() < 4 {
             self.extra.push(sample);
         } else {
@@ -607,7 +614,7 @@ impl Hosted {
         self.asker.ask_with(kind, &mut self.scratch, input::size)
     }
 
-    fn text_sizes(&mut self) -> Option<([f64; 2], Option<bool>)> {
+    fn text_sizes(&mut self) -> Option<([f64; 2], Option<bool>, Option<f64>)> {
         self.asker.ask_with(host::TEXT, &mut self.scratch, input::text_size)
     }
 
@@ -688,7 +695,7 @@ impl Hosted {
                 reusable: false,
             });
         }
-        let ([w, h], broke) = if line_breaks != Some(false) { self.text_sizes()? } else { self.asker.ask_with(host::TEXT_SIZE, &mut self.scratch, input::text_size)? };
+        let ([w, h], broke, baseline) = if line_breaks != Some(false) { self.text_sizes()? } else { self.asker.ask_with(host::TEXT_SIZE, &mut self.scratch, input::text_size)? };
         let answer = TextAnswer {
             size: Size { width: w, height: h },
             reusable: true,
@@ -700,11 +707,11 @@ impl Hosted {
             broke,
         };
         if let Some(cache) = self.texts.get_mut(&self.scratch[8..]) {
-            cache.put(sample);
+            cache.put(sample, baseline);
         } else {
             let key: Box<[u8]> = self.scratch[8..].into();
             self.charge(key.len());
-            self.texts.insert(key, TextCache::new(sample));
+            self.texts.insert(key, TextCache::new(sample, baseline));
         }
         if key_width.is_finite()
             && broke == Some(true)
@@ -808,16 +815,24 @@ impl Hosted {
             req[0..4].copy_from_slice(&count_u32.to_le_bytes());
             let asker = self.asker;
             let replied = asker.ask_with(host::TEXT_BATCH, &mut req, |reply| {
-                if reply.len() != expected_results * 17 {
-                    return Some(());
-                }
+                let stride = match reply.len() {
+                    n if n == expected_results * 25 => 25,
+                    n if n == expected_results * 17 => 17,
+                    _ => return Some(()),
+                };
                 let mut at = 0usize;
                 let mut take_one =
                     |hosted: &mut Self, node: u32, line_limit: i64, req_w: f64, elem: &[u8]| {
                         let w = f64::from_le_bytes(reply[at..at + 8].try_into().unwrap());
                         let h = f64::from_le_bytes(reply[at + 8..at + 16].try_into().unwrap());
-                        let tag = reply[at + 16];
-                        at += 17;
+                        let tag = reply[at + stride - 1];
+                        let baseline = if stride == 25 {
+                            let value = f64::from_le_bytes(reply[at + 16..at + 24].try_into().unwrap());
+                            (0.0..=1e7).contains(&value).then_some(value)
+                        } else {
+                            None
+                        };
+                        at += stride;
                         if !(0.0..=1e7).contains(&w) || !(0.0..=1e7).contains(&h) || tag > 2 {
                             return;
                         }
@@ -840,11 +855,11 @@ impl Hosted {
                         hosted.scratch.extend_from_slice(&line_limit.to_le_bytes());
                         hosted.scratch.extend_from_slice(elem);
                         if let Some(cache) = hosted.texts.get_mut(hosted.scratch.as_slice()) {
-                            cache.put(sample);
+                            cache.put(sample, baseline);
                         } else {
                             let key: Box<[u8]> = hosted.scratch.as_slice().into();
                             hosted.charge(key.len());
-                            hosted.texts.insert(key, TextCache::new(sample));
+                            hosted.texts.insert(key, TextCache::new(sample, baseline));
                         }
                         if req_w.is_finite() && broke == Some(true) && node != u32::MAX {
                             hosted.note_wrapped_width(node, req_w);
@@ -887,7 +902,7 @@ impl Hosted {
         {
             return Some(known.size);
         }
-        let ([width, height], broke) = self.text_sizes()?;
+        let ([width, height], broke, baseline) = self.text_sizes()?;
         let size = Size { width, height };
         let sample = TextSample {
             raw_width: f64::INFINITY,
@@ -899,11 +914,11 @@ impl Hosted {
             broke,
         };
         if let Some(cache) = self.texts.get_mut(&self.scratch[8..]) {
-            cache.put(sample);
+            cache.put(sample, baseline);
         } else {
             let key: Box<[u8]> = self.scratch[8..].into();
             self.charge(key.len());
-            self.texts.insert(key, TextCache::new(sample));
+            self.texts.insert(key, TextCache::new(sample, baseline));
         }
         Some(size)
     }
@@ -1121,7 +1136,7 @@ impl TextHost for Measurements {
         for value in [frame.x, frame.y, frame.width, frame.height, width] {
             host.scratch.extend_from_slice(&value.to_le_bytes());
         }
-        let ([w, h], broke) = host.asker.ask_with(host::PROJECTED_LEAF, &mut host.scratch, input::text_size)?;
+        let ([w, h], broke, _) = host.asker.ask_with(host::PROJECTED_LEAF, &mut host.scratch, input::text_size)?;
         if text.is_some() { host.last_broke = Some((item.identity, broke)); }
         Some(Size { width: w, height: h })
     }
@@ -1281,7 +1296,20 @@ impl TextHost for Measurements {
     }
 
     fn text_baseline(&mut self, session: &Session<'_>, instance: u32) -> Option<f64> {
-        Some(self.hosted.as_mut()?.control_metric(host::BASELINE, instance, 0.0, session)?.height)
+        let host = self.hosted.as_mut()?;
+        let item = session.instances().get(instance as usize)?;
+        let limit = item.properties.slice(session.properties())?.iter().rev()
+            .find(|p| p.key == 27 && p.action.is_none())
+            .and_then(|p| session.values().integer(p.value))
+            .unwrap_or(0);
+        host.reset_scratch();
+        host.scratch.extend_from_slice(&limit.to_le_bytes());
+        host::append_text_measure(session, instance, &mut host.scratch)?;
+        if let Some(baseline) = host.texts.get(host.scratch.as_slice()).and_then(|cache| cache.ideal_baseline)
+        {
+            return Some(baseline);
+        }
+        Some(host.control_metric(host::BASELINE, instance, 0.0, session)?.height)
     }
 
     fn field_baseline(&mut self, session: &Session<'_>, instance: u32, height: f64) -> Option<f64> {
@@ -2555,93 +2583,67 @@ pub struct SpokenSurface {
 }
 
 #[repr(C)]
-pub struct SpokenItem {
+pub struct SpokenPlace {
     page: u64,
     identity: u64,
     revision: u64,
     instance: u32,
-    focused: bool,
-    linked: bool,
-    sensitive: bool,
 }
 
-#[repr(C)]
-#[derive(Default)]
-pub struct SpokenRights {
-    press: u8,
-    adjust: u8,
-    menu: bool,
-    focus: bool,
-    reveal: bool,
-    selected: i8,
-    changes: bool,
-    unclipped: bool,
-    value: f64,
-}
+const SPOKEN_ADJUSTS: u8 = 1;
+const SPOKEN_HAS_MENU: u8 = 2;
+const SPOKEN_FOCUSES: u8 = 4;
+const SPOKEN_REVEALS: u8 = 8;
+const SPOKEN_UNCLIPPED: u8 = 16;
+const SPOKEN_STATES_SELECTION: u8 = 32;
+const SPOKEN_SELECTED: u8 = 64;
 
-#[repr(C)]
-#[derive(Default)]
-pub struct SpokenSegment {
-    frame: crate::scroll::ControlRect,
-    present: bool,
-    selected: bool,
-    press: bool,
-    menu: bool,
-}
-
-pub(crate) fn spoken_segment(item: SpokenItem, index: usize, title: &str) -> Option<SpokenSegment> {
-    use loom_runtime::access::{Allowed, Segments};
-    with_page_snapshot(item.page, |s| {
-        let node = s.session.instances().get(item.instance as usize)?;
-        if s.revision != item.revision || node.identity.0 != item.identity || node.kind != loom_runtime::layout::tree::Kind::Segments as u8 {
-            return None;
-        }
-        let tabs = Segments::for_item(s.session, s.layout, s.display.drawing(), item.instance, item.focused, item.linked).ok()?;
-        let tab = tabs.items.get(index).filter(|t| t.title == title)?;
-        let f = tab.frame.unwrap_or_default();
-        Some(SpokenSegment {
-            frame: crate::scroll::ControlRect { x: f.x, y: f.y, width: f.width, height: f.height },
-            present: true, selected: tab.is_selected,
-            press: tabs.allowed.has(Allowed::PRESS), menu: tabs.allowed.has(Allowed::MENU),
-        })
-    })?
-}
-
-pub(crate) fn spoken_rights(item: SpokenItem, direction: i32) -> Option<SpokenRights> {
+fn spoken_rights(snapshot: &loom_runtime::page::Snapshot<'_, '_>, at: u32, focused: bool, linked: bool) -> Option<(u8, u8)> {
     use loom_runtime::{access::Allowed, layout::tree::Kind, model::{Trust, Value}};
-    with_page_snapshot(item.page, |s| {
-        let current = s.session.instances().get(item.instance as usize)?;
-        if s.revision != item.revision || current.identity.0 != item.identity { return None; }
-        let allowed = Allowed::for_item(s.session, item.instance, item.focused, item.linked).ok()?;
-        let properties = current.properties.slice(s.session.properties())?;
-        let property = |key| properties.iter().rev().find(|p| p.key == key);
-        let action = |key| property(key).is_some_and(|p| p.action.is_some());
-        let kind = Kind::from_code(current.kind)?;
-        let focus = allowed.has(Allowed::FOCUS);
-        let press = if focus { 5 } else if allowed.has(Allowed::PRESS) {
-            crate::access::press(false, false, false, s.session.trust() == Trust::App && action(223), item.linked, false, kind == Kind::Toggle)
-        } else { 0 };
-        let adjust = if !allowed.has(Allowed::ADJUST) { 0 } else if action(255) && direction.unsigned_abs() <= 1 { 1 } else if kind == Kind::StepSlider { 2 } else { 3 };
-        let selected = match property(218).map(|p| p.value) {
-            None | Some(Value::Null) => -1,
-            Some(value) => i8::from(s.session.values().truth(value).ok()?),
-        };
-        use loom_runtime::{controls::{actions::Actions, widgets}, session::Input};
-        let mut value = None;
-        if adjust >= 2 && direction != 0 {
-            let control = if adjust == 2 { widgets::Kind::StepSlider } else { widgets::Kind::Slider };
-            value = match Actions::default().adjustment(s.session, item.instance, control, direction.signum()).ok()? {
-                Some(Input::Int(i)) => Some(i as f64),
-                Some(Input::Double(x)) => Some(x),
-                _ => None,
-            };
-        }
-        let unclipped = s.session.trust() == Trust::App && property(222).is_some_and(|p| s.session.values().truth(p.value).unwrap_or(false));
-        Some(SpokenRights { unclipped, changes: value.is_some(), value: value.unwrap_or_default(), press, adjust, menu: allowed.has(Allowed::MENU), focus, reveal: allowed.has(Allowed::REVEAL), selected })
-    })?
+    let session = snapshot.session;
+    let instance = session.instances().get(at as usize)?;
+    let allowed = Allowed::for_item(session, at, focused, linked).ok()?;
+    let properties = instance.properties.slice(session.properties())?;
+    let property = |key| properties.iter().rev().find(|p| p.key == key);
+    let kind = Kind::from_code(instance.kind)?;
+    let app = session.trust() == Trust::App;
+    let focuses = allowed.has(Allowed::FOCUS);
+    let press = if focuses { 5 } else if allowed.has(Allowed::PRESS) {
+        crate::access::press(false, false, false, app && property(223).is_some_and(|p| p.action.is_some()), linked, false, kind == Kind::Toggle)
+    } else { 0 };
+    let selected = match property(218).map(|p| p.value) {
+        None | Some(Value::Null) => 0,
+        Some(value) if session.values().truth(value).ok()? => SPOKEN_STATES_SELECTION | SPOKEN_SELECTED,
+        Some(_) => SPOKEN_STATES_SELECTION,
+    };
+    let unclipped = app && property(222).is_some_and(|p| session.values().truth(p.value).unwrap_or(false));
+    let flags = [
+        (allowed.has(Allowed::ADJUST), SPOKEN_ADJUSTS),
+        (allowed.has(Allowed::MENU), SPOKEN_HAS_MENU),
+        (focuses, SPOKEN_FOCUSES),
+        (allowed.has(Allowed::REVEAL), SPOKEN_REVEALS),
+        (unclipped, SPOKEN_UNCLIPPED),
+    ];
+    Some((press, flags.iter().filter(|(on, _)| *on).fold(selected, |all, (_, bit)| all | bit)))
 }
 
 type SpokenCommand = (u8, String, loom_runtime::page::AccessAction, Option<String>);
+
+type SpokenActs = ((u64, u64, bool), HashMap<u32, (bool, bool, Vec<u8>)>);
+
+fn spoken_acts(snapshot: &loom_runtime::page::Snapshot<'_, '_>, node: &loom_runtime::access::AccessNode) -> Option<Vec<u8>> {
+    let mut out = frame::Writer(Vec::new());
+    let (press, flags) = spoken_rights(snapshot, node.instance, node.focused, node.link.is_some()).unwrap_or((0, SPOKEN_STATES_SELECTION));
+    out.byte(press)?;
+    out.byte(flags)?;
+    let commands = command_list(snapshot, node.instance, true).unwrap_or_default();
+    out.count(commands.len())?;
+    for (code, name, ..) in commands {
+        out.byte(code)?;
+        out.string(&name)?;
+    }
+    Some(out.0)
+}
 
 fn command_list(snapshot: &loom_runtime::page::Snapshot<'_, '_>, instance: u32, controls: bool) -> Option<Vec<SpokenCommand>> {
     use loom_runtime::{access::{self, ControlAction}, page::AccessAction};
@@ -2669,21 +2671,7 @@ fn command_list(snapshot: &loom_runtime::page::Snapshot<'_, '_>, instance: u32, 
     Some(commands)
 }
 
-pub(crate) fn spoken_commands(item: SpokenItem) -> Option<Vec<u8>> {
-    with_page_snapshot(item.page, |snapshot| {
-        if snapshot.revision != item.revision || snapshot.session.instances().get(item.instance as usize)?.identity.0 != item.identity { return None; }
-        let commands = command_list(&snapshot, item.instance, true)?;
-        let mut out = frame::Writer(Vec::new());
-        out.count(commands.len())?;
-        for (code, name, ..) in commands {
-            out.byte(code)?;
-            out.string(&name)?;
-        }
-        Some(out.0)
-    })?
-}
-
-pub(crate) fn spoken_bounds(item: SpokenItem, surface: SpokenSurface, clipped: bool) -> Option<crate::scroll::ControlRect> {
+pub(crate) fn spoken_bounds(item: SpokenPlace, surface: SpokenSurface, clipped: bool) -> Option<crate::scroll::ControlRect> {
     let handle = find::<PageHandle>(item.page)?;
     let mut guard = handle.try_lock().ok()?;
     let live = guard.as_mut()?;
@@ -2737,6 +2725,9 @@ pub(crate) fn spoken_tree(id:u64,sensitive:bool,surface:SpokenSurface,x:f64,y:f6
         out.count(nodes.len())?;
         out.u32(hit)?;
         out.u64(snapshot.revision)?;
+        let reading=(snapshot.revision,snapshot.session.revision(),sensitive);
+        if live.spoken_acts.as_ref().is_some_and(|kept|kept.0!=reading) { live.spoken_acts=None; }
+        let acts=&mut live.spoken_acts.get_or_insert_with(||(reading,HashMap::new())).1;
         for (row, node) in nodes.iter().enumerate() {
             use loom_runtime::access::Role;
             let index=node.instance as usize;
@@ -2769,15 +2760,30 @@ pub(crate) fn spoken_tree(id:u64,sensitive:bool,surface:SpokenSurface,x:f64,y:f6
                     out.byte(0)?;
                 }
             }
+            let linked=node.link.is_some();
+            match acts.get(&node.instance) {
+                Some((focused,link,kept)) if (*focused,*link)==(node.focused,linked) => out.put(kept)?,
+                _ => {
+                    let made=spoken_acts(&snapshot,node)?;
+                    out.put(&made)?;
+                    acts.insert(node.instance,(node.focused,linked,made));
+                }
+            }
             if instance.kind == loom_runtime::layout::tree::Kind::Segments as u8 {
                 let tabs = loom_runtime::access::segments(snapshot.session, snapshot.layout, snapshot.display.drawing(), node).ok()?;
                 out.count(tabs.items.len())?;
                 let picked = local.filter(|_| hit as usize == row).and_then(|(x, y)| tabs.items.iter().position(|tab| {
                     tab.frame.is_some_and(|r| x >= r.x && y >= r.y && x < r.x + r.width && y < r.y + r.height)
                 }));
+                use loom_runtime::access::Allowed;
                 for (i, tab) in tabs.items.iter().enumerate() {
                     out.string(&tab.title)?;
-                    out.byte(u8::from(picked == Some(i)))?;
+                    out.byte(u8::from(picked == Some(i))
+                        | u8::from(tab.is_selected) << 1
+                        | u8::from(tabs.allowed.has(Allowed::PRESS)) << 2
+                        | u8::from(tabs.allowed.has(Allowed::MENU)) << 3)?;
+                    let f = tab.frame.unwrap_or_default();
+                    out.floats(&[f.x, f.y, f.width, f.height])?;
                 }
             } else if instance.kind == loom_runtime::layout::tree::Kind::Text as u8 && node.link.is_none()
                 && matches!(role, Role::Group | Role::StaticText | Role::Button)
@@ -3601,6 +3607,9 @@ HStack {{
             let mut toggle = frame::Writer(Vec::new());
             toggle.string(expected).unwrap();
             toggle.byte(4).unwrap();
+            toggle.byte(6).unwrap();
+            toggle.byte(SPOKEN_REVEALS).unwrap();
+            toggle.count(0).unwrap();
             toggle.count(0).unwrap();
             assert!(data.ends_with(&toggle.0), "{label} should read as {expected}");
             assert!(crate::free(answer.id) && crate::free(id));
@@ -3672,10 +3681,9 @@ HStack {{
         let identity = handle.try_lock().unwrap().as_ref().unwrap().page
             .snapshot().unwrap().session.instances()[0].identity.0;
         let revision = crate::with_page_snapshot(id, |s| s.revision).unwrap();
-        let item = |identity| SpokenItem { page: id, identity, revision, sensitive: false, instance: 0, focused: false, linked: false };
-        assert!(spoken_rights(item(u64::MAX), 0).is_none());
-        let rights = spoken_rights(item(identity), 0).unwrap();
-        assert_eq!((rights.press, rights.adjust, rights.menu, rights.selected), (0, 0, false, -1));
+        let item = |identity| SpokenPlace { page: id, identity, revision, instance: 0 };
+        let (press, flags) = crate::with_page_snapshot(id, |s| spoken_rights(&s, 0, false, false)).unwrap().unwrap();
+        assert_eq!((press, flags & (SPOKEN_ADJUSTS | SPOKEN_HAS_MENU | SPOKEN_STATES_SELECTION)), (0, 0));
         let mut surface = SpokenSurface {
             bounds: ControlRect { width: 400., height: 400., ..Default::default() },
             slide: u32::MAX, shown: 0.,
@@ -3688,8 +3696,8 @@ HStack {{
         assert!(spoken_bounds(item(identity), surface, true).is_none());
         assert_eq!(spoken_bounds(item(identity), surface, false).unwrap().width, full.width);
         assert!(spoken_bounds(item(u64::MAX), surface, true).is_none());
-        assert!(spoken_commands(item(u64::MAX)).is_none());
-        assert_eq!(spoken_commands(item(identity)).unwrap(), 0u32.to_le_bytes());
+        assert!(spoken_bounds(SpokenPlace { revision: revision + 1, ..item(identity) }, surface, false).is_none());
+        assert_eq!(crate::with_page_snapshot(id, |s| command_list(&s, 0, true).map(|commands| commands.len())).unwrap(), Some(0));
         assert!(crate::free(id));
     }
 
@@ -4087,13 +4095,65 @@ VStack {
         let margin = 24.0 * 352.0 / 370.0;
         for width in [42.0, 49.0] {
             let answer = TextAnswer { size: Size { width, height: 17.0 }, reusable: true };
-            let cache = TextCache::new(TextSample { raw_width: f64::INFINITY, floored_width: f64::INFINITY, answer, broke: Some(false) });
+            let cache = TextCache::new(TextSample { raw_width: f64::INFINITY, floored_width: f64::INFINITY, answer, broke: Some(false) }, None);
             let offered = (width + margin) - margin;
             assert!(offered < width);
             assert_eq!(floored_text_width(offered), width);
             assert!(cache.find(offered, floored_text_width(offered)).is_some());
         }
         assert_eq!([41.0, 41.5, 41.999].map(floored_text_width), [41.0; 3]);
+    }
+
+    #[test]
+    fn text_baselines_reuse_only_the_ideal_measurement_of_the_same_text() {
+        extern "C" fn measure(_: u64, kind: u32, request: u64, _: usize) {
+            let mut bytes = b"LPI1\x06\x04\0\0\0".to_vec();
+            for number in [60.0f64, 18.0] {
+                bytes.push(4);
+                bytes.extend(number.to_le_bytes());
+            }
+            bytes.extend([1, 4]);
+            bytes.extend(13.5f64.to_le_bytes());
+            match kind {
+                host::TEXT => { host::answer(request, Some(&bytes)); }
+                host::TEXT_BATCH => {
+                    let mut batch = Vec::new();
+                    for value in [60.0f64, 18.0, 13.5] {
+                        batch.extend(value.to_le_bytes());
+                    }
+                    batch.push(1);
+                    host::answer(request, Some(&batch));
+                }
+                _ => {}
+            }
+        }
+        let bytes = motion_tests::test_document(r#"VStack { Text("first") Text("second") Text("third") }"#);
+        let surface = surface(Input::List(&[64,32,0,1,1,0,0,0].map(Input::Int))).unwrap();
+        let page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Measurements::default()).unwrap();
+        let snapshot = page.snapshot().unwrap();
+        let session = snapshot.session;
+        let mut texts = session.instances().iter().enumerate()
+            .filter(|(_, item)| item.kind == loom_runtime::layout::tree::Kind::Text as u8)
+            .map(|(i, _)| i as u32);
+        let first = texts.next().unwrap();
+        let second = texts.next().unwrap();
+        let third = texts.next().unwrap();
+        let mut metrics = Measurements { hosted: Some(Hosted::new(host::Asker::new(0, measure), false)), ..Default::default() };
+        let narrow = TextItem { instance: first, line_limit: 0, text: "first" };
+        metrics.hosted.as_mut().unwrap().text(&narrow, 20., session, None).unwrap();
+        assert_eq!(metrics.text_baseline(session, first), None);
+        let wide = TextItem { instance: third, line_limit: 0, text: "third" };
+        metrics.hosted.as_mut().unwrap().text(&wide, 80., session, None).unwrap();
+        assert_eq!(metrics.text_baseline(session, third), Some(13.5));
+        metrics.hosted.as_mut().unwrap().text(&narrow, f64::INFINITY, session, None).unwrap();
+        assert_eq!(metrics.text_baseline(session, first), Some(13.5));
+        for width in [15., 12., 9., 7., 4.] {
+            metrics.hosted.as_mut().unwrap().text(&narrow, width, session, None).unwrap();
+        }
+        assert_eq!(metrics.text_baseline(session, first), Some(13.5));
+        assert_eq!(metrics.text_baseline(session, second), None);
+        metrics.prepare_texts(&[TextPrep { instance: second, line_limit: 0, width: f64::INFINITY, exact: true }], session);
+        assert_eq!(metrics.text_baseline(session, second), Some(13.5));
     }
 
     #[test]
@@ -4107,7 +4167,7 @@ VStack {
             floored_width: floored_text_width(120.4),
             answer: single,
             broke: Some(false),
-        });
+        }, None);
         let hit = |got: Option<(TextAnswer, Option<bool>)>| {
             got.map(|(a, b)| (a.size.width, a.size.height, a.reusable, b))
         };
@@ -4128,7 +4188,7 @@ VStack {
                     reusable: true,
                 },
                 broke: Some(true),
-            });
+            }, None);
         }
         assert_eq!(cache.extra.len(), 4);
     }

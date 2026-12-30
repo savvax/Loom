@@ -3,10 +3,6 @@ import Foundation
 import LoomCore
 
 extension Screen {
-    #if !LOOM_PORTABLE
-    var shownSize: CGSize { size }
-    #endif
-
     func sendMediaEvents() {
         for (e, event) in painter.mediaPlayers.takeEvents() { if let action = e.style.onChange { runtime.perform(action: action, on: e, arguments: [event]) } }
     }

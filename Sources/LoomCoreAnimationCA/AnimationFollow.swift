@@ -480,9 +480,6 @@ package enum LoomNativeFollow {
     }
 
     private static func transform(_ copy: CAPropertyAnimation, source: CALayer, geometry g: LoomFollowGeometry) -> [(String, CAAnimation)] {
-        if let keyframes = copy as? CAKeyframeAnimation, keyframes.value(forKey: LoomKeyframeGeometry.marker) as? Bool == true {
-            return LoomKeyframeGeometry.mirror(keyframes, source: source, scale: CGSize(width: g.scaleX, height: g.scaleY), pivot: g.pivot)
-        }
         guard let basic = copy as? CABasicAnimation, let from = (basic.fromValue as? NSValue)?.caTransform3DValue else { return [] }
         let to = (basic.toValue as? NSValue)?.caTransform3DValue ?? source.transform
         guard LoomTransform3D(from).onlyScalesAndMoves, LoomTransform3D(to).onlyScalesAndMoves else { return [] }

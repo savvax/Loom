@@ -24,7 +24,7 @@ public enum LoomHostMotion {
     package static var pageClock: UInt64 { players.contains { !$0.isWaiting } ? 0 : timeline.clockHandle }
     public static var now: () -> TimeInterval = { LoomHostClock.now }
     public static var onNeedsFrame: (() -> Void)?
-    public static var onNeedsWindowFrame: ((LoomHostWindow) -> Void)?
+    public static var onNeedsWindowFrame: ((LoomHostWindow, UInt32) -> Void)?
     public static var later: (TimeInterval, @escaping () -> Void) -> Void = { DispatchQueue.main.asyncAfter(deadline: .now() + $0, execute: $1) }
     public static var isRunning: Bool { timeline.hasAnimations || players.contains { !$0.isWaiting } }
     private static var players: [LoomHostMotionPlayer] = []
@@ -56,9 +56,9 @@ public enum LoomHostMotion {
 
     public static func requestFrame() { onNeedsFrame?() }
 
-    public static func requestFrame(in window: @autoclosure () -> LoomHostWindow?) {
+    public static func requestFrame(in window: @autoclosure () -> LoomHostWindow?, reason: UInt32 = 45) {
         guard let onNeedsWindowFrame, let window = window() else { return requestFrame() }
-        onNeedsWindowFrame(window)
+        onNeedsWindowFrame(window, reason)
     }
 }
 
@@ -133,7 +133,7 @@ open class LoomHostView: NSObject, LoomFocusHost, LoomMoving {
     public var viewport: CGRect? { didSet { if !collectingPlacement, viewport != oldValue { LoomHostMotion.requestFrame(in: window) } } }
     public var roundedClips: [LoomRoundedClip] = [] { didSet { if !collectingPlacement, roundedClips != oldValue { LoomHostMotion.requestFrame(in: window) } } }
     public var maskedCorners = CACornerMask.all { didSet { if maskedCorners != oldValue { LoomHostMotion.requestFrame(in: window) } } }
-    package var blink: Range<Double>? { didSet { if blink != oldValue { LoomHostMotion.requestFrame(in: window) } } }
+    package var blink: Range<Double>? { didSet { if blink != oldValue { LoomHostMotion.requestFrame(in: window, reason: 66) } } }
     open var backgroundColor: LoomColor = .clear { didSet { if backgroundColor != oldValue { LoomHostMotion.requestFrame(in: window) } } }
     package var hasMotion: Bool { isSliding || isGrowing || isFading }
     package var movesIn: LoomHostWindow? { window }
@@ -172,7 +172,7 @@ open class LoomHostView: NSObject, LoomFocusHost, LoomMoving {
             let collected = collectingPlacement && frame.size == oldValue.size
             collectingPlacement = false
             guard frame != oldValue else { return }
-            if !collected { LoomHostMotion.requestFrame(in: window) }
+            if !collected { LoomHostMotion.requestFrame(in: window, reason: 67) }
             guard frame.size != oldValue.size else { return NotificationCenter.default.post(name: Self.frameDidChangeNotification, object: self) }
             frameSizeDidChange(from: oldValue.size)
             if !isSettingSize { announceSize() }
@@ -192,7 +192,7 @@ open class LoomHostView: NSObject, LoomFocusHost, LoomMoving {
     open var isHidden = false {
         didSet {
             guard isHidden != oldValue else { return }
-            LoomHostMotion.requestFrame(in: window)
+            LoomHostMotion.requestFrame(in: window, reason: 68)
             if superview?.isHiddenOrHasHiddenAncestor != true { report(isHidden) }
         }
     }
@@ -208,7 +208,7 @@ open class LoomHostView: NSObject, LoomFocusHost, LoomMoving {
     open var alphaValue: CGFloat = 1 {
         didSet {
             stopFading()
-            LoomHostMotion.requestFrame(in: window)
+            LoomHostMotion.requestFrame(in: window, reason: 69)
         }
     }
 
@@ -305,7 +305,7 @@ open class LoomHostView: NSObject, LoomFocusHost, LoomMoving {
         next.rotate(with: event)
     }
 
-    open var needsLayout = false { didSet { if needsLayout, !oldValue { LoomHostMotion.requestFrame(in: window) } } }
+    open var needsLayout = false { didSet { if needsLayout, !oldValue { LoomHostMotion.requestFrame(in: window, reason: 70) } } }
     private var laidOutSize: CGSize?
 
     public func layoutIfNeeded() {

@@ -35,17 +35,6 @@ fn write_steps(steps: &[Step], output: &mut [f64]) -> Option<()> {
     dst.next().is_none().then_some(())
 }
 
-pub(crate) fn bounds(words: &[u64], output: &mut [f64]) -> bool {
-    let mut reader = input(words);
-    let Some(steps) = path(&mut reader) else { return false };
-    if !reader.words.is_empty() || output.len() != 4 {
-        return false;
-    }
-    let Some(rect) = outline::bounds(&steps) else { return false };
-    output.copy_from_slice(&box_values(rect));
-    true
-}
-
 pub(crate) fn fit(words: &[u64], output: &mut [f64]) -> Option<()> {
     let mut reader = input(words);
     let rect = reader.rect()?;
@@ -77,15 +66,4 @@ pub(crate) fn make(words: &[u64], output: &mut [f64]) -> Option<Outline> {
     write_steps(&shape.steps, moved)?;
     shape.steps = Vec::new();
     Some(shape)
-}
-
-pub(crate) fn rings(words: &[u64], width: usize, height: usize) -> Option<Vec<u8>> {
-    let mut reader = input(words);
-    let rect = reader.rect()?;
-    let scale = reader.number()?;
-    let mut rings = Vec::new();
-    while !reader.words.is_empty() {
-        rings.push(reader.list(usize::MAX, Words::point)?);
-    }
-    outline::coverage(&rings, rect, scale, width, height)
 }

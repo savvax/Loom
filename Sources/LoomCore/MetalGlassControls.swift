@@ -268,7 +268,6 @@ public enum MetalGlassSegmentSize: String, CaseIterable, Sendable {
     public var pillInset: Double { metrics.inset }
     public var pillGap: Double { metrics.gap }
     public var pillHeight: Double { metrics.pillHeight }
-    public var displacementHeight: Double { metrics.displacement }
 }
 
 public struct MetalGlassSegmentedLayout: Equatable, Sendable {
@@ -300,16 +299,6 @@ public struct MetalGlassSegmentedLayout: Equatable, Sendable {
     }
 
     public var count: Int { labels.count }
-
-    public func cloneAnchor(_ i: Int) -> CGPoint {
-        loom_glass_segment_anchor(size.kind, LoomPressRect(slotFrame(i))).point
-    }
-
-    public func slotFrame(_ i: Int) -> CGRect {
-        let first = i == 0, last = i == count - 1
-        let prior = LoomPressRect(first ? .zero : pillFrames[i - 1]), frame = LoomPressRect(last ? .zero : pillFrames[i])
-        return loom_glass_segment_slot(size.kind, first, prior, last, frame, controlSize.width).rect
-    }
 
     public func labelTextBox(_ i: Int) -> CGRect {
         loom_glass_segment_text(size.kind, LoomPressRect(pillFrames[i]), textWidths[i]).rect

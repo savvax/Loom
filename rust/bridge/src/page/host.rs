@@ -1288,28 +1288,38 @@ pub(crate) mod tests {
 
     #[test]
     fn segment_children_recheck_the_label_slot_and_live_identity() {
-        use super::super::{SpokenItem, motion_tests, spoken_segment};
+        use super::super::{SpokenSurface, motion_tests, spoken_tree};
         use crate::with_page_snapshot;
         let document = motion_tests::test_document(r#"Segments(titles: ["Chats", "Files"], selected: 1, fit: true).frame(width: 180, height: 32)"#);
         let page = super::super::open_hosted(Some(&document), 2, Some(&opening()), Asker::new(1, native));
         assert_eq!(page.state, crate::DONE);
         let id = page.id;
-        let (instance, identity) = with_page_snapshot(id, |s| {
-            let (i, e) = s.session.instances().iter().enumerate()
-                .find(|(_, n)| n.kind == loom_runtime::layout::tree::Kind::Segments as u8).unwrap();
-            (i as u32, e.identity.0)
+        let identity = with_page_snapshot(id, |s| {
+            s.session.instances().iter().find(|n| n.kind == loom_runtime::layout::tree::Kind::Segments as u8).unwrap().identity.0
         }).unwrap();
-        let revision = crate::with_page_snapshot(id, |s| s.revision).unwrap();
-        let item = |identity| SpokenItem { page: id, identity, revision, sensitive: false, instance, focused: false, linked: false };
-        let a = spoken_segment(item(identity), 0, "Chats").unwrap();
-        let b = spoken_segment(item(identity), 1, "Files").unwrap();
-        assert!(a.present && a.press && !a.selected && b.selected);
-        assert!(a.frame.width > 0. && b.frame.x > a.frame.x);
-        assert!(spoken_segment(item(identity), 1, "Chats").is_none());
-        assert!(spoken_segment(item(identity), 2, "Files").is_none());
-        assert!(spoken_segment(item(identity ^ 1), 0, "Chats").is_none());
+        let surface = SpokenSurface {
+            bounds: crate::scroll::ControlRect { width: 420., height: 1360., ..Default::default() },
+            slide: u32::MAX, shown: 0.,
+        };
+        let read = || spoken_tree(id, false, surface, f64::NAN, f64::NAN, u64::MAX);
+        let answer = read();
+        let data = crate::find::<Vec<u8>>(answer.id).unwrap().to_vec();
+        assert!(crate::free(answer.id));
+        assert_eq!(data[..4], 1u32.to_le_bytes());
+        assert_eq!(data[20..28], identity.to_le_bytes());
+        let tab = |title: &str| {
+            let mut name = Writer(Vec::new());
+            name.string(title).unwrap();
+            let at = data.windows(name.0.len()).rposition(|bytes| bytes == name.0).unwrap() + name.0.len();
+            let number = |index: usize| f64::from_le_bytes(data[at + 1 + index * 8..at + 9 + index * 8].try_into().unwrap());
+            (at - name.0.len(), data[at], [number(0), number(1), number(2), number(3)], at + 33)
+        };
+        let (a, b) = (tab("Chats"), tab("Files"));
+        assert_eq!((data[a.0 - 4..a.0].to_vec(), a.3, b.3), (2u32.to_le_bytes().to_vec(), b.0, data.len()));
+        assert_eq!((a.1, b.1), (4, 6));
+        assert!(a.2[2] > 0. && b.2[0] > a.2[0]);
         assert!(crate::free(id));
-        assert!(spoken_segment(item(identity), 1, "Files").is_none());
+        assert_ne!(read().state, crate::DONE);
     }
 
     #[test]

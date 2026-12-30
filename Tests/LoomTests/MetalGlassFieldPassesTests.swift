@@ -8,12 +8,12 @@ final class MetalGlassFieldPassesTests: XCTestCase {
     private let triangle: [MetalGlassPathSDF.Step] = [.move([10, 10]), .line([50, 10]), .line([30, 40]), .close]
     private let long: [MetalGlassPathSDF.Step] = [.move([0, 0])] + (1...3000).map { .line([Double($0 % 97), Double($0 % 89)]) }
 
-    func testAShortOutlineIsMeasuredExactly() throws {
+    func testAShortOutlineIsMeasuredExactly() {
         let plan = MetalGlassFieldPasses(steps: triangle, width: 64, height: 48)
-        let outline = try XCTUnwrap(SDF.segments(triangle))
         XCTAssertFalse(plan.floods)
         XCTAssertEqual(plan.images, [.distance, .across, .blurred])
-        XCTAssertEqual(plan.passes, [.exact(outline), .blur([1, 0, 3.2], from: .distance, into: .across), .blur([0, 1, 3.2], from: .across, into: .blurred), .gradients])
+        XCTAssertEqual(plan.passes, [.exact([10, 10, 50, 10, 50, 10, 30, 40, 30, 40, 10, 10]), .blur([1, 0, 3.2], from: .distance, into: .across),
+                                     .blur([0, 1, 3.2], from: .across, into: .blurred), .gradients])
     }
 
     func testALongOrEmptyOutlineIsFlooded() {
@@ -45,10 +45,9 @@ final class MetalGlassFieldPassesTests: XCTestCase {
 
     func testAnOutlineIsFloodedWhenTheImageMakesItTooExpensive() throws {
         let zigzag: [MetalGlassPathSDF.Step] = [.move([0, 0])] + (1...199).map { .line([Double($0), Double($0 % 2)]) } + [.close]
-        XCTAssertEqual(try XCTUnwrap(SDF.segments(zigzag)).count / 4, 200)
-        XCTAssertNotNil(SDF.exactSegments(zigzag, width: 1000, height: 1000))
-        XCTAssertNil(SDF.exactSegments(zigzag, width: 1001, height: 1000))
-        XCTAssertFalse(MetalGlassFieldPasses(steps: zigzag, width: 1000, height: 1000).floods)
+        let exact = MetalGlassFieldPasses(steps: zigzag, width: 1000, height: 1000)
+        XCTAssertEqual(exact.passes.compactMap { if case let .exact(outline) = $0 { return outline.count / 4 } else { return nil } }, [200])
+        XCTAssertFalse(exact.floods)
         XCTAssertTrue(MetalGlassFieldPasses(steps: zigzag, width: 1001, height: 1000).floods)
     }
 

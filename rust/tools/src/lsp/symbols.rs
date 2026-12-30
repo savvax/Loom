@@ -867,6 +867,37 @@ impl Symbols {
         frame.scope
     }
 
+    pub(super) fn library_target(
+        &self,
+        receiver: usize,
+        source: &Units,
+        awaited: bool,
+    ) -> Option<Scope> {
+        let tokens = self.tokens.as_slice();
+        let at = tokens.partition_point(|t| end(t) <= receiver);
+        if start(tokens.get(at)?) != receiver {
+            return None;
+        }
+        if awaited {
+            return Some(Scope::Action);
+        }
+        if at == 0 || !tokens.is_ident(at - 1, "from") {
+            return None;
+        }
+        let state = self.states.iter().rfind(|s| s.range.end < receiver)?;
+        let mut equals = tokens.partition_point(|t| end(t) <= state.range.end);
+        if tokens.is_symbol(equals, ":") {
+            equals = read_type(tokens, equals + 1, source).1;
+        }
+        if !tokens.is_symbol(equals, "=") {
+            return None;
+        }
+        let mut probe = self.probe.borrow_mut();
+        let parser = &mut probe.get_or_insert_with(|| self.new_probe()).parser;
+        parser.seek(equals + 1);
+        (parser.expr().is_ok() && parser.place() == at - 1).then_some(Scope::Source)
+    }
+
     pub fn is_after_await(&self, location: usize, dotted: bool, source: &Units) -> bool {
         let mut anchor = location;
         if dotted {
@@ -895,7 +926,7 @@ impl Symbols {
             }
             i -= 1
         }
-        tokens.is_ident(i, "await")
+        tokens.is_ident(i, "await") && !matches!(tokens.symbol(i.wrapping_sub(1)), Some("." | "?."))
     }
 
     pub fn locals_at(&self, offset: usize) -> Vec<&Local> {

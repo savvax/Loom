@@ -207,7 +207,7 @@ final class DocumentMenu {
         stage.screen.makeWay()
         host.menu = menu
         menu.presenter.show(event: event, from: view)
-        loom_host_redraw()
+        loom_host_redraw(36)
         return menu
     }
 
@@ -318,7 +318,7 @@ final class DocumentMenu {
             registry.implementAction("ui.menuUpdate") { arguments, call in
                 guard let screen = call.renderer as? Screen, let items = arguments.first?.asList, let menu = Desktop.window(of: screen).menu, menu.isShown, menu.opener === screen else { return }
                 menu.update(items)
-                loom_host_redraw()
+                loom_host_redraw(36)
             }
         }
     }

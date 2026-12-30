@@ -325,15 +325,16 @@ fn capitals_and_triple_letters_in_a_compound_and_hyphens_at_its_edges() {
          CHECKCOMPOUNDCASE\n\
          CHECKCOMPOUNDTRIPLE\n\
          SIMPLIFIEDTRIPLE\n\
+         FORCEUCASE u\n\
          BREAK 2\n\
          BREAK ^-\n\
          BREAK -$\n",
-        "4\nball/c\nlauf/c\nNet/c\nstop-/c\n",
+        "6\nball/c\nlauf/c\nNet/c\nstop-/c\nlau/c\nhut/cu\n",
     );
     check(
         &dict,
-        "ballauf Netlauf stop-Net -ball ball-",
-        "balllauf laufNet ball-lauf",
+        "ballauf ballau Netlauf Ballhut stop-Net -ball ball-",
+        "balllauf laufNet ballhut ball-lauf",
     );
 }
 
@@ -447,6 +448,11 @@ fn ignored_letters_stay_in_conditions() {
         "2\nmeer/S\ntafel/S\nvaar\n",
     );
     check(&dict, "meers meeren va(ar)", "vaaren tafels tafelen");
+    let starts = dictionary(
+        "SET UTF-8\nPFX P Y 2\nPFX P in im in[ao]\nPFX P 0 un [^i]\n",
+        "2\ninact/P\nable/P\n",
+    );
+    check(&starts, "imact unable", "uninact imable act");
 }
 
 #[test]
@@ -530,7 +536,7 @@ fn rule_table_of_repeated_endings_has_a_limit() {
     let start = Instant::now();
     assert!(dict.accepts(&word));
     let _ = dict.suggestions(&word, 8);
-    assert!(start.elapsed().as_secs_f64() < 30.0);
+    assert!(start.elapsed().as_secs_f64() < 8.0);
 }
 
 #[test]
@@ -548,7 +554,7 @@ fn long_word_of_repeated_parts_has_a_limit() {
     let _ = dict.accepts(&format!("{}b", "a".repeat(127)));
     let _ = dict.accepts(&format!("{}b", "-".repeat(126)));
     let _ = dict.suggestions(&format!("{}b", "a".repeat(60)), 8);
-    assert!(start.elapsed().as_secs_f64() < 30.0);
+    assert!(start.elapsed().as_secs_f64() < 8.0);
 }
 
 #[test]
@@ -560,7 +566,7 @@ fn long_rows_of_spaces_are_read_once() {
         &format!("2\na{spaces}b\ncat{spaces}po:noun\n"),
     );
     assert!(dict.accepts("cat"));
-    assert!(start.elapsed().as_secs_f64() < 30.0);
+    assert!(start.elapsed().as_secs_f64() < 5.0);
 }
 
 #[test]
@@ -586,7 +592,7 @@ fn many_flags_and_breaks_have_a_limit() {
     let start = Instant::now();
     let _ = first.accepts(&format!("{word}x"));
     let _ = second.accepts(&word);
-    assert!(start.elapsed().as_secs_f64() < 30.0);
+    assert!(start.elapsed().as_secs_f64() < 5.0);
 }
 
 #[test]

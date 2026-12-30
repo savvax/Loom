@@ -21,7 +21,6 @@ double loom_sampling_linear(const double *_Nonnull values, size_t count, double 
 LoomSamplingPart loom_sampling_part(const double *_Nonnull keys, size_t count, bool ordered, const float *_Nonnull curves, size_t length,
                                    const double *_Nonnull values, size_t size, double progress, const LoomSamplingWarp *_Nullable warp);
 double loom_sampling_rest(const double *_Nonnull keys, size_t count, const double *_Nonnull values, size_t size, double progress);
-LoomVectorPlanar loom_sampling_conjugate(LoomVectorPlanar matrix, double x, double y, double sx, double sy);
 size_t loom_sampling_discrete(size_t count, double progress);
 LoomControlRect loom_sampling_rect(double x, double y, double w, double h, double u, double v, double width, double height, double progress);
 

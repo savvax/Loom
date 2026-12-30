@@ -5721,7 +5721,7 @@ final class DesktopStageTests: LayerWindowTestCase {
         LoomHostMotion.now = { [unowned self] in caretClock }
         LoomHostMotion.onNeedsWindowFrame = { [unowned self] in
             caretAsks += 1
-            redraw?($0)
+            redraw?($0, $1)
         }
         window.isKeyWindow = true
     }

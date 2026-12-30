@@ -107,14 +107,6 @@ public final class LoomDocIndex {
 
     func inspection() -> LoomRustReader { Documentation.request("inspect", index: index) }
 
-    func expansions(_ term: String) -> [(String, Double)] {
-        var result = Documentation.request("expand", [.string(term)], index: index)
-        return result.items(minimum: 12) { input -> (String, Double)? in
-            guard let word = input.text(), let weight = input.double() else { return nil }
-            return (word, weight)
-        } ?? []
-    }
-
     public func rank(_ query: String, kinds: Set<String>? = nil, limit: Int = 10) -> [Hit] {
         let filter: Value = kinds.map { .list($0.map { .string($0) }) } ?? .null
         var result = Documentation.request("rank", [.string(query), filter, .int(limit)], index: index)

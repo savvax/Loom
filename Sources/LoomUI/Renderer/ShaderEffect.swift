@@ -18,14 +18,10 @@ enum ShaderEffect: String {
     }
 
     static func covers(_ e: Element) -> Bool {
-        #if LOOM_ANDROID_DEMO
-        return false
-        #else
         switch e.kind {
         case .scroll, .hscroll, .textField, .searchField, .tokenField, .media: return false
         default: return true
         }
-        #endif
     }
 
     fileprivate var code: UInt32 {

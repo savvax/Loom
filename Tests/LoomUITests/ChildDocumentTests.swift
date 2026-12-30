@@ -249,16 +249,15 @@ final class ChildDocumentTests: LoomUITestCase {
         view.runtime.set("go", .bool(true))
         view.updateNow()
         let layer = try XCTUnwrap(view.childView(id: "card")?.superview?.layer)
-        let keys = layer.animationKeys() ?? []
-        XCTAssertTrue(keys.contains { ($0.hasPrefix(LoomNativeFollow.keyPrefix)) && (layer.animation(forKey: $0) as? CAKeyframeAnimation)?.keyPath == "transform" })
+        XCTAssertEqual((layer.animation(forKey: "loom.slot.transform") as? CAKeyframeAnimation)?.keyPath, "transform")
         XCTAssertEqual(layer.mask?.name, LoomNativeFollow.clipMaskName)
-        XCTAssertNotNil(LoomKeyframeGeometry.mask(of: layer)?.animation(forKey: LoomKeyframeGeometry.maskKey))
+        XCTAssertNotNil(layer.mask?.animation(forKey: "loom.slot.path"))
         view.updateNow()
         XCTAssertEqual(layer.mask?.name, LoomNativeFollow.clipMaskName)
-        XCTAssertNotNil(LoomKeyframeGeometry.mask(of: layer))
+        XCTAssertNotNil(layer.mask?.animation(forKey: "loom.slot.path"))
         view.runtime.set("go", .bool(false))
         view.updateNow()
-        XCTAssertNil(LoomKeyframeGeometry.mask(of: layer))
+        XCTAssertNil(layer.mask?.mask)
         XCTAssertEqual(layer.mask?.name, LoomNativeFollow.clipMaskName)
     }
 }

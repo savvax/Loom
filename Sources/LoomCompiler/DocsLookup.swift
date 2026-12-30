@@ -30,8 +30,6 @@ extension LoomDocs {
         } ?? []
     }
 
-    public static func headingNames(_ heading: String) -> [String] { Documentation.strings("names", heading) }
-
     public static let topicLimit = 12000
 
     public static func bounded(_ topic: String, _ text: String, part: Int = 1) -> String {

@@ -50,7 +50,7 @@ extension LoomTypesetEditor {
     func resumeCorrection() {
         guard let place = corrections.waiting else { return }
         guard mayCorrect(place), let speller = Self.speller else { return corrections.waiting = nil }
-        guard !speller.misspellings(among: [place.word]).isEmpty else { return }
+        guard !speller.misspellings(in: place.written).isEmpty else { return }
         corrections.waiting = nil
         speller.correction(for: place.word, startsSentence: place.startsSentence) { [weak self] in
             if let self, let correction = $0, self.mayCorrect(place) { self.correct(place, with: correction) }

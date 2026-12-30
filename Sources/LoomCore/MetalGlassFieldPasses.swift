@@ -14,11 +14,6 @@ public extension MetalGlassPathSDF {
         return !loom_glass_field_exact(data, data.count, Int64(width), Int64(height))
     }
 
-    static func exactSegments(_ steps: [Step], width: Int, height: Int) -> [Float]? {
-        guard let outline = segments(steps), affordable(width: width, height: height, segments: outline.count / 4) else { return nil }
-        return outline
-    }
-
     static func roundedParameters(_ element: MetalGlassElement, in rect: CGRect, pixel: Float) -> [Float] {
         let a = MetalGlassPacker.sdfArgs(element)
         let x = Double(rect.origin.x) - element.frame[0] - element.frame[2] / 2

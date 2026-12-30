@@ -1,137 +1,251 @@
 use crate::border::{Number, guard, lend, lend_written};
-use loom_motion::{
-    Countdown, FireTimer, FireTimerBlend as Blend, FireTimerEvents as Events, FireTimerGeometry as Geometry,
-    PaceInput, Point, Size, Spark, fire_angle, fire_delay, fire_longitude, fire_share, spark_diameter,
-};
+use crate::{LoomBridgeAnswer, REFUSED_ANSWER};
+use loom_motion::FireTimerEvents;
+use loom_runtime::display::{FireTimerMarks, FireTimerMotion, FireTimerStyle};
+use loom_runtime::model::Frame;
+use std::sync::{Mutex, PoisonError};
 
 #[repr(C)]
-#[derive(Default)]
-struct Change {
-    clock: FireTimer,
-    changed: bool,
-}
-
-#[repr(C)]
-#[derive(Default)]
-struct Reading {
-    remaining: f64,
-    due: f64,
-    timed: bool,
-    counting: bool,
-}
-
-#[repr(C)]
-#[derive(Default)]
-struct Delivery {
-    clock: FireTimer,
-    sent: Events,
+#[derive(Clone, Copy)]
+struct Look {
+    width: f64,
+    height: f64,
+    deadline: f64,
+    timeout: f64,
+    line: f64,
+    disc: f64,
+    wall: f64,
+    time: f64,
+    density: f64,
+    seed: u64,
+    paused: bool,
+    sparks: bool,
+    events: bool,
 }
 
 #[repr(C)]
 #[derive(Default, Clone, Copy)]
-struct Stop {
-    channels: [f64; 4],
-    present: u64,
-}
-
-impl Stop {
-    fn color(self) -> Option<[f64; 4]> { (self.present != 0).then_some(self.channels) }
-}
-
-#[repr(C)]
-#[derive(Default)]
 struct Color {
-    index: usize,
-    stop: Stop,
+    channels: [f64; 4],
 }
-
-numbers!(Stop Spark);
-
-control_calls! {
-    fn loom_fire_geometry(width:f64,height:f64,line:f64) -> Geometry = Geometry::new(Size::default(), 0.),
-        Geometry::new(Size { width, height }, line);
-    fn loom_fire_head(geometry:Geometry,angle:f64) -> Point = Point::default(), geometry.head(angle);
-    fn loom_fire_share(remaining:f64,timeout:f64) -> f64 = 0., fire_share(remaining, timeout);
-    fn loom_fire_angle(share:f64) -> f64 = 0., fire_angle(share);
-    fn loom_fire_longitude(angle:f64) -> f64 = 0., fire_longitude(angle);
-    fn loom_fire_diameter(line:f64) -> f64 = 0., spark_diameter(line);
-    fn loom_fire_pause(clock:Countdown,paused:bool,now:f64,reset:bool) -> Countdown = clock, {
-        let mut clock = clock;
-        if reset { clock.retime(paused, now); } else { clock.set_paused(paused, now); }
-        clock
-    };
-    fn loom_fire_remaining(clock:Countdown,deadline:f64,timeout:f64,now:f64) -> f64 = 0., clock.remaining(deadline, timeout, now);
-    fn loom_fire_delay(remaining:f64,timeout:f64,radius:f64,scale:f64,wall:f64,color_count:usize,per_second_step:f64) -> f64 = f64::NAN,
-        fire_delay(&PaceInput { remaining, timeout, radius, scale, wall, color_count, per_second_step }).unwrap_or(f64::NAN);
-    fn loom_fire_set(clock:FireTimer,deadline:f64,timeout:f64,paused:bool,restart:bool,now:f64) -> Change = Change::default(), {
-        let mut clock = clock;
-        let changed = clock.set(deadline, timeout, paused, restart, now);
-        Change { clock, changed }
-    };
-    fn loom_fire_read(clock:FireTimer,now:f64,enabled:bool) -> Reading = Reading::default(),
-        Reading { remaining: clock.remaining(now), due: clock.due(now, enabled).unwrap_or(f64::NAN), timed: clock.is_timed(), counting: clock.is_counting() };
-    fn loom_fire_send(clock:FireTimer,now:f64,enabled:bool) -> Delivery = Delivery::default(), {
-        let mut clock = clock;
-        let sent = clock.events(now, enabled);
-        Delivery { clock, sent }
-    };
-    fn loom_fire_steps(stops:*const Stop,count:usize) -> Point = Point::default(),
-        lend(stops, count, |stops| {
-            let steps = Blend::new(stops.unwrap_or_default().iter().map(|s| s.color()).collect());
-            Point { x: steps.per_second_step(), y: steps.redraw_step() }
-        });
-    fn loom_fire_progress(deadline:f64,timeout:f64,wall:f64) -> f64 = f64::NAN, Blend::progress(deadline, timeout, wall).unwrap_or(f64::NAN);
-    fn loom_fire_color(stops:*const Stop,count:usize,progress:f64) -> Color = Color::default(),
-        lend(stops, count, |stops| {
-            let stops = stops.unwrap_or_default();
-            let (index, color) = Blend::sample(progress, stops.len(), |i| stops[i].color());
-            Color { index, stop: color.map_or_else(Stop::default, |channels| Stop { channels, present: 1 }) }
-        });
-    fn loom_fire_sparks(geometry:Geometry,timeout:f64,remaining:f64,sparks:*mut Spark,capacity:usize) -> usize = 0,
-        lend_written(sparks, capacity, |out| {
-            let Some(out) = out else { return 0 };
-            let mut count = 0;
-            Spark::emit(&geometry, timeout, remaining, |spark| {
-                if let Some(slot) = out.get_mut(count) { *slot = spark; }
-                count += 1;
-            });
-            count
-        });
-}
-
-use loom_motion::FireTimerSpark;
 
 #[repr(C)]
-#[derive(Clone, Copy)]
-struct Ember {
-    spark: FireTimerSpark,
-    time: f64,
-    opacity: f64,
+#[derive(Default, Clone, Copy)]
+struct Mark {
+    x: f64,
+    y: f64,
+    size: f64,
+    radius: f64,
+    from: f64,
+    to: f64,
+    stroke: f64,
+    color: Color,
 }
 
-impl Number for Ember {}
+numbers!(Color Mark);
 
 #[repr(C)]
-#[derive(Default)]
-struct Step {
-    kept: usize,
-    births: usize,
-    remainder: f64,
+struct Drawing {
+    timer: LoomBridgeAnswer,
+    marks: usize,
+    wait: f64,
+    due: f64,
+    half: bool,
+    timeout: bool,
+}
+
+impl Drawing {
+    fn empty(timer: LoomBridgeAnswer) -> Self {
+        Self { timer, marks: 0, wait: f64::INFINITY, due: f64::INFINITY, half: false, timeout: false }
+    }
+}
+
+struct Listed<'a> {
+    marks: &'a mut [Mark],
+    drawing: Drawing,
+}
+
+impl Listed<'_> {
+    fn put(&mut self, mark: Mark) {
+        if let Some(slot) = self.marks.get_mut(self.drawing.marks) {
+            *slot = mark;
+            self.drawing.marks += 1;
+        }
+    }
+}
+
+impl FireTimerMarks for Listed<'_> {
+    fn circle(&mut self, frame: Frame, channels: [f64; 4]) {
+        let color = Color { channels };
+        self.put(Mark { x: frame.x, y: frame.y, size: frame.width, color, ..Mark::default() });
+    }
+
+    fn arc(&mut self, ring: Frame, radius: f64, from: f64, to: f64, stroke: f64, channels: [f64; 4]) {
+        let (x, y) = (ring.x + ring.width / 2., ring.y + ring.height / 2.);
+        self.put(Mark { x, y, radius, from, to, stroke, color: Color { channels }, size: 0. });
+    }
+
+    fn events(&mut self, events: FireTimerEvents) {
+        (self.drawing.half, self.drawing.timeout) = (events.half, events.timeout);
+    }
+
+    fn again(&mut self, seconds: f64) {
+        self.drawing.wait = self.drawing.wait.min(seconds);
+    }
+
+    fn due(&mut self, seconds: f64) {
+        self.drawing.due = seconds;
+    }
+}
+
+fn draw(timer: u64, look: Look, colors: &[Color], marks: &mut [Mark]) -> Drawing {
+    let (id, made) = if timer == 0 {
+        let made = crate::keep(|_| 0, || Some(Mutex::new(FireTimerMotion::seeded(look.seed))));
+        (made.id, made)
+    } else {
+        (timer, REFUSED_ANSWER)
+    };
+    let drawing = Drawing::empty(made);
+    let Some(motion) = crate::find::<Mutex<FireTimerMotion>>(id) else { return drawing };
+    let mut motion = motion.lock().unwrap_or_else(PoisonError::into_inner);
+    let colors: Vec<[f64; 4]> = colors.iter().map(|color| color.channels).collect();
+    let fallback = colors.first().copied().unwrap_or_default();
+    let style = FireTimerStyle::new(
+        look.deadline,
+        look.timeout,
+        look.paused,
+        look.sparks,
+        look.events,
+        Some(look.line),
+        look.disc,
+        colors,
+    );
+    let frame = Frame { x: 0., y: 0., width: look.width, height: look.height };
+    let mut listed = Listed { marks, drawing };
+    style.mark(&mut motion, true, frame, look.time, look.wall, look.density, fallback, &mut listed);
+    listed.drawing
 }
 
 control_calls! {
-    fn loom_fire_step(embers:*mut Ember,count:usize,time:f64,previous:f64,remainder:f64) -> Step = Step::default(),
-        lend_written(embers, count, |embers| {
-            let mut remainder = remainder;
-            let (kept, births) = FireTimerSpark::begin(embers.unwrap_or_default(), time, (!previous.is_nan()).then_some(previous), &mut remainder, |row| {
-                row.time = time;
-                row.opacity = row.spark.opacity(time);
-                &mut row.spark
-            });
-            Step { kept, births, remainder }
-        });
-    fn loom_fire_ember(time:f64,x:f64,y:f64,angle:f64,turn:u32,speed:u32,life:u32) -> Ember =
-        Ember { spark: FireTimerSpark { position: Point::default(), velocity: Point::default(), birth: 0., lifetime: 0. }, time: 0., opacity: 0. },
-        Ember { spark: FireTimerSpark::born(time, Point { x, y }, angle, turn, speed, life), time, opacity: 1. };
-    fn loom_fire_opacity(ember:Ember,time:f64) -> f64 = 0., ember.spark.opacity(time);
+    fn loom_fire_draw(timer:u64,look:Look,colors:*const Color,count:usize,marks:*mut Mark,capacity:usize) -> Drawing = Drawing::empty(REFUSED_ANSWER),
+        lend(colors, count, |colors| lend_written(marks, capacity, |marks|
+            draw(timer, look, colors.unwrap_or_default(), marks.unwrap_or_default())));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const FRAME: f64 = 1. / 60.;
+
+    struct Picture {
+        timer: u64,
+        look: Look,
+        marks: Vec<Mark>,
+    }
+
+    impl Picture {
+        fn new(look: Look) -> Self {
+            Self { timer: 0, look, marks: vec![Mark::default(); 130] }
+        }
+
+        fn draw(&mut self, wall: f64, paused: bool) -> Drawing {
+            (self.look.wall, self.look.time, self.look.paused) = (wall, wall - 1000., paused);
+            let blue = [Color { channels: [0., 0., 1., 1.] }];
+            let drawing = draw(self.timer, self.look, &blue, &mut self.marks);
+            if self.timer == 0 {
+                self.timer = drawing.timer.id;
+            }
+            drawing
+        }
+
+        fn arc(&self, drawing: &Drawing) -> Option<f64> {
+            self.marks[..drawing.marks].iter().find(|mark| mark.stroke > 0.).map(|mark| mark.from)
+        }
+    }
+
+    impl Drop for Picture {
+        fn drop(&mut self) {
+            crate::loom_bridge_free(self.timer);
+        }
+    }
+
+    fn look() -> Look {
+        Look {
+            width: 50.,
+            height: 50.,
+            deadline: 1010.,
+            timeout: 20.,
+            line: 2.,
+            disc: 36.,
+            wall: 0.,
+            time: 0.,
+            density: 2.,
+            seed: 0,
+            paused: false,
+            sparks: false,
+            events: true,
+        }
+    }
+
+    #[test]
+    fn a_picture_of_a_timer_keeps_its_pause_and_reports_each_event_once() {
+        let mut picture = Picture::new(look());
+        let first = picture.draw(1000., false);
+        assert!(picture.timer != 0 && crate::is_kept(picture.timer));
+        assert_eq!((first.half, first.timeout), (true, false));
+        assert_eq!((picture.marks[0].size, picture.marks[0].stroke), (36., 0.));
+        assert_eq!(picture.arc(&first), Some(loom_motion::fire_angle(0.5)));
+        let held = picture.draw(1002., true);
+        let later = picture.draw(1008., true);
+        assert_eq!((held.half, later.half, later.timeout), (false, false, false));
+        assert_eq!(picture.arc(&later), Some(loom_motion::fire_angle(0.4)));
+        assert_eq!(later.wait, f64::INFINITY);
+        assert_eq!(later.due, f64::INFINITY);
+        let resumed = picture.draw(1012., false);
+        assert_eq!(picture.arc(&resumed), Some(loom_motion::fire_angle(0.4)));
+        assert_eq!((resumed.wait, resumed.due), (FRAME, 8.));
+        let over = picture.draw(1020., false);
+        assert_eq!((over.half, over.timeout), (false, true));
+        let rest = picture.draw(1021., false);
+        assert_eq!((rest.half, rest.timeout, rest.wait, rest.due, rest.marks), (false, false, f64::INFINITY, f64::INFINITY, 1));
+        let timer = picture.timer;
+        drop(picture);
+        assert!(!crate::is_kept(timer));
+    }
+
+    #[test]
+    fn a_picture_without_events_leaves_them_for_the_page() {
+        let mut picture = Picture::new(Look { events: false, ..look() });
+        let drawing = picture.draw(1020., false);
+        assert_eq!((drawing.half, drawing.timeout, drawing.due), (false, false, f64::INFINITY));
+        picture.look.events = true;
+        let asked = picture.draw(1020., false);
+        assert_eq!((asked.half, asked.timeout), (true, true));
+    }
+
+    #[test]
+    fn timers_with_their_own_seeds_throw_their_own_sparks() {
+        let sparks = |seed| {
+            let mut picture = Picture::new(Look { seed, sparks: true, ..look() });
+            picture.draw(1001., false);
+            let drawing = picture.draw(1001.1, false);
+            picture.marks[2..drawing.marks].iter().map(|mark| (mark.x, mark.y)).collect::<Vec<_>>()
+        };
+        assert!(!sparks(0).is_empty());
+        assert_eq!(sparks(0), sparks(0));
+        assert_ne!(sparks(0), sparks(7));
+    }
+
+    #[test]
+    fn a_picture_writes_no_more_marks_than_it_has_room_for() {
+        let mut picture = Picture::new(look());
+        picture.marks.truncate(3);
+        let drawing = picture.draw(1002., false);
+        assert_eq!(drawing.marks, 3);
+        let mut whole = Picture::new(look());
+        let all = whole.draw(1002., false);
+        assert!(all.marks > 3 && all.marks < 130);
+        assert!(whole.marks[2..all.marks].iter().all(|spark| spark.size == loom_motion::spark_diameter(2.)));
+    }
 }

@@ -318,3 +318,50 @@ fn the_last_bit_of_a_limit_is_checked_before_conversion() {
         assert_eq!(Program::from_value(&value(vec![e], 0, 1)).unwrap_err(), "bad shader float");
     }
 }
+
+fn branch_call_chain(branches: &[usize]) -> Program {
+    let functions = branches
+        .iter()
+        .enumerate()
+        .map(|(i, &count)| {
+            let one = Expr::Construct(Type::FLOAT4, vec![Expr::Float(1.)]);
+            let mut body = vec![Stmt::Result(Some(if i == 0 {
+                one.clone()
+            } else {
+                Expr::Call(i - 1, vec![])
+            }))];
+            for _ in 0..count {
+                body = vec![Stmt::Branch(Expr::Bool(true), body, vec![]), Stmt::Result(Some(one.clone()))];
+            }
+            Function { parameters: 0, locals: vec![], returns: Type::FLOAT4, body }
+        })
+        .collect();
+    Program { kind: Kind::Fill, globals: vec![], global_values: vec![], functions }
+}
+
+#[test]
+fn a_chain_of_calls_inside_branches_is_refused() {
+    let long = branch_call_chain(&[40; 128]);
+    assert!(long.validate().is_ok());
+    assert!(Machine::<8>::new(&long).is_err());
+}
+
+#[test]
+fn the_deepest_program_runs_in_the_stack_of_a_worker() {
+    let mut branches = vec![40];
+    while Machine::<8>::new(&branch_call_chain(&[&branches[..], &[0]].concat())).is_ok() {
+        branches.push(0);
+    }
+    assert!(branches.len() > 80);
+    let program = branch_call_chain(&branches);
+    let out = std::thread::Builder::new()
+        .stack_size(1 << 20)
+        .spawn(move || {
+            let mut machine = Machine::<8>::new(&program).unwrap();
+            machine.run(1).map(|v| v[0])
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+    assert_eq!(out, [1., 1., 1., 1.]);
+}

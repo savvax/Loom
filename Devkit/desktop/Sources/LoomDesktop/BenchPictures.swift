@@ -141,7 +141,7 @@ final class BenchPictures {
                 #if os(Linux)
                 didDeliver()
                 #endif
-                loom_host_redraw()
+                loom_host_redraw(35)
             }
         }
         return id

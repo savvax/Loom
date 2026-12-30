@@ -29,7 +29,7 @@ final class SoftwarePassesTests: XCTestCase {
     func testWithinExtendsPixelsEvenWithoutBlur() {
         var bitmap = LoomSoftwarePasses.Bitmap(width: 3, height: 1, pixels: [0, 0, 0, 0, 0.5, 0.25, 0, 0.5, 1, 1, 1, 1])
 
-        LoomSoftwarePasses.blur(&bitmap, radius: 0, radiusY: 0, within: SIMD4(1.0 / 3, 0, 2.0 / 3, 1),
+        LoomSoftwarePasses.blur(&bitmap, radius: 0, radiusY: 0, within: SIMD4(1, 0, 1, 1),
                                extendsEdges: true, linearLight: false, size: CGSize(width: 3, height: 1), scale: 1)
 
         XCTAssertEqual(bitmap.pixels, [0.5, 0.25, 0, 0.5, 0.5, 0.25, 0, 0.5, 0.5, 0.25, 0, 0.5])

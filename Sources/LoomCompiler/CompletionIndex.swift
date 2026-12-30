@@ -13,17 +13,6 @@ package final class LoomCompletionScope {
 }
 
 final class LoomCompletionIndex {
-    struct SearchLabel {
-        let name, lowercase, initials: String
-
-        init(_ name: String) {
-            var input = symbolQuery("search", [.string(name)])
-            self.name = name
-            self.lowercase = input.text() ?? ""
-            self.initials = input.text() ?? ""
-        }
-    }
-
     let editor: LoomBridgeObject?
 
     private struct CacheKey: Equatable {

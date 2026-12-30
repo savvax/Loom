@@ -209,3 +209,48 @@ fn minified_particle_lists_keep_a_sample_without_moving_clipped_or_empty_quads_i
         assert_eq!(pixels.iter().filter(|p| p[0] == 1.).count(), expected);
     }
 }
+
+#[test]
+fn quad_record_respects_nonfinite_args_flag_and_rejects_nonfinite_geometry() {
+    let mut packed = [0.0_f32; 20];
+    packed[..7].copy_from_slice(&[0.5, 0.5, 1.0, 1.0, 1.0, 0.0, 1.0]);
+    packed[10..12].copy_from_slice(&[1.0, 1.0]);
+    assert!(Quad::record(&packed, 0, false).is_some());
+    packed[12] = f32::NAN;
+    assert!(Quad::record(&packed, 0, false).is_none());
+    assert!(Quad::record(&packed, 0, true).is_some());
+    packed[12] = 0.0;
+    packed[5] = f32::NAN;
+    assert!(Quad::record(&packed, 0, false).is_none());
+    assert!(Quad::record(&packed, 0, true).is_none());
+}
+
+#[test]
+fn textured_quad_applies_premultiplied_tint_and_opacity() {
+    let mut packed = [0.0_f32; 20];
+    packed[..7].copy_from_slice(&[0.5, 0.5, 1.0, 1.0, 1.0, 0.0, 0.5]);
+    packed[10..12].copy_from_slice(&[1.0, 1.0]);
+    let quad = Quad::record(&packed, 0, false).unwrap();
+    let mut pixels = [[0.0_f32; 4]; 1];
+    assert!(Quad::textured(
+        std::iter::once(quad),
+        1,
+        [1.0, 1.0],
+        [0.0, 1.0, 0.0, 0.5],
+        &mut pixels,
+        |_| [0.5, 0.0, 0.5, 1.0],
+    ));
+    assert_eq!(pixels[0], [0.0, 0.25, 0.0, 0.25]);
+    let mut nonfinite = packed;
+    nonfinite[5] = f32::NAN;
+    let mut untouched = [[0.0_f32; 4]; 1];
+    assert!(Quad::textured(
+        Quad::record(&nonfinite, 0, false).into_iter(),
+        1,
+        [1.0, 1.0],
+        [0.0; 4],
+        &mut untouched,
+        |_| [1.0; 4],
+    ));
+    assert_eq!(untouched[0], [0.0; 4]);
+}

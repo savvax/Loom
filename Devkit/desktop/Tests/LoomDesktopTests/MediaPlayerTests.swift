@@ -15,9 +15,8 @@ final class MediaPlayerTests: XCTestCase {
         let fixtures = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../../media/fixtures").standardizedFileURL
         for name in files.values { try FileManager.default.copyItem(at: fixtures.appendingPathComponent(name), to: folder.appendingPathComponent(name)) }
         if !files.isEmpty { try JSONEncoder().encode(files).write(to: media) }
-        let manifest = files.isEmpty ? [] : ["--media", media.path]
+        let manifest = files.isEmpty ? [] : ["--media", media.path], picture = folder.appendingPathComponent("out.png")
         try Data(body.utf8).write(to: folder.appendingPathComponent("wave.loom"))
-        let picture = folder.appendingPathComponent("out.png")
         let options = try Options([folder.appendingPathComponent("wave.loom").path] + manifest + ["--size", "100x80"] + steps + ["--shot", picture.path])
         let screen = try Screen(options)
         if let emitted { screen.emitted = { emitted($1); return true } }
@@ -32,15 +31,13 @@ final class MediaPlayerTests: XCTestCase {
     private func withMedia(inRust: Bool = RustHostedPage.isOn, _ body: (String, String) throws -> Void) throws {
         let id = UUID().uuidString, wasOn = RustHostedPage.isOn
         RustHostedPage.isOn = inRust
-        defer { LoomMediaData.remove(id: id) }
-        defer { RustHostedPage.isOn = wasOn }
+        defer { RustHostedPage.isOn = wasOn; LoomMediaData.remove(id: id) }
         try body(id, LoomMediaData.source(id: id))
     }
 
     func testRegisteredLottieRendersWithoutAManifest() throws {
         try withMedia { id, source in
-            let body = "ZStack { Media(\"\(source):still\").frame(width: 64, height: 48) }"
-            let missing = try shot(body, withManifest: false)
+            let body = "ZStack { Media(\"\(source):still\").frame(width: 64, height: 48) }", missing = try shot(body, withManifest: false)
             LoomMediaData.register(lottie(color: "#FF0000"), id: id)
             let red = try shot(body, withManifest: false)
             XCTAssertNotEqual(red, missing)
@@ -77,9 +74,12 @@ final class MediaPlayerTests: XCTestCase {
 
     func testReplacingAndRemovingRegisteredLottieInvalidatesTheOpenImage() throws {
         try withMedia { id, raw in
-            let images = try Images(icons: nil, media: nil), source = try XCTUnwrap(LoomMediaSource(raw))
+            let images = try Images(icons: nil, media: nil), source = try XCTUnwrap(LoomMediaSource(raw)), window = TestRenderWindow(), other = id + "-other"
             XCTAssertNil(images.registeredPicture(source))
-            LoomMediaData.register(lottie(color: "#FF0000"), id: id)
+            window.perform { for _ in 0..<100 { LoomMediaData.register(Data(), id: other) }; LoomMediaData.remove(id: other) }
+            XCTAssertEqual(window.redraws, 0)
+            window.perform { _ = LoomMediaData.register(lottie(color: "#FF0000"), id: id) }
+            XCTAssertEqual(window.redraws, 1)
             let first = try XCTUnwrap(images.registeredPicture(source))
             XCTAssertEqual(images.registeredPicture(source)?.revision, first.revision)
             LoomMediaData.register(lottie(color: "#0000FF"), id: id)

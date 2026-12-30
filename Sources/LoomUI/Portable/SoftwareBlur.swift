@@ -35,7 +35,7 @@ enum LoomSoftwarePasses {
     static func blur(_ bitmap: inout Bitmap, radius: Float, radiusY: Float, within: SIMD4<Float>?, extendsEdges: Bool,
                      linearLight: Bool, size: CGSize, scale: CGFloat) {
         let rect = within ?? .zero
-        let look = LoomPixelBlur(radius: radius, radius_y: radiusY, left: rect.x, top: rect.y, right: rect.z, bottom: rect.w,
+        let look = LoomPixelBlur(radius: radius, radius_y: radiusY, within: (rect.x, rect.y, rect.z, rect.w),
                                  width: Double(size.width), height: Double(size.height), scale: Double(scale),
                                  has_rect: within != nil, extends_edges: extendsEdges, linear_light: linearLight)
         report(loom_pixels_blur(&bitmap.pixels, bitmap.pixels.count, bitmap.width, bitmap.height, look))

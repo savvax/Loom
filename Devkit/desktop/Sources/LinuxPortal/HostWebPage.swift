@@ -125,7 +125,7 @@ public final class HostWebPage: LinuxWebPage {
     func draw() {
         let shown = picture ?? loom_image_create()
         picture = shown
-        if loom_webkit_show(id, shown) { loom_host_redraw() }
+        if loom_webkit_show(id, shown) { loom_host_redraw(31) }
         send("shown")
     }
 
@@ -137,7 +137,7 @@ public final class HostWebPage: LinuxWebPage {
         case "field":
             field = (values["field"] as? [String: Any]).map(HostWebField.init)
             if field == nil { composed = "" }
-            loom_host_redraw()
+            loom_host_redraw(31)
         case "options": offer(values)
         case "paste":
             let answer: (Any) -> Void = reply(values) { $0 }
@@ -218,7 +218,7 @@ public final class HostWebPage: LinuxWebPage {
 
     public func compose(_ text: String) {
         composed = text
-        loom_host_redraw()
+        loom_host_redraw(31)
     }
 
     public func commit(_ text: String, as action: String = "commit") {

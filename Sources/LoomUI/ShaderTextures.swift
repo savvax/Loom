@@ -617,13 +617,12 @@ enum LoomShaderChain {
             if inputs.contains(where: { $0 != nil }) { buffer.addCompletedHandler { _ in withExtendedLifetime(inputs) {} } }
             return buffer
         }
-        for step in LoomShaderChainPlan.draws(steps.map(\.pass), width: pw, height: ph, size: size, scale: scale) {
+        for (step, blur) in LoomShaderChainPlan.draws(steps.map(\.pass), width: pw, height: ph, size: size, scale: scale) {
             guard let output = step.flags & LOOM_SHADER_CHAIN_INTO_TARGET != 0 ? target : frame.take(step.width, step.height) else { return fail() }
             let pipeline: MTLRenderPipelineState?
-            var args = noArgs, blur: [Float]?, sampled: MTLTexture?, bound: [LoomShaderTexture?] = []
+            var args = noArgs, sampled: MTLTexture?, bound: [LoomShaderTexture?] = []
             switch step.kind {
             case Int(LOOM_SHADER_CHAIN_BLUR):
-                blur = LoomShaderChainPlan.uniform(step)
                 pipeline = blur == nil ? nil : builtins.blur
             case Int(LOOM_SHADER_CHAIN_COPY):
                 pipeline = builtins.copy

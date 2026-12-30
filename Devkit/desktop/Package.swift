@@ -71,22 +71,7 @@ let package = Package(
 package.targets.first { $0.name == "LoomDesktop" }?.dependencies.append(.product(name: "LoomTools", package: "Loom"))
 
 let services = URL(fileURLWithPath: Context.environment["LOOM_PLATFORM_SERVICES"] ?? Context.packageDirectory + "/../../../PlatformServices").standardized.path
-if let rust = Context.environment["LOOM_ANDROID"] {
-    package.products = [.library(name: "LoomAndroid", type: .dynamic, targets: ["LoomAndroid"])]
-    package.targets = [
-        .target(
-            name: "LoomAndroid",
-            dependencies: [.product(name: "LoomTools", package: "Loom"), cHost, renderer, .product(name: "LoomCore", package: "Loom"), .product(name: "LoomCompiler", package: "Loom"), .product(name: "LoomGeometry", package: "Loom")],
-            path: "Sources/LoomDesktop",
-            exclude: ["HostWindow.swift", "Window.swift", "WindowPlace.swift", "Program"],
-            swiftSettings: [.define("LOOM_ANDROID_DEMO")],
-            linkerSettings: [
-                .unsafeFlags(["-Xlinker", "-u", "-Xlinker", "ANativeActivity_onCreate", rust]),
-                .linkedLibrary("android"), .linkedLibrary("log"), .linkedLibrary("dl"), .linkedLibrary("m")
-            ]
-        )
-    ]
-} else if Context.environment["LOOM_PLATFORM_SERVICES"] != nil || FileManager.default.fileExists(atPath: services + "/Package.swift") {
+if Context.environment["LOOM_PLATFORM_SERVICES"] != nil || FileManager.default.fileExists(atPath: services + "/Package.swift") {
     package.dependencies.append(.package(name: "PlatformServices", path: services))
     #if os(Windows)
     package.dependencies.append(.package(name: "PlatformIsolation", path: URL(fileURLWithPath: services + "/../PlatformIsolation").standardized.path))
@@ -116,9 +101,7 @@ if let rust = Context.environment["LOOM_ANDROID"] {
     #endif
 }
 #if !os(macOS)
-if Context.environment["LOOM_ANDROID"] == nil {
-    package.targets.append(.executableTarget(name: "HostedEditorInput", dependencies: ["LoomDesktop", cHost, renderer, documentHost, .product(name: "LoomNavigation", package: "Loom"), .product(name: "LoomCompiler", package: "Loom"), .product(name: "LoomCore", package: "Loom")], path: "Tests/ime/hosted", linkerSettings: rpaths))
-}
+package.targets.append(.executableTarget(name: "HostedEditorInput", dependencies: ["LoomDesktop", cHost, renderer, documentHost, .product(name: "LoomNavigation", package: "Loom"), .product(name: "LoomCompiler", package: "Loom"), .product(name: "LoomCore", package: "Loom")], path: "Tests/ime/hosted", linkerSettings: rpaths))
 #endif
 if Context.environment["LOOM_OPTIMIZED_DEBUG"] == "1" {
     for target in package.targets where target.type == .regular && target.name != "CLoomHost" {

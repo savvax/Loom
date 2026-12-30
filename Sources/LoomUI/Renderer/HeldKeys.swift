@@ -3,7 +3,6 @@ import LoomCore
 extension Screen {
     public func keyUp(_ name: String) { releaseKey(Self.documented[name] ?? name.lowercased()) }
 
-    #if !LOOM_ANDROID_DEMO
     public var playsGame: Bool {
         runtime.pageSession?.handle?.observe([.string("gameRunning")])?.firstFlag == true || nestedScreens.contains(where: \.playsGame)
     }
@@ -29,10 +28,4 @@ extension Screen {
     }
 
     func releaseKeys() { releaseKey(nil) }
-    #else
-    public var playsGame: Bool { false }
-    func playKey(_ name: String, modifiers: UInt32) -> Bool? { nil }
-    @discardableResult func releaseKey(_ name: String) -> Bool { false }
-    func releaseKeys() {}
-    #endif
 }

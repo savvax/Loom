@@ -163,36 +163,31 @@ fn disp_scale() -> vec2f {
     let X = F4(U_shape_xform);
     return select(vec2f(1.0), X.zw, X.z > 0.0);
 }
-fn tap4(p: vec2f, o: H2, l: f32) -> H4 {
-    let x = f32(o.x);
-    let y = f32(o.y);
-    let a = sample(vec2f(x, y) + p, l);
-    let b = sample(vec2f(x, -y) + p, l);
-    let c = sample(vec2f(-x, y) + p, l);
-    let d = sample(vec2f(-x, -y) + p, l);
-    return (((b + a) + c) + d) * H(0.25);
-}
 fn aberrate(uv: vec2f, off: vec2f, r: H, texel4: H2) -> H4 {
     let l = H(lod(r));
-    let o = H2(l) * texel4;
+    let o = vec2f(H2(l) * texel4);
     var acc = H4(H(0.0));
+    var block = H4(H(0.0));
     var w = 1.0;
-    for (var k = 0; k < 3; k++) {
-        let s = tap4(w * off + uv, o, f32(l));
-        let q = select(s.rg, H2(H(0.0)), abs(s.rg) < H2(H(EPS))) / max(s.a, H(EPS));
-        acc.r = H(w * f32(q.x) + f32(acc.r));
-        acc.g = H((1.0 - w) * f32(q.y) + f32(acc.g));
+    for (var i = 0; i < 28; i++) {
+        let center = select(uv - w * off, w * off + uv, i < 12);
+        let delta = select(o, -o, (vec2i(i) & vec2i(2, 1)) != vec2i(0));
+        let tap = sample(delta + center, f32(l));
+        block = select(block + tap, tap, (i & 3) == 0);
+        if ((i & 3) != 3) { continue; }
+        let s = block * H(0.25);
+        let pair = select(s.gb, s.rg, i < 12);
+        let q = select(pair, H2(H(0.0)), abs(pair) < H2(H(EPS))) / max(s.a, H(EPS));
+        if (i < 12) {
+            acc.r = H(w * f32(q.x) + f32(acc.r));
+            acc.g = H((1.0 - w) * f32(q.y) + f32(acc.g));
+            w = select(w - 0.33333334, 0.0, i == 11);
+        } else {
+            acc.g = H((1.0 - w) * f32(q.x) + f32(acc.g));
+            acc.b = H(w * f32(q.y) + f32(acc.b));
+            w = w + 0.33333334;
+        }
         acc.a = s.a + acc.a;
-        w = w + -0.33333334;
-    }
-    w = 0.0;
-    for (var k = 0; k < 4; k++) {
-        let s = tap4(uv - w * off, o, f32(l));
-        let q = select(s.gb, H2(H(0.0)), abs(s.gb) < H2(H(EPS))) / max(s.a, H(EPS));
-        acc.g = H((1.0 - w) * f32(q.x) + f32(acc.g));
-        acc.b = H(w * f32(q.y) + f32(acc.b));
-        acc.a = s.a + acc.a;
-        w = w + 0.33333334;
     }
     let a = H(f32(acc.a) * 0.14285715);
     let rgb = acc.rgb * H3(H(0.5), H(0.333251953125), H(0.5));

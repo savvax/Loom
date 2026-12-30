@@ -67,8 +67,7 @@ extension LoomSoftwarePasses {
     }
 
     static func blur(_ bitmap: inout Bitmap, pass: LoomShaderPass, size: CGSize, scale: CGFloat) {
-        let within = LoomShaderChainPlan.normalizedWithin(pass.within, size: size)
-        blur(&bitmap, radius: pass.radius, radiusY: pass.radiusY, within: within, extendsEdges: pass.extendsEdges,
+        blur(&bitmap, radius: pass.radius, radiusY: pass.radiusY, within: pass.within, extendsEdges: pass.extendsEdges,
              linearLight: pass.linearLight, size: size, scale: scale)
     }
 }

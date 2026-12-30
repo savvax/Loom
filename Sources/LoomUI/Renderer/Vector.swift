@@ -93,7 +93,6 @@ struct VectorStroke {
 extension Canvas {
     @discardableResult
     func trace(_ c: VectorContent, _ n: VectorNode, stroke: StrokeTrim? = nil, dash: StrokeDash? = nil) -> Bool {
-        #if !LOOM_ANDROID_DEMO
         let verb = Int(n.verbStart), point = Int(n.pointStart), count = min(Int(n.verbCount), c.verbs.count - verb)
         guard verb >= 0, point >= 0, count > 0, point <= c.points.count else { return true }
         let place = LoomPathPlace(a: t.a, b: t.b, c: t.c, d: t.d, tx: t.tx, ty: t.ty)
@@ -104,22 +103,6 @@ extension Canvas {
         let pattern = dash?.pattern ?? []
         return loom_path_trim(c.verbs, c.verbs.count, c.points, c.points.count, pattern, pattern.count, verb, count, point,
                               stroke?.start ?? 0, stroke?.end ?? 1, dash?.phase ?? 0, dash?.scale ?? 1, place)
-        #else
-        var last = (x: 0.0, y: 0.0), start = last
-        return c.steps(n, stroke: stroke, dash: dash) { verb, p in
-            switch verb {
-            case .move:
-                move(p[0].x, p[0].y)
-                start = p[0]
-            case .line: line(p[0].x, p[0].y)
-            case .quad:
-                cubic(last.x + (p[0].x - last.x) * 2 / 3, last.y + (p[0].y - last.y) * 2 / 3, p[1].x + (p[0].x - p[1].x) * 2 / 3, p[1].y + (p[0].y - p[1].y) * 2 / 3, p[1].x, p[1].y)
-            case .cubic: cubic(p[0].x, p[0].y, p[1].x, p[1].y, p[2].x, p[2].y)
-            case .close: loom_path_close()
-            }
-            last = p.last ?? start
-        }
-        #endif
     }
 
     func traceStroke(_ c: VectorContent, _ n: VectorNode, trim: StrokeTrim, dash: LoomStrokeDash?, unit: Double) {

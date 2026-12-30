@@ -40,8 +40,8 @@ public protocol LoomRenderWindow: AnyObject {
 
     func perform<T>(_ work: () throws -> T) rethrows -> T
     func retitle(_ title: String)
-    func redraw()
-    func wake(after seconds: Double)
+    func redraw(_ reason: UInt32)
+    func wake(after seconds: Double, reason: UInt32)
     func pace(_ seconds: Double)
     func shield(_ isShielded: Bool)
     func signal()
@@ -68,8 +68,8 @@ public extension LoomRenderWindow {
     var interfaceScale: CGFloat { 1 }
     internal func grid(density: CGFloat) -> LoomInterfaceScale { LoomInterfaceScale(factor: interfaceScale, density: density) }
 
-    func redraw() { CLoomHost.loom_host_redraw() }
-    func wake(after seconds: Double) { loom_host_wake(seconds) }
+    func redraw(_ reason: UInt32 = 40) { CLoomHost.loom_host_redraw(reason) }
+    func wake(after seconds: Double, reason: UInt32 = 100) { loom_host_wake(seconds, reason) }
     func pace(_ seconds: Double) { loom_host_pace(seconds) }
     func shield(_ isShielded: Bool) { loom_host_shield(isShielded) }
     func signal() { loom_host_signal() }
@@ -115,7 +115,7 @@ public enum RenderWindows {
 
     public static func followFocus() {
         let isActive = isActive
-        if isActive, !wasActive { all.filter { $0 !== current }.forEach { window in window.perform { window.redraw() } } }
+        if isActive, !wasActive { all.filter { $0 !== current }.forEach { window in window.perform { window.redraw(41) } } }
         wasActive = isActive
     }
 
@@ -130,28 +130,28 @@ public extension LoomRenderWindow {
 }
 
 extension RenderWindows {
-    public static func redraw(_ window: LoomHostWindow) {
+    public static func redraw(_ window: LoomHostWindow, reason: UInt32 = 42) {
         if let host = all.first(where: { $0.stage?.window === window }) {
-            _ = loom_host_redraw_window(host.id, .init())
+            _ = loom_host_redraw_window(host.id, .init(), reason)
         } else if (window as? LoomViewWindow)?.system != nil {
-            redraw()
+            redraw(reason: reason)
         }
     }
 
-    public static func redraw() {
-        guard all.count > 1 else { return loom_host_redraw() }
-        for window in all { window.whenOpen { loom_host_redraw() } }
+    public static func redraw(reason: UInt32 = 43) {
+        guard all.count > 1 else { return current.redraw(reason) }
+        for window in all { window.whenOpen { current.redraw(reason) } }
     }
 }
 
 extension Screen {
-    func redraw() {
-        if let window = hostingView?.window { RenderWindows.redraw(window) } else { loom_host_redraw() }
+    func redraw(_ reason: UInt32 = 44) {
+        if let window = hostingView?.window { RenderWindows.redraw(window, reason: reason) } else { RenderWindows.current.redraw(reason) }
     }
 }
 #else
 extension Screen {
-    func redraw() { loom_host_redraw() }
+    func redraw(_ reason: UInt32 = 44) { RenderWindows.current.redraw(reason) }
 }
 #endif
 

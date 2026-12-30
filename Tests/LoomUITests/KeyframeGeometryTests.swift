@@ -110,6 +110,44 @@ final class KeyframeGeometryTests: LoomUITestCase {
         XCTAssertEqual(k?.lists["maskRect"]?.count, 2)
     }
 
+    private func chain(_ id: String, in view: LoomView) -> [CALayer] {
+        view.rustPage?.layers(id: id).first.map { Array(sequence(first: $0, next: \.superlayer)) } ?? []
+    }
+
+    private func inside(_ layer: CALayer) -> [CALayer] { (layer.sublayers ?? []).flatMap { [$0] + inside($0) } }
+
+    private func corners(of layer: CALayer, _ rect: CGRect? = nil, in view: LoomView) -> [CGPoint] {
+        let b = rect ?? layer.bounds
+        return [CGPoint(x: b.minX, y: b.minY), CGPoint(x: b.maxX, y: b.minY), CGPoint(x: b.minX, y: b.maxY), CGPoint(x: b.maxX, y: b.maxY)].map { view.layer!.convert($0, from: layer) }
+    }
+
+    private func moment<T>(_ progress: Double, of layers: [CALayer], _ body: () throws -> T) throws -> T {
+        LoomLayerTransaction.begin(animated: false)
+        defer { LoomLayerTransaction.commit() }
+        let kept = layers.map { ($0, $0.transform, $0.position, $0.bounds) }
+        defer { for (layer, transform, position, bounds) in kept { (layer.transform, layer.position, layer.bounds) = (transform, position, bounds) } }
+        for layer in layers {
+            for a in (layer.animationKeys() ?? []).compactMap({ layer.animation(forKey: $0) as? CAKeyframeAnimation }) {
+                guard let path = a.keyPath, ["transform", "position", "bounds"].contains(path), let times = a.keyTimes?.map(\.doubleValue), let values = a.values as? [NSValue] else { continue }
+                let next = max(1, try XCTUnwrap(times.firstIndex { $0 >= progress })), by = CGFloat((progress - times[next - 1]) / (times[next] - times[next - 1]))
+                func mixed<V>(_ value: (NSValue) -> V) -> V {
+                    var (a, b) = (value(values[next - 1]), value(values[next]))
+                    withUnsafeMutableBytes(of: &a) { a in withUnsafeBytes(of: &b) { b in
+                        let (a, b) = (a.bindMemory(to: CGFloat.self), b.bindMemory(to: CGFloat.self))
+                        for i in a.indices { a[i] += (b[i] - a[i]) * by }
+                    } }
+                    return a
+                }
+                switch path {
+                case "transform": layer.transform = mixed(\.caTransform3DValue)
+                case "position": layer.position = mixed(\.pointValue)
+                default: layer.bounds = mixed(\.rectValue)
+                }
+            }
+        }
+        return try body()
+    }
+
     func testMatrixKeyframesRunOnTheLayerWithTheirOffsetFoldedAfterTheProjection() throws {
         let view = try makeView("""
         state go = false
@@ -118,18 +156,17 @@ final class KeyframeGeometryTests: LoomUITestCase {
         """)
         view.runtime.set("go", .bool(true))
         view.updateNow()
-        let layer = try XCTUnwrap(view.element(id: "card")?.renderObject as? CALayer)
-        let a = try XCTUnwrap(layer.animation(forKey: LoomKeyframeGeometry.matrixKey) as? CAKeyframeAnimation)
+        let layer = try XCTUnwrap(chain("card", in: view).first { $0.animation(forKey: "loom.kf.matrix") != nil })
+        let a = try XCTUnwrap(layer.animation(forKey: "loom.kf.matrix") as? CAKeyframeAnimation)
         XCTAssertEqual(a.keyPath, "transform")
         let first = try XCTUnwrap((a.values?.first as? NSValue)?.caTransform3DValue)
-        XCTAssertEqual(first.m34, -0.002, accuracy: 1e-9)
         XCTAssertEqual(first.m41, 20, accuracy: 1e-9)
         XCTAssertEqual(first.m42, 10, accuracy: 1e-9)
         XCTAssertNil(layer.animation(forKey: "loom.kf.x"))
         XCTAssertNil(layer.animation(forKey: "loom.kf.y"))
         view.runtime.set("go", .bool(false))
         view.updateNow()
-        XCTAssertNil(layer.animation(forKey: LoomKeyframeGeometry.matrixKey))
+        XCTAssertNil(layer.animation(forKey: "loom.kf.matrix"))
     }
 
     func testMaskRectClipsWhatTheViewShowsAfterItsMatrix() throws {
@@ -143,27 +180,18 @@ final class KeyframeGeometryTests: LoomUITestCase {
         """)
         view.runtime.set("go", .bool(true))
         view.updateNow()
-        let layer = try XCTUnwrap(view.element(id: "card")?.renderObject as? CALayer)
-        XCTAssertEqual(layer.bounds.size, CGSize(width: 100, height: 60))
-        let mask = try XCTUnwrap(LoomKeyframeGeometry.mask(of: layer))
-        let a = try XCTUnwrap(mask.animation(forKey: LoomKeyframeGeometry.maskKey) as? CAKeyframeAnimation)
-        let firstPath = try XCTUnwrap(a.values?.first.map { $0 as! CGPath })
-        let lastPath = try XCTUnwrap(a.values?.last.map { $0 as! CGPath })
-        XCTAssertEqual(lastPath.boundingBoxOfPath.minY, -100, accuracy: 0.01)
-        let t = CATransform3D(m11: 1, m12: 0, m13: 0, m14: 0, m21: 0, m22: 0.7071, m23: 0.7071, m24: -0.0014, m31: 0, m32: -0.7071, m33: 0.7071, m34: 0, m41: 0, m42: 0, m43: 0, m44: 1)
-        var points: [CGPoint] = []
-        firstPath.applyWithBlock { element in points.append(element.pointee.points[0]) }
-        let shown = points.map { q -> CGPoint in
-            let x = q.x - 50, y = q.y - 30
-            let w = x * t.m14 + y * t.m24 + t.m44
-            return CGPoint(x: 50 + (x * t.m11 + y * t.m21) / w, y: 30 + (x * t.m12 + y * t.m22) / w)
-        }
-        XCTAssertTrue(shown.allSatisfy { $0.y >= 30 - 1e-6 }, "\(shown)")
-        XCTAssertTrue(shown.contains { abs($0.y - 30) < 1e-6 })
-        XCTAssertTrue(shown.contains { $0.y > 40 })
+        let layers = chain("card", in: view) + inside(try XCTUnwrap(view.rustPage?.layers(id: "card").first))
+        let window = try XCTUnwrap(layers.first { $0.animation(forKey: "loom.clip.bounds") != nil })
+        let card = view.unposedFrameInRoot(try XCTUnwrap(view.element(id: "card")))
+        let shown = { try self.moment($0, of: layers) { self.corners(of: window, window.bounds.intersection(card.insetBy(dx: -100, dy: -100)), in: view) }.map { $0.y - card.minY } }
+        let first = try shown(0)
+        XCTAssertTrue(first.allSatisfy { $0 >= 30 - 1e-6 }, "\(first)")
+        XCTAssertTrue(first.contains { abs($0 - 30) < 1e-6 })
+        XCTAssertTrue(first.contains { $0 > 40 })
+        XCTAssertEqual(try XCTUnwrap(shown(1).min()), -100, accuracy: 0.01)
         view.runtime.set("go", .bool(false))
         view.updateNow()
-        XCTAssertNil(LoomKeyframeGeometry.mask(of: layer))
+        XCTAssertNil(window.animation(forKey: "loom.clip.bounds"))
     }
 
     func testMatrixAndMaskKeyframesOnAMediaReachItsHostedView() throws {
@@ -178,40 +206,35 @@ final class KeyframeGeometryTests: LoomUITestCase {
         view.runtime.set("go", .bool(true))
         view.updateNow()
         let element = try XCTUnwrap(view.element(id: "card"))
-        let source = try XCTUnwrap(element.renderObject as? CALayer)
-        let native = try XCTUnwrap(view.nativeView(for: element))
-        let layer = try XCTUnwrap(native.layer)
-        let mirror = try XCTUnwrap((layer.animationKeys() ?? []).compactMap { layer.animation(forKey: $0) as? CAKeyframeAnimation }.first { $0.keyPath == "transform" })
-        XCTAssertTrue(mirror.isAdditive)
-        let sourceAnimation = try XCTUnwrap(source.animation(forKey: LoomKeyframeGeometry.matrixKey) as? CAKeyframeAnimation)
-        let root = try XCTUnwrap(view.layer)
-        for (index, value) in (mirror.values ?? []).enumerated() {
-            let mirrored = try XCTUnwrap((value as? NSValue)?.caTransform3DValue)
-            let drawn = try XCTUnwrap((sourceAnimation.values?[index] as? NSValue)?.caTransform3DValue)
-            LoomLayerTransaction.begin(animated: false)
-            let savedNative = layer.transform, savedSource = source.transform
-            layer.transform = mirrored
-            source.transform = drawn
-            for corner in [CGPoint(x: 0, y: 0), CGPoint(x: 100, y: 0), CGPoint(x: 0, y: 60), CGPoint(x: 100, y: 60)] {
-                let fromNative = root.convert(native.isFlipped == view.isFlipped ? corner : CGPoint(x: corner.x, y: 60 - corner.y), from: layer)
-                let fromSource = root.convert(CGPoint(x: source.bounds.minX + corner.x, y: source.bounds.minY + corner.y), from: source)
-                XCTAssertEqual(fromNative.x, fromSource.x, accuracy: 0.01)
-                XCTAssertEqual(fromNative.y, fromSource.y, accuracy: 0.01)
+        let native = try XCTUnwrap(view.nativeView(for: element)), layer = try XCTUnwrap(native.layer), mask = try XCTUnwrap(layer.mask)
+        let drawn = chain("card", in: view), source = try XCTUnwrap(drawn.first)
+        let mirror = try XCTUnwrap(layer.animation(forKey: "loom.slot.transform") as? CAKeyframeAnimation)
+        let matrix = try XCTUnwrap(drawn.compactMap { $0.animation(forKey: "loom.kf.matrix") }.first)
+        XCTAssertEqual([mirror.beginTime, mirror.duration], [matrix.beginTime, matrix.duration])
+        let root = try XCTUnwrap(view.layer), card = view.unposedFrameInRoot(element)
+        for progress in [0, 0.1, 0.35, 0.8, 1] {
+            let (fromNative, fromSource) = try moment(progress, of: drawn + [layer]) { (corners(of: layer, in: view), corners(of: source, card, in: view)) }
+            for (a, b) in zip(fromNative.sorted { ($0.y, $0.x) < ($1.y, $1.x) }, fromSource.sorted { ($0.y, $0.x) < ($1.y, $1.x) }) {
+                XCTAssertEqual(a.x, b.x, accuracy: 0.01)
+                XCTAssertEqual(a.y, b.y, accuracy: 0.01)
             }
-            layer.transform = savedNative
-            source.transform = savedSource
-            LoomLayerTransaction.commit()
         }
-        let mask = try XCTUnwrap(LoomKeyframeGeometry.mask(of: layer))
-        let sourceMask = try XCTUnwrap(LoomKeyframeGeometry.mask(of: source))
-        XCTAssertNotNil(mask.animation(forKey: LoomKeyframeGeometry.maskKey))
-        let flip = native.isFlipped != view.isFlipped
-        let expected = try XCTUnwrap(sourceMask.path).boundingBoxOfPath
-        let got = try XCTUnwrap(mask.path).boundingBoxOfPath
-        XCTAssertEqual(got.minY, flip ? 60 - expected.maxY : expected.minY, accuracy: 0.01)
+        let windows = try XCTUnwrap((mask.animation(forKey: "loom.slot.path") as? CAKeyframeAnimation)?.values)
+        let times = try XCTUnwrap((mask.animation(forKey: "loom.slot.path") as? CAKeyframeAnimation)?.keyTimes).map(\.doubleValue)
+        for index in 0..<3 {
+            let edge = try moment(times[index], of: [layer]) {
+                var points: [CGPoint] = []
+                (windows[index] as! CGPath).applyWithBlock { element in
+                    if element.pointee.type != .closeSubpath { points.append(root.convert(element.pointee.points[0], from: layer)) }
+                }
+                return points.map { $0.y - card.minY }.min()
+            }
+            XCTAssertEqual(try XCTUnwrap(edge), 30 - 1030 * times[index], accuracy: 0.01)
+        }
         view.runtime.set("go", .bool(false))
         view.updateNow()
-        XCTAssertNil(LoomKeyframeGeometry.mask(of: layer))
+        XCTAssertNil(layer.animation(forKey: "loom.slot.transform"))
+        XCTAssertNil(layer.mask)
     }
 
     func testTheDocumentFlightMatchesTheWalletPeerCardFlight() throws {

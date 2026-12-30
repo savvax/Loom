@@ -1,12 +1,10 @@
 import Foundation
-#if !LOOM_ANDROID_DEMO
 import LoomUI
-#endif
 
 enum BodyPointer: Int { case down = 4, drag, up, cancel }
 
 extension Screen {
-    #if LOOM_PORTABLE && !LOOM_ANDROID_DEMO
+    #if LOOM_PORTABLE
     public var effectBudget: LoomEffectBudget? { hostingView?.effectBudget }
     #endif
 

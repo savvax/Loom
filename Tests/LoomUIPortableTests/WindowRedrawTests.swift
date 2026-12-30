@@ -16,7 +16,7 @@ final class WindowRedrawTests: HeldMotionTestCase {
         let previous = (LoomHostMotion.onNeedsFrame, LoomHostMotion.onNeedsWindowFrame)
         addTeardownBlock { (LoomHostMotion.onNeedsFrame, LoomHostMotion.onNeedsWindowFrame) = previous }
         LoomHostMotion.onNeedsFrame = { [unowned self] in everywhere += 1 }
-        LoomHostMotion.onNeedsWindowFrame = { [unowned self] in asked.append(ObjectIdentifier($0)) }
+        LoomHostMotion.onNeedsWindowFrame = { [unowned self] target, _ in asked.append(ObjectIdentifier(target)) }
     }
 
     private func windows(_ change: () -> Void) -> Set<ObjectIdentifier> {

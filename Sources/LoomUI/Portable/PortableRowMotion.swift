@@ -106,7 +106,7 @@ public final class LoomRowMotion {
             host.stopFading()
         }
         view.hostedViews(in: element).forEach(stop)
-        if cancelled { LoomHostMotion.requestFrame(in: view.window) }
+        if cancelled { LoomHostMotion.requestFrame(in: view.window, reason: 76) }
     }
 }
 

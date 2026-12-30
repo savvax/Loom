@@ -113,7 +113,7 @@ extension Desktop {
         (Screen.speller, LoomTypesetEditor.speller) = (speller, speller)
         speller.onChange = {
             LoomTypesetEditor.checkSpellingAgain()
-            for window in windows.values { window.perform { loom_host_redraw() } }
+            for window in windows.values { window.perform { loom_host_redraw(38) } }
         }
     }
 }

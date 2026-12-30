@@ -24,8 +24,6 @@ public struct Area: Equatable {
 
     func moved(_ dx: Double, _ dy: Double) -> Area { Area(left: left + dx, top: top + dy, right: right + dx, bottom: bottom + dy) }
 
-    func isInside(_ o: Area) -> Bool { left >= o.left && top >= o.top && right <= o.right && bottom <= o.bottom }
-
     func touches(_ o: Area, within margin: Double = 0) -> Bool {
         left - margin <= o.right && right + margin >= o.left && top - margin <= o.bottom && bottom + margin >= o.top
     }

@@ -407,3 +407,14 @@ fn the_drag_centre_snaps_to_half_points_and_clamps_hard_to_the_end_segments() {
     let hi = rect_ops::max_x(l.lifted(l.pressed_frame(l.count() - 1, 0)));
     assert!((rect_ops::max_x(st.rect) - hi).abs() <= 0.05);
 }
+
+#[test]
+fn segment_queries_respect_edited_frames_and_the_segment_count() {
+    let mut layout = SegmentedLayout::new(&[12.0, 14.0, 16.0], SegmentSize::ExtraLarge);
+    layout.pill_frames.truncate(2);
+    layout.text_widths.truncate(2);
+    layout.pill_frames[1] = loom_glass::Rect::new(55.0, 6.0, 39.0, 22.0);
+    layout.control_size.width = 120.0;
+    layout.text_widths[1] = 15.0;
+    assert_eq!(rect_ops::max_x(layout.slot_frame(1)), 120.0);
+}

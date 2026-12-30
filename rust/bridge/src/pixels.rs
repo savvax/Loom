@@ -8,6 +8,7 @@ pub(crate) mod ink;
 mod pack;
 
 use loom_pixels::{Clip, Image, Page};
+use loom_render::shader_chain::within;
 
 fn sizes<const COUNT: usize>(program: &mut &[f64]) -> Option<[usize; COUNT]> {
     let (numbers, rest) = program.split_first_chunk()?;
@@ -100,6 +101,24 @@ mod tests {
     const PAGE: [f64; 10] = [2.0, 1.0, 8.0, 0.0, 0.0, 2.0, 0.0, 1.0, 0.0, 0.0];
     const RED: [f64; 8] = [0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 1.0, 1.0];
 
+    #[test]
+    fn a_blur_cuts_its_rectangle_from_points_to_the_picture() {
+        let mut pixels = [0., 0., 0., 0., 0.5, 0.25, 0., 0.5, 1., 1., 1., 1.];
+        let look = LoomPixelBlur {
+            radius: 0.,
+            radius_y: 0.,
+            within: [1., 0., 1., 1.],
+            width: 3.,
+            height: 1.,
+            scale: 1.,
+            has_rect: true,
+            extends_edges: true,
+            linear_light: false,
+        };
+        assert!(look.apply(&mut pixels, 3, 1));
+        assert_eq!(pixels.as_chunks::<4>().0, [[0.5, 0.25, 0., 0.5]; 3]);
+    }
+
     fn red(page: &[f64]) -> Vec<f64> {
         [page, &RED, &PLACES, &LEFT].concat()
     }
@@ -183,10 +202,7 @@ mod tests {
 pub struct LoomPixelBlur {
     radius: f32,
     radius_y: f32,
-    left: f32,
-    top: f32,
-    right: f32,
-    bottom: f32,
+    within: [f32; 4],
     width: f64,
     height: f64,
     scale: f64,
@@ -202,7 +218,8 @@ impl LoomPixelBlur {
             radius_y: self.radius_y,
             within: self
                 .has_rect
-                .then_some([self.left, self.top, self.right, self.bottom]),
+                .then(|| within(self.within, [self.width, self.height]))
+                .flatten(),
             extends_edges: self.extends_edges,
             linear_light: self.linear_light,
             size: [self.width, self.height],

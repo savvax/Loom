@@ -4,7 +4,6 @@ import LoomBridge
 public final class LoomSpellingDictionary: Sendable {
     private let object: LoomBridgeObject
     public let wordCount: Int
-    let usesMiddleDot: Bool
 
     var id: UInt64 { object.id }
 
@@ -13,12 +12,6 @@ public final class LoomSpellingDictionary: Sendable {
         guard let object = try? LoomBridgeObject(answer) else { return nil }
         self.object = object
         wordCount = answer.length
-        var dots: UInt8 = 0
-        usesMiddleDot = object.use { loom_dictionary_flags($0, [], 0, &dots, 1) == LOOM_BRIDGE_DONE && dots != 0 }
-    }
-
-    public func accepts(_ word: String) -> Bool {
-        withExtendedLifetime(object) { loom_spelling_accepts_one(id, word, word.utf8.count) }
     }
 
     public func suggestions(for word: String, limit: Int = 8) -> [String] {
@@ -36,24 +29,13 @@ public final class LoomSpellingDictionary: Sendable {
         return result
     }
 
-    static func accepts(_ dictionaries: [LoomSpellingDictionary], _ words: [String]) -> [Bool] {
-        guard !dictionaries.isEmpty, !words.isEmpty else { return Array(repeating: false, count: words.count) }
-        let ids = dictionaries.map(\.id), packed = pack(words)
-        var output = [UInt8](repeating: 0, count: words.count)
-        let state = withExtendedLifetime(dictionaries) {
-            loom_spelling_accepts(ids, ids.count, packed, packed.count, &output, output.count)
-        }
-        guard state == LOOM_BRIDGE_DONE else { return Array(repeating: true, count: words.count) }
-        return output.map { $0 != 0 }
-    }
-
     static func read(_ answer: LoomBridgeAnswer) -> [UInt8]? {
         guard answer.state == LOOM_BRIDGE_DONE else { return nil }
         guard answer.id != 0 else { return [] }
         return try? answer.bytes()
     }
 
-    static func pack(_ words: [String]) -> [UInt16] {
+    static func pack(_ words: some Collection<String>) -> [UInt16] {
         var out: [UInt16] = []
         out.reserveCapacity(words.count * 10)
         for word in words {
@@ -65,12 +47,8 @@ public final class LoomSpellingDictionary: Sendable {
         return out
     }
 
-    static func u16(_ bytes: [UInt8], _ at: Int) -> UInt16 {
-        UInt16(bytes[at]) | UInt16(bytes[at + 1]) << 8
-    }
-
     static func u32(_ bytes: [UInt8], _ at: Int) -> UInt32 {
-        UInt32(u16(bytes, at)) | UInt32(u16(bytes, at + 2)) << 16
+        UInt32(bytes[at]) | UInt32(bytes[at + 1]) << 8 | UInt32(bytes[at + 2]) << 16 | UInt32(bytes[at + 3]) << 24
     }
 
     static func decodeUTF8(_ bytes: [UInt8], _ at: Int, _ count: Int) -> String {

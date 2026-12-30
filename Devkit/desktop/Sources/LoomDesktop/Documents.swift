@@ -85,7 +85,7 @@ final class Documents {
         for layer in layers { layer.document.acceptsFocus = layer.hasKeys }
         followKeys()
         window.title = (layers.last { $0 is DocumentPage } ?? layers.first)?.screen.title ?? ""
-        loom_host_redraw()
+        loom_host_redraw(30)
     }
 
     private func open(_ next: Screen, as kind: Kind, at origin: (frame: CGRect?, anchor: DocumentPopover.Anchor?) = (nil, nil), animated: Bool, goesBack: Bool = true) throws {

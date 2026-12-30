@@ -9,8 +9,6 @@ public struct LoomTextEdit: Equatable, Sendable {
         case deleteAroundComposition, deleteAroundSelection, deleteCodePoints, finishComposition, endSession, revertEdit, redoEdit
     }
 
-    public static let undoLimit = 200
-
     public static func linesPerPage(height: Double, lineHeight: Double) -> Int {
         let rows = Int(exactly: (height / max(1, lineHeight)).rounded(.down)) ?? 1
         return max(2, rows) - 1

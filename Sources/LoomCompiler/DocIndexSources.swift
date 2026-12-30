@@ -20,10 +20,6 @@ extension LoomDocs {
         } ?? []
     }
 
-    static func chunked(_ text: String, maxBytes: Int) -> [String] {
-        Documentation.strings("chunks", text, limit: maxBytes)
-    }
-
     public static func pageSections(_ topics: [String] = pages) -> [LoomDocSection] {
         let entries = LoomDocCatalog.viewEntries + LoomDocCatalog.modifierEntries
         let pages: [Value] = topics.compactMap { topic in page(topic).map { .list([.string(topic), .string($0)]) } }
@@ -39,11 +35,6 @@ extension LoomDocs {
                         "signature": .string(entry.signature), "parameters": .list(params), "summary": .string(entry.summary),
                         "detail": .string(entry.detail), "example": entry.example.map(Value.string) ?? .null,
                         "permission": entry.permission.map(Value.string) ?? .null])
-    }
-
-    public static func entryText(_ entry: LoomDocEntry, maxBytes: Int = 4000) -> String {
-        var data = Documentation.request("entryText", [record(entry, kind: ""), .int(max(0, maxBytes))])
-        return data.text() ?? ""
     }
 
     public static func catalogSections() -> [LoomDocSection] {

@@ -262,7 +262,7 @@ extension Desktop {
         let window = windows.values.first { $0.perform { Screen.isWindowActive() } } ?? main
         window.perform {
             window.announcements.add(text)
-            loom_host_redraw()
+            loom_host_redraw(34)
         }
     }
 }

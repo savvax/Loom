@@ -9,9 +9,6 @@ enum ShaderFill: String {
         let spec = LoomShaderSpec(shader)
         guard spec.fill, spec.instances == .null else { return nil }
         self.init(rawValue: spec.name)
-        #if LOOM_ANDROID_DEMO
-        if raster != nil { return nil }
-        #endif
     }
 
     fileprivate var raster: UInt32? {
@@ -24,14 +21,12 @@ enum ShaderFill: String {
     }
 }
 
-#if !LOOM_ANDROID_DEMO
 private extension LoomShaderPass {
     func blur() {
         let band = within ?? .zero
         loom_fill_pass(radius, radiusY, blurFlags, band.x, band.y, band.z, band.w, scale, scaleY)
     }
 }
-#endif
 
 extension Palette {
     func shaderColor(_ value: Value) -> SIMD4<Float> {
@@ -209,7 +204,6 @@ struct ShaderBlob {
 
 extension Canvas {
     fileprivate func blurFill(_ passes: [LoomShaderPass], whole: Area, shown: Area, corners: Radii, opacity: Double, size: CGSize, _ paint: (Canvas) -> Bool) -> Bool? {
-        #if !LOOM_ANDROID_DEMO
         guard !passes.isEmpty, shown.width > 0, shown.height > 0 else { return nil }
         loom_fill_begin(Float(whole.left), Float(whole.top), Float(whole.width), Float(whole.height))
         var source = self
@@ -220,7 +214,6 @@ extension Canvas {
         if loom_fill_end(Float(shown.left), Float(shown.top), Float(shown.width), Float(shown.height),
                          Float(corners.tl), Float(corners.tr), Float(corners.br), Float(corners.bl), Float(opacity),
                          Float(size.width), Float(size.height)) { return ready }
-        #endif
         return nil
     }
 

@@ -1,4 +1,4 @@
-use super::{PageHandle, Spoken, SpokenSurface, find, host::tests::hosted_document, motion_tests::test_document, pointer_tests::{Host, Pointer, at}, spoken_tree};
+use super::{PageHandle, Spoken, SpokenSurface, find, host::tests::{hosted_document, hosted_surface}, motion_tests::test_document, pointer_tests::{Host, Pointer, at}, spoken_tree};
 use crate::scroll::ControlRect;
 use loom_runtime::{
     access::{AccessHost, AccessNode, Role::{self, *}, tokens},
@@ -92,13 +92,18 @@ fn rows(source: &str, sensitive: bool) -> Vec<Row> {
             [on] => Some(Value::State(on == 4)),
         };
         let kind = crate::with_page_snapshot(id, |shown| shown.session.instances()[instance as usize].kind).unwrap();
+        reply.take::<2>();
+        for _ in 0..reply.count() {
+            reply.take::<1>();
+            reply.text();
+        }
         for _ in 0..reply.count() {
             reply.text();
             if kind == Kind::Text as u8 {
                 reply.text();
                 reply.take::<8>();
             } else {
-                reply.take::<1>();
+                reply.take::<33>();
             }
         }
         rows.push(Row { is_view: view == Some(instance), role, label, value, help, enabled: enabled != 0 });
@@ -471,4 +476,105 @@ fn a_busy_control_is_loading() {
             assert_eq!((&*row.value, row.on, row.range), (value, on, range), "{view} {is_busy}");
         }
     }
+}
+
+#[derive(Debug, PartialEq)]
+struct Acts {
+    label: String,
+    press: u8,
+    flags: u8,
+    commands: Vec<String>,
+}
+
+fn acts(id: u64, sensitive: bool) -> Vec<Acts> {
+    let bounds = ControlRect { width: 320., height: 480., ..Default::default() };
+    let answer = spoken_tree(id, sensitive, SpokenSurface { bounds, slide: u32::MAX, shown: 0. }, f64::NAN, f64::NAN, u64::MAX);
+    let data = crate::find::<Vec<u8>>(answer.id).unwrap();
+    let mut reply = Reply(&data);
+    let count = reply.count();
+    reply.take::<12>();
+    let rows = (0..count).map(|_| {
+        reply.take::<12>();
+        reply.take::<8>();
+        reply.take::<4>();
+        let (_, label) = (reply.text(), reply.text());
+        match reply.take() {
+            [1] => drop(reply.text()),
+            [2] => drop(reply.take::<8>()),
+            _ => {}
+        }
+        let [press, flags] = reply.take();
+        let commands = (0..reply.count()).map(|_| {
+            reply.take::<1>();
+            reply.text()
+        }).collect();
+        assert_eq!(reply.count(), 0);
+        Acts { label, press, flags, commands }
+    }).collect();
+    assert!(reply.0.is_empty() && crate::free(answer.id));
+    rows
+}
+
+fn kept(id: u64, text: &str) -> bool {
+    let handle = find::<PageHandle>(id).unwrap();
+    let guard = handle.lock().unwrap();
+    let kept = guard.as_ref().unwrap().spoken_acts.as_ref().unwrap();
+    kept.1.values().any(|row| row.2.windows(text.len()).any(|part| part == text.as_bytes()))
+}
+
+fn pressed(id: u64, label: &str) {
+    let handle = find::<PageHandle>(id).unwrap();
+    let mut guard = handle.lock().unwrap();
+    let live = guard.as_mut().unwrap();
+    let rows = live.page.told(&Spoken(true, None), loom_runtime::model::Frame { x: 0., y: 0., width: 320., height: 480. }, &mut live.metrics).unwrap().unwrap();
+    let instance = rows.iter().find(|row| row.label == label).unwrap().instance;
+    let shown = live.page.snapshot().unwrap();
+    let row = shown.access.iter().position(|node| node.instance == instance).unwrap() as u32;
+    let revision = shown.revision;
+    assert!(live.page.accessibility_action(revision, row, loom_runtime::page::AccessAction::Press, Default::default(), &mut live.metrics).unwrap());
+    live.page.ensure_display().unwrap();
+}
+
+#[test]
+fn kept_rights_and_commands_are_never_told_after_a_change() {
+    let source = r#"state flip = false
+VStack {
+    Button("Switch") { flip = !flip }
+    Button("Row") {}.accessibilityAction([flip ? "New" : "Old"]) {}
+    Button("Send") {}.disabled(flip)
+    Button("Card") {}.accessibilityRole("sensitive").accessibilityAction(["PIN 1234"]) {}
+}"#;
+    let id = hosted_surface(&document(source), 1, 8);
+    let row = |rows: &[Acts], label: &str| rows.iter().position(|row| row.label == label);
+
+    let first = acts(id, true);
+    let at = row(&first, "Row").unwrap();
+    assert_eq!(first[at].commands, ["Old"]);
+    assert_ne!(first[at].press, 0);
+    assert!(kept(id, "PIN 1234"));
+    {
+        let handle = find::<PageHandle>(id).unwrap();
+        let mut guard = handle.lock().unwrap();
+        for entry in guard.as_mut().unwrap().spoken_acts.as_mut().unwrap().1.values_mut() {
+            entry.2[1] ^= 128;
+        }
+    }
+    let marked = acts(id, true);
+    assert_eq!(marked[at].flags, first[at].flags ^ 128, "an unchanged page answers from what it kept");
+
+    let hidden = acts(id, false);
+    assert_eq!(hidden.len() + 1, first.len());
+    assert_eq!(row(&hidden, "Card"), None);
+    assert!(!kept(id, "PIN 1234"), "nothing from the sensitive reading stays");
+    assert_eq!(hidden[row(&hidden, "Row").unwrap()].flags, first[at].flags, "another permission is read anew");
+
+    assert_eq!(acts(id, true), first);
+    pressed(id, "Switch");
+    let after = acts(id, true);
+    let at = row(&after, "Row").unwrap();
+    assert_eq!(after[at].commands, ["New"]);
+    let send = row(&after, "Send").unwrap();
+    assert_ne!(first[send].press, 0);
+    assert_eq!(after[send].press, 0);
+    assert!(crate::free(id));
 }

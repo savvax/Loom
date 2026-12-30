@@ -1,4 +1,3 @@
-#if !LOOM_ANDROID_DEMO
 import CLoomHost
 import Foundation
 import Loom3D
@@ -54,4 +53,3 @@ final class ScenePanels {
         driver?.letsPointerThrough(element) == true
     }
 }
-#endif

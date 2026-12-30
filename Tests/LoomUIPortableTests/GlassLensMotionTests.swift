@@ -200,66 +200,6 @@ final class TabGroupStretchTests: XCTestCase {
         }
     }
 
-    private func tabLens(optics: Double, progress: Double, stretch: CGSize = CGSize(width: 1, height: 1)) -> GlassTabLens {
-        let size = CGSize(width: 77 + 16 * progress, height: 54 + 16 * progress)
-        return GlassTabLens(rect: CGRect(x: 40, y: 10, width: size.width * stretch.width, height: size.height * stretch.height), size: size, optics: optics, progress: progress)
-    }
-
-    func testTabLensValuesMoveInStraightLines() throws {
-        let scene = try XCTUnwrap(tabLens(optics: 0.6819989771, progress: 0.6819989771).scene(canvas: [402, 250], scale: 3))
-        let apple = ["FaceOpacity": 0.682, "InnerRefractionAmount": -7.16099, "InnerRefractionHeight": 4.77399, "KeyFillHighlightAmount": 0.4682, "KeyFillHighlightEffectOffset": -0.45467,
-                     "KeyFillHighlightSpread": 1.48754, "KeyFillHighlightSpreadSDR": 1.84464, "RingShadowBlurRadius": 2.364, "RingShadowMask": 0.318, "RingShadowOffset": 5.456,
-                     "ShadowAmount": 11.93498, "MaxHeadroom": 6819.6894, "BlurDistance0": -6.81999]
-        for (name, value) in apple { XCTAssertEqual(try XCTUnwrap(scene.inputs.numbers[name]), value, accuracy: 1e-3, name) }
-        XCTAssertEqual(try XCTUnwrap(scene.inputs.shadowOffset)[1], 7.318, accuracy: 1e-3)
-        let f = try XCTUnwrap(scene.foreground)
-        for (value, apple) in [(f.aberrationAmount, 2.51263), (f.aberrationAngle, 0.32097), (f.aberrationHeight, 2.09881), (f.aberrationOffset, 26.52218), (f.edgeStart, -9.54799),
-                               (f.edgeOpacityEnd, 0.318), (f.refractionHeight, 5.08802), (f.refractionOffset, -1.0494)] { XCTAssertEqual(value, apple, accuracy: 1e-3) }
-        let rim = try XCTUnwrap(scene.rim)
-        for (value, apple) in [(rim.diffuseAmountScale, 0.1023), (rim.diffuseHeightScale, 5.45599), (rim.diffuseSpreadScale, 0.4433), (rim.opacity, 0.682)] {
-            XCTAssertEqual(value, apple, accuracy: 1e-3)
-        }
-    }
-
-    func testIconsInTheTabLensBendTwiceAndTheBackdropFollowsTheSize() throws {
-        let lens = tabLens(optics: 0.7184021700, progress: 0.5008874809), steps = lens.icons(canvas: [402, 250], scale: 1)
-        XCTAssertEqual(steps.count, 2)
-        for (step, apple) in zip(steps, [(-12.572038, 11.2), (-10.05763, 8.046104)]) {
-            XCTAssertEqual(Double(step.amount), apple.0, accuracy: 1e-4)
-            XCTAssertEqual(step.height, apple.1, accuracy: 1e-4)
-        }
-        XCTAssertEqual(steps.map { $0.scene.elements[0].gradientOvalization }, [0.5, 0])
-        XCTAssertEqual(Double(try XCTUnwrap(lens.backdrop(canvas: [402, 250], scale: 1)).amount), 4.507987, accuracy: 1e-4)
-        XCTAssertTrue(tabLens(optics: 0, progress: 0).icons(canvas: [402, 250], scale: 1).isEmpty)
-        XCTAssertEqual(tabLens(optics: 0.125, progress: 0).iconOpacity, 0.5)
-        XCTAssertEqual(tabLens(optics: 0.4, progress: 0).iconOpacity, 1)
-        let rising = tabLens(optics: 0.5, progress: 0.25)
-        XCTAssertEqual(rising.magnification, 1.04)
-        XCTAssertEqual([rising.innerShadow.drop, rising.innerShadow.blur, rising.innerShadow.opacity], [3.5, 1.5, 0.03])
-    }
-
-    func testStretchedTabLensKeepsItsOwnValues() throws {
-        let stretched = try XCTUnwrap(tabLens(optics: 1, progress: 1, stretch: CGSize(width: 0.93, height: 1.18)).scene(canvas: [402, 250], scale: 3))
-        let still = try XCTUnwrap(tabLens(optics: 1, progress: 1).scene(canvas: [402, 250], scale: 3))
-        XCTAssertEqual(stretched.inputs, still.inputs)
-        XCTAssertEqual(stretched.elements, still.elements)
-        let transform = try XCTUnwrap(stretched.shapeTransform)
-        XCTAssertEqual(transform[2], 0.93, accuracy: 1e-9)
-        XCTAssertEqual(transform[3], 1.18, accuracy: 1e-9)
-    }
-
-    func testAStretchedTabLensCapturesEverythingBehindIt() throws {
-        for (width, height) in [(1.178, 0.835), (0.921, 1.19), (1, 1)] {
-            let rect = CGRect(x: 100, y: 100, width: 93 * width, height: 70 * height)
-            let scene = try XCTUnwrap(GlassTabLens(rect: rect, size: CGSize(width: 93, height: 70), optics: 1, progress: 1).scene(canvas: [402, 250], scale: 3))
-            let plan = MetalGlassPyramidPlan(scene: scene)
-            XCTAssertLessThanOrEqual(Double(plan.capOriginCanvas[0]), rect.minX * 3)
-            XCTAssertLessThanOrEqual(Double(plan.capOriginCanvas[1]), rect.minY * 3)
-            XCTAssertGreaterThanOrEqual(Double(plan.capOriginCanvas[0] + plan.capSize[0]), rect.maxX * 3)
-            XCTAssertGreaterThanOrEqual(Double(plan.capOriginCanvas[1] + plan.capSize[1]), rect.maxY * 3)
-        }
-    }
-
     func testBarGlowSpotIsWhiteAndAControlKeepsItsTint() throws {
         let frame = CGRect(x: 0, y: 0, width: 360, height: 62)
         for white in [true, false] {

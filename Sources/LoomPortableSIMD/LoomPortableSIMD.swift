@@ -52,10 +52,6 @@ import Foundation
     a == b
 }
 
-@inlinable public func simd_min<Scalar: FloatingPoint>(_ a: Scalar, _ b: Scalar) -> Scalar { Swift.min(a, b) }
-@inlinable public func simd_max<Scalar: FloatingPoint>(_ a: Scalar, _ b: Scalar) -> Scalar { Swift.max(a, b) }
-@inlinable public func simd_clamp<Scalar: FloatingPoint>(_ x: Scalar, _ low: Scalar, _ high: Scalar) -> Scalar { Swift.min(Swift.max(x, low), high) }
-
 public struct simd_quatf: Equatable, Sendable {
     public var vector: SIMD4<Float>
 

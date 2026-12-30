@@ -136,9 +136,7 @@ extension Screen {
         (parts.rightToLeft, parts.background) = (scenario.rightToLeft, options.background)
         parts.chosenTheme = { try Self.palette(options, mockTheme: scenario.theme) }
         (parts.nativeControls, parts.isFixture, parts.probe) = (prelude.nativeControls, options.isFixture, fixture?.probe)
-        #if !LOOM_ANDROID_DEMO
         parts.models = options.models
-        #endif
         #if LOOM_PORTABLE
         parts.sounds = options.sounds
         #endif

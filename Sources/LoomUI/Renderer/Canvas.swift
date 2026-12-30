@@ -78,11 +78,7 @@ public struct Canvas {
     var isExact = false
     var mixing: Element?
     var viewport: Affine?
-    #if LOOM_ANDROID_DEMO
-    var supportsBlendCapture = false
-    #else
     var supportsBlendCapture = true
-    #endif
 
     private(set) var isInlineImage = false
     private(set) var inlineRGBA: UInt32 = 0
@@ -244,13 +240,11 @@ public struct Canvas {
             plain.blend = nil
             return plain.fill(rect, radii, ink, gradient: g, border: border, borderInk: borderInk, dash: dash)
         }
-        #if !LOOM_ANDROID_DEMO
         if let g, let center = g.conic {
             guard let drawn = picture(rect, radii, g, center: center) else { return }
             if !drawn || border > 0 { fill(rect, radii, drawn ? nil : g.stops.last?.ink, border: border, borderInk: borderInk, dash: dash) }
             return
         }
-        #endif
         if let g, let radial = g.radial {
             if radial.radius.width > 0, radial.radius.height > 0 { fill(rect, radii, g, radial) }
             if border > 0 { fill(rect, radii, nil, border: border, borderInk: borderInk, dash: dash) }
@@ -279,18 +273,15 @@ public struct Canvas {
     }
 
     private func fill(_ rect: CGRect, _ radii: Radii, _ g: Gradient, _ radial: (center: CGPoint, radius: CGSize)) {
-        #if !LOOM_ANDROID_DEMO
         if t.isStraight || isSmall(rect) || Self.leaves(rect, radii, radial, turned: true) {
             let w = rect.width, h = rect.height
             let center = CGPoint(x: (radial.center.x - rect.minX) / w, y: (radial.center.y - rect.minY) / h)
             let radius = CGSize(width: radial.radius.width / w, height: radial.radius.height / h)
             if picture(rect, radii, g, center: center, radius: radius) != false { return }
         }
-        #endif
         rings(rect, radii, g, radial)
     }
 
-    #if !LOOM_ANDROID_DEMO
     private static let smallPicture = 65536.0
 
     private func isSmall(_ rect: CGRect) -> Bool {
@@ -319,7 +310,6 @@ public struct Canvas {
         (radius == nil ? self : opaque(1)).gradient(g)
         return loom_conic(Float(area.left), Float(area.top), Float(area.width), Float(area.height), shape)
     }
-    #endif
 
     static func leaves(_ rect: CGRect, _ radii: Radii, _ radial: (center: CGPoint, radius: CGSize), turned: Bool) -> Bool {
         let reach = CGRect(x: radial.center.x - radial.radius.width, y: radial.center.y - radial.radius.height, width: radial.radius.width * 2, height: radial.radius.height * 2)

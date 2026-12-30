@@ -4,6 +4,12 @@ import LoomCore
 import LoomUI
 
 public final class LoomPreviewPane: LoomHostView, LoomConsentSubject {
+    private struct Live {
+        weak var pane: LoomPreviewPane?
+    }
+
+    private static var live: [Live] = []
+    static var livePanes: [LoomPreviewPane] { live.compactMap(\.pane) }
     private static let compileQueue = DispatchQueue(label: "LoomPreviewPane.compile", qos: .userInitiated)
     private static let minimumSide: CGFloat = 120
     private static let gateDocument = Result { try LoomCompiler.compile(EditorChromeDocuments.consentGate, trust: .app) }
@@ -24,9 +30,6 @@ public final class LoomPreviewPane: LoomHostView, LoomConsentSubject {
     private let eventLog = LoomPreviewEventLog()
     private var session = LoomPreviewSessionState<EditorCompilation>(source: { $0.source })
     private(set) var consentGate: LoomView?
-#if !LOOM_PORTABLE
-    private var gateHost: LoomChromeHostView?
-#endif
     private var revision = 0
     private var pendingCompile: DispatchWorkItem?
     private var pendingNotify = false
@@ -35,6 +38,8 @@ public final class LoomPreviewPane: LoomHostView, LoomConsentSubject {
         self.configuration = configuration
         super.init(frame: frame)
         prepareCanvas()
+        Self.live.removeAll { $0.pane == nil }
+        Self.live.append(Live(pane: self))
     }
 
     public required convenience init(frame: CGRect) {
@@ -57,6 +62,7 @@ public final class LoomPreviewPane: LoomHostView, LoomConsentSubject {
     public override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
         prepareCanvas()
+        consentGate?.update(context: gateContext)
     }
 
     public override func setFrameSize(_ newSize: CGSize) {
@@ -67,11 +73,7 @@ public final class LoomPreviewPane: LoomHostView, LoomConsentSubject {
 
     private func fillPane() {
         preview?.frame = previewFrame
-#if LOOM_PORTABLE
         consentGate?.frame = bounds
-#else
-        gateHost?.frame = bounds
-#endif
     }
 
     public func configure(_ configuration: LoomEditorConfiguration) {
@@ -153,33 +155,27 @@ public final class LoomPreviewPane: LoomHostView, LoomConsentSubject {
         consentGate?.updateNow()
     }
 
+    private var gateContext: LoomUIContext {
+#if LOOM_PORTABLE
+        let theme = CodeEditorInk(isDark: isDark).theme()
+#else
+        let theme = EditorDesign.chromeTheme(dark: effectiveAppearance.loomIsDark)
+#endif
+        return LoomUIContext(theme: theme, localize: { $0 })
+    }
+
     private func openGate() {
-        let review: (String, [Value]) -> Void = { [weak self] name, _ in
+        guard let document = try? Self.gateDocument.get() else { return }
+        let gate = LoomView(document: document, context: gateContext, frame: bounds, trust: .app, rendersInitially: false)
+        gate.onEmit = { [weak self] name, _ in
             if name == "review" { self?.reviewConsent() }
         }
-#if LOOM_PORTABLE
-        guard let document = try? Self.gateDocument.get() else { return }
-        let context = LoomUIContext(theme: CodeEditorInk(isDark: isDark).theme(), localize: { $0 })
-        let gate = LoomView(document: document, context: context, frame: bounds, trust: .app, rendersInitially: false)
-        gate.onEmit = review
         addSubview(gate)
         consentGate = gate
-#else
-        let host = LoomChromeHostView(source: EditorChromeDocuments.consentGate, frame: bounds)
-        host.onEmit = review
-        addSubview(host)
-        gateHost = host
-        consentGate = host.loomView
-#endif
     }
 
     private func closeGate() {
-#if LOOM_PORTABLE
         consentGate?.removeFromSuperview()
-#else
-        gateHost?.removeFromSuperview()
-        gateHost = nil
-#endif
         consentGate = nil
     }
 
@@ -193,6 +189,14 @@ public final class LoomPreviewPane: LoomHostView, LoomConsentSubject {
 
     private func stage(_ view: LoomView?) {
         if let view { addSubview(view) } else { preview?.removeFromSuperview() }
+    }
+
+    public static func recheckConsent() {
+        for pane in livePanes {
+            if let pending = pane.session.blockedCompilation ?? pane.session.compilation {
+                pane.apply(.success(pending))
+            }
+        }
     }
 
     public func reviewConsent() {

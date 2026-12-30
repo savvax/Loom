@@ -52,17 +52,6 @@ func symbolQuery(_ command: String, _ values: [Value], in document: LoomBridgeOb
 }
 
 struct DocumentSymbols {
-    enum CursorScope: UInt8, Equatable {
-        case topLevel
-        case view
-        case action
-        case scene3D
-        case textSpans
-        case source
-        case typeAnnotation
-        case typeBody
-    }
-
     let document: LoomBridgeObject?
     let source: String
 
@@ -78,16 +67,6 @@ struct DocumentSymbols {
 
     private func query(_ command: String, _ offset: Int, _ arguments: Value...) -> LoomRustReader {
         symbolQuery(command, [.int(offset)] + arguments, in: document)
-    }
-
-    func scope(at offset: Int) -> CursorScope {
-        var input = query("scope", offset)
-        return input.byte().flatMap(CursorScope.init(rawValue:)) ?? .topLevel
-    }
-
-    func localsInScope(at offset: Int) -> [LoomDocEntry] {
-        var input = query("locals", offset)
-        return input.items(minimum: 32) { $0.completionEntry() } ?? []
     }
 
     func allDocEntries() -> [LoomDocEntry] {

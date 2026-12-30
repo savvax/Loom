@@ -4306,6 +4306,42 @@ VStack { if shown { FireTimer(deadline: deadline, timeout: 20).frame(width: 16, 
 }
 
 #[test]
+fn a_fading_fire_timer_stays_in_sight_and_sends_nothing() {
+    use super::Input;
+    let page = PointerPage::open(r#"
+state deadline = 0
+state shown = true
+state heard = ""
+on hide() { shown = false }
+ZStack {
+    if shown {
+        VStack { FireTimer(deadline: deadline, timeout: 20, sparksWhilePaused: true).frame(width: 50, height: 50).onChange { heard += newValue } }.transition("|fade/1/linear")
+    }
+}.frame(width: 100, height: 80)
+"#);
+    let draw = |now: usize, wall: f64| {
+        super::queries::query(page.0, &[Input::Text("timerWall"), Input::Double(wall)]).unwrap();
+        ask(page.0, &[text("render"), list(&[100, 80, now, 1, 1, 0, 0, 0].map(int)), list(&[])]).unwrap();
+    };
+    let heard = || ask(page.0, &[text("read"), int(2)]).unwrap();
+    let painted = || crate::with_page_snapshot(page.0, |s| {
+        let scene = s.display.drawing().unwrap();
+        let timers = s.session.instances().iter().filter(|i| i.kind == loom_runtime::layout::tree::Kind::FireTimer as u8).count();
+        (timers, scene.exits.samples.len(), scene.next_wake())
+    }).unwrap();
+    ask(page.0, &[text("send"), int(1), list(&[int(0), int(0), int(115)])]).unwrap();
+    draw(2, 95.);
+    assert_eq!(heard(), text(""));
+    ask(page.0, &[text("send"), int(3), list(&[int(1), text("hide"), list(&[])])]).unwrap();
+    draw(3, 115.);
+    let (timers, leaving, wake) = painted();
+    assert!(timers == 0 && leaving > 0 && wake != Some(0.), "{timers} {leaving} {wake:?}");
+    draw(5, 116.);
+    assert_eq!(painted(), (0, 0, None));
+    assert_eq!(heard(), text(""));
+}
+
+#[test]
 fn a_fire_timer_counting_down_normally_wakes_only_at_its_scheduled_steps() {
     use super::Input;
     let page = PointerPage::open(r#"

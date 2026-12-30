@@ -64,6 +64,9 @@ impl Page<'_> {
                 instance = again;
             }
             let identity = self.session.instances().get(instance as usize).ok_or(Error::InvalidReference)?.identity;
+            if let Some(state) = &mut self.interaction {
+                state.opening_field = (!state.view.is_visible_instance(instance)).then_some(identity);
+            }
             self.move_focus(Some(instance), surface, host)?;
             self.sync_controls()?;
             if let Some(state) = &mut self.interaction {

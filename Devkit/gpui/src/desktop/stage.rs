@@ -556,9 +556,11 @@ pub fn end() -> Scene {
         (Scene { frame, cursor: pointer::show(s.cursor), time: staged_at(), parts, scroll: None, navigation: None }, s.layers.asks_again(), next)
     });
     if moves {
+        frame_log::count(frame_log::Work::Motion);
         loom_host_redraw();
     }
     if let Some(next) = next {
+        frame_log::count(frame_log::Work::Cycle);
         loom_host_wake((next - scene.time).max(0.001));
     }
     scene

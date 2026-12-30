@@ -69,10 +69,6 @@ final class MotionModelTests: XCTestCase {
         XCTAssertFalse(run.isPlaying || run.isRunning(at: 1000))
     }
 
-    func testASparkIsALittleWiderThanHalfOfTheLine() {
-        XCTAssertEqual(FireTimerEmitter.diameter(lineWidth: 2), 1.15, accuracy: 1e-12)
-    }
-
     func testARowWithBrokenNumbersComesToRest() {
         for broken in [Double.nan, .infinity, -.infinity] {
             for (armed, speed, width) in [(false, 0, 400), (true, broken, 400), (true, 0, broken)] {

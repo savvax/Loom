@@ -41,6 +41,7 @@ pub(crate) mod pointer_tilt;
 mod voice_blob;
 pub mod glass_wave;
 mod fire_timer;
+pub use fire_timer::{Marks as FireTimerMarks, Motion as FireTimerMotion, Timer as FireTimerStyle};
 mod code_digits;
 pub use code_digits::{CodeFieldDigit, CodeFieldSample};
 pub(crate) use code_digits::DecimalCharacters;
@@ -218,16 +219,31 @@ impl crate::layout::page::PageLayout {
         Some(self.tilts.look(element, tilt, size, scale, unit))
     }
 
+    pub fn handed_track(&self, element: u32) -> Option<&Loop> {
+        self.movers.looped(element).filter(|track| track.has(LoopPart::Matrix) || track.has(LoopPart::Mask))
+    }
+
     pub fn mounted_transform(
         &self,
         element: u32,
         frame: crate::model::Frame,
         required: bool,
     ) -> Option<(Option<loom_motion::transforms::Matrix>, bool)> {
+        self.mounted_pose(element, frame, required, false, None)
+    }
+
+    pub fn mounted_pose(
+        &self,
+        element: u32,
+        frame: crate::model::Frame,
+        required: bool,
+        keyed: bool,
+        plane: Option<loom_motion::transforms::Matrix>,
+    ) -> Option<(Option<loom_motion::transforms::Matrix>, bool)> {
         use loom_motion::transforms::Matrix;
         let layer = if self.paints[element as usize].insets { self.layer(element, frame) } else { frame };
         let effects = self.effects.get(&element).map(std::sync::Arc::as_ref);
-        let own = self.movers.matrix(element, effects).copied();
+        let own = plane.or_else(|| self.movers.matrix(element, effects).copied());
         if required && own.is_none() {
             return None;
         }
@@ -243,7 +259,7 @@ impl crate::layout::page::PageLayout {
             let [x, y] = self.pivot(element, layer);
             m.translated(-x, -y, 0.).concat(Matrix::IDENTITY.translated(x, y, 0.))
         });
-        let pose = self.turn_of(element, layer).map(|t| {
+        let pose = self.moving_transform(element, layer).filter(|_| keyed).or_else(|| self.turn_of(element, layer)).map(|t| {
             Matrix([t.a, t.b, 0., 0., t.c, t.d, 0., 0., 0., 0., 1., 0., t.tx, t.ty, 0., 1.])
         });
         let total = match (projected, pose) {

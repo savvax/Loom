@@ -218,12 +218,6 @@ final class RowSwipes {
         if swipe.layout.button(at: p, in: swipe.motion) == pressed, swipe.options.indices.contains(pressed) { deliver(swipe, swipe.options[pressed]) }
     }
 
-    func update(root: Element) -> Bool {
-        let now = clock.now
-        for swipe in ([open] + closing).compactMap({ $0 }) where !sync(swipe, root, now) { drop(swipe) }
-        return ([open] + closing).contains { $0?.motion.isAtRest == false }
-    }
-
     private func sync(_ swipe: RowSwipe, _ root: Element, _ now: Double) -> Bool {
         guard let e = swipe.element, e.parent != nil || e === root, sequence(first: e, next: \.parent).allSatisfy({ !$0.style.hidden }), e.style.id == swipe.id, e.frame.size == swipe.rowSize, let fields = e.swipeFields, !LoomSwipeOptionLists.drags(fields) else { return false }
         let lists = LoomSwipeOptionLists(fields)

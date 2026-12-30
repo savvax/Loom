@@ -1,3 +1,4 @@
+#if DEBUG
 import AppKit
 import LoomCore
 @_spi(LoomTools) import LoomUI
@@ -61,3 +62,4 @@ extension DevInspectorTree {
         return nil
     }
 }
+#endif

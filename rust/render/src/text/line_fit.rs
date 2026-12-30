@@ -87,6 +87,28 @@ pub struct Breaks {
     pub tabs: bool,
 }
 
+#[repr(C)]
+#[derive(Clone, Copy, Default, Debug, PartialEq)]
+pub struct Prepared {
+    pub unchanged: isize,
+    pub tabs: bool,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default, Debug, PartialEq)]
+pub struct Direction {
+    pub right_to_left: bool,
+    pub found: bool,
+}
+
+impl Breaks {
+    pub fn prepared(self, clusters: &[Shaped], now: &[Reading], earlier: &[Reading]) -> Prepared {
+        let kept = self.unchanged.checked_sub(1).and_then(|last| clusters.get(last));
+        let unchanged = kept.map_or(0, |c| c.location.saturating_add(c.length).min(Reading::unchanged(now, earlier)));
+        Prepared { unchanged, tabs: self.tabs }
+    }
+}
+
 pub fn prepare(
     clusters: &mut [Shaped],
     kept: usize,
@@ -458,6 +480,19 @@ mod tests {
         assert!(cs[4].allowed());
         assert_eq!(prepare(&mut cs, 5, &[], 6, &[1, 2, 3, 6], &[]).unwrap().unchanged, 5);
         assert!(prepare(&mut cs, 6, &[], 6, &[], &[]).is_none());
+    }
+
+    #[test]
+    fn a_grown_paragraph_keeps_the_breaks_before_its_first_change_of_breaks_or_reading() {
+        let cs = shaped("ab 🙂", Some(&[1, 3]));
+        let parts = [Reading { end: 2, level: 0, paragraph: 0 }, Reading { end: 5, level: 1, paragraph: 0 }];
+        let changed = [Reading { end: 1, level: 0, paragraph: 0 }, Reading { end: 5, level: 1, paragraph: 0 }];
+        let prepared = |unchanged, now: &[Reading], earlier: &[Reading]| Breaks { unchanged, tabs: true }.prepared(&cs, now, earlier);
+        assert_eq!(prepared(0, &[], &[]), Prepared { unchanged: 0, tabs: true });
+        assert_eq!(prepared(4, &[], &[]).unchanged, 5);
+        assert_eq!(prepared(3, &parts, &parts).unchanged, 3);
+        assert_eq!(prepared(4, &parts, &changed).unchanged, 1);
+        assert_eq!(prepared(9, &parts, &parts).unchanged, 0);
     }
 
     #[test]

@@ -237,6 +237,85 @@ fn hover_describes_the_name_under_the_pointer() {
 }
 
 #[test]
+fn source_and_await_targets_use_the_import_even_with_a_value_of_the_same_name() {
+    let mut client = Client::new(Host::default());
+    for (source, expected) in [
+        (
+            "state time = 0 from time.‸",
+            "tick(intervalMs: ) now() frame()",
+        ),
+        ("state time = 0 from time.no‸w()\nText(str(time))", "now"),
+        (
+            "state time: double = max(0, 0)\r\nfrom /* 🙂 */ time.no‸",
+            "now()",
+        ),
+        ("state time = 0\non load() { await time.‸ }", "sleep(ms: )"),
+        (
+            "on load(time) { await(timeout: max(1, 2)) time.sl‸eep(20) }",
+            "sleep",
+        ),
+        (
+            "on load() { let time = 0 await /* note */ time.sl‸ }",
+            "sleep(ms: )",
+        ),
+    ] {
+        assert_eq!(
+            client.inserted(&format!("import time\n{source}")),
+            expected,
+            "{source}"
+        );
+    }
+}
+
+#[test]
+fn expressions_inside_source_and_await_calls_still_complete_the_value() {
+    let mut client = Client::new(Host::default());
+    for source in [
+        "state now = 0 from time.tick(str(time.up‸))",
+        "on load() { await time.sleep(str(time.up‸)) }",
+        "on load() { await(timeout: time.up‸) time.sleep(20) }",
+        "on load() { let x = box.await\n time.up‸ }",
+        "state value = box.from\n time.up‸",
+        "state text = \" from \" + time.up‸",
+        r#"state value = 0 from "\(time.up‸)""#,
+        r#"on load() { await "\(time.up‸)" }"#,
+        "Text(time.up‸)",
+    ] {
+        let text = format!("import time\nstate time = 0\n{source}");
+        assert!(client.inserted(&text).starts_with("upper"), "{source}");
+    }
+    let typed = "import time\ntype Clock { hours: int }\nstate time: Clock = [\"hours\": 1]";
+    assert_eq!(client.inserted(&format!("{typed}\nText(time.‸)")), "hours");
+}
+
+#[test]
+fn a_matching_value_never_grants_library_access() {
+    let manifest = r#"{"name":"store","functions":[
+        {"name":"store.read","kind":"source","access":"app"},
+        {"name":"store.write","kind":"async","access":"app"}]}"#;
+    let mut client = Client::new(Host {
+        manifests: vec![value(manifest)],
+        ..Host::default()
+    });
+    client
+        .0
+        .environment
+        .libraries
+        .declare(loom_compiler::libraries::Library::from_json(manifest).unwrap());
+    for (source, expected) in [
+        ("state store = nil from store.rea‸", "read()"),
+        ("on load(store) { await store.wri‸ }", "write()"),
+    ] {
+        client.0.environment.trust = loom_compiler::Trust::App;
+        assert!(!client.inserted(source).contains(expected));
+        let text = format!("import store\n{source}");
+        assert_eq!(client.inserted(&text), expected);
+        client.0.environment.trust = loom_compiler::Trust::User;
+        assert_eq!(client.inserted(&text), "");
+    }
+}
+
+#[test]
 fn argument_help_keeps_the_spelling_of_equivalent_local_names() {
     let mut client = Client::new(Host::default());
     for (name, usage) in [("café", "cafe\u{301}"), ("cafe\u{301}", "café")] {

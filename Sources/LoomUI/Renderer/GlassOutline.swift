@@ -14,8 +14,4 @@ struct GlassPath: Equatable {
     func outline(rect: CGRect, origin: CGPoint, scale: Double) -> GlassProgramOutline {
         GlassOutlineGeometry.outline(steps: steps, box: box, rect: rect, origin: origin, scale: scale)
     }
-
-    static func coverage(_ rings: [[(x: Double, y: Double)]], rect: CGRect, scale: Double, width: Int, height: Int) -> [UInt8]? {
-        GlassOutlineGeometry.coverage(rings, rect: rect, scale: scale, width: width, height: height)
-    }
 }

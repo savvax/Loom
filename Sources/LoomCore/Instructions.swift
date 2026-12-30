@@ -74,15 +74,3 @@ public enum Instr: Hashable {
 
     public static func makeRecord(_ keys: [String]) -> Instr { .makeRecord(LoomRecordLiteral(keys)) }
 }
-
-extension Builtin {
-    public var requiresEnvironment: Bool {
-        switch self {
-        case .l10n, .l10nPlural, .formatNumber, .formatCurrency, .formatDate, .relativeDate, .formatFileSize, .formatDuration, .symbolAvailable, .imageSize, .keyLabel,
-             .dateParts, .shortTime, .uses12HourClock, .datePattern, .formatPercent, .currencyName, .formatUnits,
-             .formatCompactNumber, .formatDatePattern: return true
-        default: return false
-        }
-    }
-
-}

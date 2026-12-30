@@ -51,12 +51,14 @@ pub(super) fn size(bytes: &[u8]) -> Option<[f64; 2]> {
     Some([read_side(&rest[0..9])?, read_side(&rest[9..18])?])
 }
 
-pub(super) fn text_size(bytes: &[u8]) -> Option<([f64; 2], Option<bool>)> {
+pub(super) fn text_size(bytes: &[u8]) -> Option<([f64; 2], Option<bool>, Option<f64>)> {
     if let Some(pair) = size(bytes) {
-        return Some((pair, None));
+        return Some((pair, None, None));
     }
-    let rest = bytes.strip_prefix(b"LPI1\x06\x03\0\0\0")?;
-    if rest.len() != 19 {
+    let rest = bytes.strip_prefix(b"LPI1\x06")?;
+    let extended = rest.starts_with(&[4, 0, 0, 0]);
+    let rest = rest.strip_prefix(if extended { &[4, 0, 0, 0] } else { &[3, 0, 0, 0] })?;
+    if !(rest.len() == 19 && !extended || extended && matches!(rest.len(), 20 | 28)) {
         return None;
     }
     let pair = [read_side(&rest[0..9])?, read_side(&rest[9..18])?];
@@ -66,7 +68,12 @@ pub(super) fn text_size(bytes: &[u8]) -> Option<([f64; 2], Option<bool>)> {
         2 => Some(true),
         _ => return None,
     };
-    Some((pair, broke))
+    let baseline = match &rest[19..] {
+        [] | [0] => None,
+        field if field.len() == 9 => Some(read_side(field)?),
+        _ => return None,
+    };
+    Some((pair, broke, baseline))
 }
 
 #[cfg(test)]
@@ -113,8 +120,19 @@ fn text_size_reads_optional_broke_flag() {
     for (tag, expected) in [(0u8, None), (1, Some(false)), (2, Some(true))] {
         bytes.truncate(27);
         bytes.push(tag);
-        assert_eq!(text_size(&bytes), Some(([12.5, 20.0], expected)));
+        assert_eq!(text_size(&bytes), Some(([12.5, 20.0], expected, None)));
     }
+    bytes[5] = 4;
+    bytes.push(4);
+    bytes.extend(13.5f64.to_le_bytes());
+    assert_eq!(text_size(&bytes), Some(([12.5, 20.0], Some(true), Some(13.5))));
+    bytes.truncate(29);
+    bytes[28] = 0;
+    assert_eq!(text_size(&bytes), Some(([12.5, 20.0], Some(true), None)));
+    bytes[28] = 4;
+    bytes.extend(f64::NAN.to_le_bytes());
+    assert_eq!(text_size(&bytes), None);
+    bytes[5] = 3;
     bytes.truncate(27);
     bytes.push(3);
     assert_eq!(text_size(&bytes), None);

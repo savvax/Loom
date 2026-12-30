@@ -774,28 +774,6 @@ public final class LoomRustSession {
         return handle("link", [.string(target)])
     }
 
-    public func writeChartRange(_ element: Element, _ range: ClosedRange<Double>) {
-        let value: Value = .list([.double(range.lowerBound), .double(range.upperBound)])
-        if let slot = element.storedStyle.chartRangeBinding { set(slot: Int(slot), value) }
-        if let a = element.storedStyle.onChange { perform(action: a, on: element, arguments: [value]) }
-    }
-
-    public func writeChartVisible(_ element: Element, _ ids: [String]) {
-        let value: Value = .list(ids.map { .string($0) })
-        if let slot = element.storedStyle.chartVisibleBinding { set(slot: Int(slot), value) }
-        if let a = element.storedStyle.onChange { perform(action: a, on: element, arguments: [value]) }
-    }
-
-    public func performChartZoom(_ element: Element, x: Double, index: Int) {
-        guard let a = element.storedStyle.onZoom else { return }
-        perform(action: a, on: element, arguments: [.double(x), .int(index)])
-    }
-
-    public func performChartZoomOut(_ element: Element) {
-        guard let a = element.storedStyle.onZoomOut else { return }
-        perform(action: a, on: element, arguments: [])
-    }
-
     package var awaitsFlush: Bool { trust < .app || pendingAnimation > 0 || hasPendingChanges }
     public var hasPendingChanges: Bool { stateChanged || pending.needsLayout || !pending.changed.isEmpty }
     package func takeRustCurve() -> LoomCurve? { defer { rustCurve = nil }; return rustCurve }

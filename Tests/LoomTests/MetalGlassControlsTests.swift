@@ -117,7 +117,6 @@ final class MetalGlassControlsTests: XCTestCase {
         layout.pillFrames[1] = CGRect(x: 55, y: 6, width: 39, height: 22)
         layout.controlSize.width = 120
         layout.textWidths[1] = 15
-        XCTAssertEqual(layout.slotFrame(1).maxX, 120)
         XCTAssertEqual(layout.labelTextBox(1).minX, 67)
     }
 

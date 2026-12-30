@@ -48,8 +48,6 @@ public struct LoomShimmerSweep: Equatable {
 }
 
 public struct LoomShimmerMotion: Hashable {
-    public static let staticPeriod: Double = 2
-
     public var travel: CGFloat
     public var duration: Double
     public var isStatic: Bool

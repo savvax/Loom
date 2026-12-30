@@ -202,3 +202,57 @@ fn a_spark_fades_by_the_square_of_the_life_it_has_left() {
     assert_near(spark.opacity(1.0), 0.25, 0.0001);
     assert_near(spark.opacity(3.0), 0.0, 0.0001);
 }
+
+#[test]
+fn initial_advance_spawns_one_particle_and_opacity_decays_quadratically() {
+    let mut simulation = FireTimerSparksSimulation::default();
+    simulation.advance(1.0, Point { x: 10.0, y: 20.0 }, FRAC_PI_2, |_| 40, || 0);
+    assert_eq!(simulation.particles.len(), 1);
+    let spark = simulation.particles[0];
+    assert_eq!(spark.position, Point { x: 10.0, y: 20.0 });
+    assert_near(spark.velocity.x, 6.0, 1e-6);
+    assert_near(spark.velocity.y, 0.0, 1e-6);
+    assert_near(spark.lifetime, 0.8, 1e-6);
+    assert_near(spark.opacity(1.0), 1.0, 1e-6);
+    assert_near(spark.opacity(1.4), 0.25, 1e-6);
+    assert_near(spark.opacity(2.0), 0.0, 1e-6);
+}
+
+#[test]
+fn sparks_simulation_clamps_steps_and_expires_old_particles() {
+    let mut simulation = FireTimerSparksSimulation::default();
+    simulation.advance(0.0, Point { x: 0.0, y: 0.0 }, FRAC_PI_2, |_| 40, || 0);
+    assert_eq!(simulation.particles.len(), 1);
+    simulation.advance(0.5, Point { x: 5.0, y: 5.0 }, FRAC_PI_2, |_| 40, || 0);
+    assert_eq!(simulation.particles.len(), 4);
+    simulation.advance(2.0, Point { x: 0.0, y: 0.0 }, FRAC_PI_2, |_| 40, || 0);
+    assert_eq!(simulation.particles.len(), 3);
+    for spark in &simulation.particles {
+        assert_eq!(spark.birth, 2.0);
+    }
+}
+
+#[test]
+fn a_spark_keeps_the_velocity_lifetime_and_end_of_the_host() {
+    assert_eq!(FireTimerGeometry::new(Size { width: 250.0, height: 250.0 }, 4.0).radius, 120.0);
+    assert_near(fire_longitude(0.0), -FRAC_PI_3, 0.0001);
+
+    let mut sparks = FireTimerSparksSimulation::default();
+    let head = Point { x: 10.0, y: 10.0 };
+    let random = |bound| if bound == 140 { 40 } else { 60 };
+    sparks.advance(1000.0, head, 0.0, random, || 0);
+    let first = sparks.particles[0];
+    assert_eq!(first.position, head);
+    assert_near(first.velocity.x, 0.0, 0.0001);
+    assert_near(first.velocity.y, -6.0, 0.0001);
+    assert_eq!(first.lifetime, 1.0);
+    assert_eq!(first.opacity(1000.25), 0.5625);
+    assert_eq!(first.opacity(1000.5), 0.25);
+
+    sparks.advance(1000.05, head, 0.0, random, || u32::MAX);
+    assert_near(sparks.particles[0].position.y, 9.7, 0.0001);
+    assert_near(sparks.particles.last().unwrap().velocity.y, -7.2, 0.0001);
+
+    sparks.advance(1001.01, head, 0.0, random, || 0);
+    assert!(!sparks.particles.iter().any(|spark| spark.birth == first.birth));
+}

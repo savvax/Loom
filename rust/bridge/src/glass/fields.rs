@@ -57,18 +57,6 @@ pub(crate) fn exact(steps: &[Step], width: i64, height: i64) -> bool {
 
 pub(crate) struct Segments(pub(crate) Vec<f32>);
 
-pub(crate) fn segments(words: &[u64], tolerance: f64, limit: usize) -> LoomBridgeAnswer {
-    keep(
-        |v: &Segments| v.0.len(),
-        || {
-            if limit > isize::MAX as usize / (4 * size_of::<f32>()) {
-                return None;
-            }
-            sdf::segments(&path(words)?, tolerance, limit).map(Segments)
-        },
-    )
-}
-
 #[repr(C)]
 #[derive(Default, Clone, Copy)]
 pub(crate) struct Stage {
@@ -260,7 +248,7 @@ pub(crate) fn union(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{REFUSED, find, free};
+    use crate::{find, free};
 
     fn triangle() -> Vec<u64> {
         vec![
@@ -292,9 +280,8 @@ mod tests {
         assert_eq!(find::<Segments>(answer.id).unwrap().0, values);
         assert!(free(answer.id));
         assert!(find::<Segments>(answer.id).is_none());
-        let direct = segments(&path, 0.02, 2048);
-        assert_eq!(find::<Segments>(direct.id).unwrap().0, values);
-        assert!(free(direct.id));
+        let steps = super::path(&path).unwrap();
+        assert_eq!(sdf::segments(&steps, 0.02, 2048).unwrap(), values);
     }
 
     #[test]
@@ -305,8 +292,7 @@ mod tests {
         for n in 0..data.len() {
             assert!(schedule(&data[..n], 64, 48, &mut stages).is_none());
         }
-        assert_eq!(segments(&data, 0.02, 2).state, REFUSED);
-        assert_eq!(segments(&data, 0.02, usize::MAX).state, REFUSED);
+        assert!(sdf::segments(&super::path(&data).unwrap(), 0.02, 2).is_none());
         data.push(0);
         assert!(path(&data).is_none());
         data.pop();

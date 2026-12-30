@@ -14,7 +14,6 @@ DEVKIT = Path(__file__).resolve().parents[1]
 class BuildCDPATHTests(unittest.TestCase):
     def test_relative_build_scripts_use_their_own_checkout(self):
         scripts = (
-            ("bash", "android/build.sh", "android"),
             ("bash", "desktop/package.sh", "gpui"),
             ("bash", "gpui/build.sh", "gpui"),
             ("sh", "gpui/demo/build.sh", "gpui"),
@@ -39,7 +38,6 @@ class BuildCDPATHTests(unittest.TestCase):
                 "CDPATH": str(shadow),
                 "PATH": f"{tools}{os.pathsep}{os.environ['PATH']}",
                 "LOOM_TEST_LOG": str(log),
-                "LOOM_ANDROID_SCREEN": "demo",
             }
             for shell, script, expected in scripts:
                 with self.subTest(script=script):

@@ -18,7 +18,6 @@ public final class WindowsPlatform: HostServices {
     public let base: PlatformServicing
     private let helpers: PlatformServicing
     private let host: WindowsHostApplication?
-    private let clipboard: Clipboard
     public let notifications: PlatformNotifications
     public let pasteboard: PlatformPasteboard
     public let screens: PlatformScreens
@@ -80,7 +79,7 @@ public final class WindowsPlatform: HostServices {
     public var biometricsAvailable: Bool { base.biometricsAvailable }
     #endif
 
-    init(_ owner: ClipboardOwner, notifications: PlatformNotifications? = nil, idle: (() -> TimeInterval)? = nil, tray: TrayOwner? = nil, appearance: WindowsAppearanceCenter? = nil, taskbar: Taskbar? = nil,
+    init(_ clipboard: WindowsClipboardTransport, notifications: PlatformNotifications? = nil, idle: (() -> TimeInterval)? = nil, tray: TrayOwner? = nil, appearance: WindowsAppearanceCenter? = nil, taskbar: Taskbar? = nil,
          secrets: PlatformSecrets? = nil, webViews: PlatformWebViews? = nil, keyboard: WindowsKeyboardLanguages? = nil, shortcuts: DesktopShortcutMonitor? = nil, assistive: WindowsAssistiveSource? = nil,
          filePreviews: WindowsFilePreviewBus? = nil, links: WindowsLinkHandler? = nil, microphone: WindowsMicrophoneHost? = nil, callSound: WindowsCallSoundHost? = nil, address: @escaping () -> Data? = { nil },
          base: PlatformServicing = Platform.current, isolatedHelpers: IsolatedBackend? = nil) {
@@ -106,8 +105,7 @@ public final class WindowsPlatform: HostServices {
             return WindowsAccessibility(appearance: $0, assistive: source)
             #endif
         } ?? base.accessibility
-        clipboard = Clipboard(owner)
-        pasteboard = WindowsPasteboard(transport: ClipboardTransport(clipboard))
+        pasteboard = WindowsPasteboard(transport: clipboard)
         #if os(Windows)
         let microphoneHost = microphone ?? HostMicrophone()
         devices = WindowsCaptureDevices(microphone: microphoneHost)
@@ -181,10 +179,6 @@ public final class WindowsPlatform: HostServices {
 
     public func isolatedService(_ helper: IsolatedHelper) -> IsolatedService { helpers.isolatedService(helper) }
 
-    public static func copy(_ text: String) -> Bool {
-        (Platform.current as? WindowsPlatform)?.clipboard.copy(text) ?? Platform.current.pasteboard.copy(text)
-    }
-
     #if os(Windows)
     static func systemIdleTime() -> WindowsIdleTime {
         WindowsIdleTime(lastInput: { UInt32(exactly: loom_idle_last_input()) }, ticks: { loom_idle_ticks() })
@@ -208,6 +202,8 @@ public final class WindowsPlatform: HostServices {
 
     public static var describeUnread: (Int32) -> String = { "\($0) unread" }
 
+    public static func copy(_ text: String) -> Bool { ClipboardTransport.copy(text) }
+
     public static func inputReceived() { idle?.inputReceived() }
 
     public static func install(app: String = "org.telegram.loom.desktop", name: String = "LoomDesktop", program: String? = nil, earlier: String? = nil, icon: String? = nil,
@@ -217,7 +213,7 @@ public final class WindowsPlatform: HostServices {
         loom_input_observe { WindowsPlatform.idle?.inputReceived() }
         if let shaders = place("Shaders", of: app) { loom_host_keep_shaders(shaders.path) }
         let notifications = HostToastBus.connect(app: app, name: name, icon: icon).map { WindowsNotificationCenter(bus: $0, deliver: onMain) }
-        let platform = WindowsPlatform(NativeOwner(), notifications: notifications, idle: { idle.current }, tray: NativeTray.shared,
+        let platform = WindowsPlatform(ClipboardTransport(), notifications: notifications, idle: { idle.current }, tray: NativeTray.shared,
                                        appearance: WindowsAppearanceCenter(source: HostAppearance(), deliver: onMain),
                                        taskbar: .host(describeUnread: { describeUnread($0) }), secrets: secrets(app: app, earlier: earlier), webViews: webViews(app: app),
                                        keyboard: HostKeyboard.connect(), shortcuts: WindowsGlobalShortcuts(host: HostShortcuts(), onMain: onMain),

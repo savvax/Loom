@@ -18,6 +18,10 @@ pub struct Limit {
 }
 
 impl Limit {
+    pub fn most(self) -> usize {
+        let own = if self.secret { 0 } else { self.document_count };
+        self.count.max(own)
+    }
     pub fn exceeded(self, rules: &impl Characters, text: &str) -> Result<bool, FieldError> {
         Ok(self.count > 0 && Clusters::new(rules, text)?.nth(self.count).is_some())
     }
@@ -31,10 +35,9 @@ impl Limit {
         if composing {
             return Ok(Decision::Wait);
         }
-        let own = if self.secret { 0 } else { self.document_count };
         let excess = Clusters::new(rules, text)?
             .count()
-            .saturating_sub(self.count.max(own));
+            .saturating_sub(self.most());
         if excess == 0 {
             return Ok(Decision::Keep);
         }

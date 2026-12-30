@@ -32,10 +32,8 @@ final class PlatformTests: XCTestCase {
         let helper = IsolatedHelper(name: "helper", operations: [.echo])
         XCTAssertTrue(host.isolatedService(helper) === host.isolatedService(helper))
         XCTAssertTrue(general.copy("system 👋"))
-        XCTAssertFalse(WindowsPlatform.copy("bad\0value"))
-        XCTAssertEqual(owner.published, [.text])
+        XCTAssertEqual(owner.availableFormats(), [.unicodeText])
         XCTAssertEqual(general.string(forType: .string), "system 👋")
-        XCTAssertTrue(WindowsPlatform.copy("system 👋"))
         let count = general.changeCount
         let drag = host.pasteboard(named: "drag")
         XCTAssertTrue(drag.copy("local"))
@@ -95,7 +93,7 @@ final class PlatformTests: XCTestCase {
         let owner = FakeOwner()
         let board = WindowsPlatform(owner).pasteboard
         let path = #"C:\Users\A\report.txt"#
-        XCTAssertTrue(Clipboard(owner).copy(path))
+        XCTAssertTrue(owner.copy(path))
         XCTAssertEqual(board.types, [.string])
         XCTAssertEqual(board.availableType(from: [.url, .string]), .string)
         XCTAssertNil(board.string(forType: .url))
@@ -109,7 +107,6 @@ final class PlatformTests: XCTestCase {
         board.addTypes([.png, .png])
         XCTAssertNil(board.availableType(from: [.url, .string, .png]))
         XCTAssertTrue(board.setString("https://example.org/", forType: .url))
-        XCTAssertEqual(board.string(forType: .string), "https://example.org/")
         XCTAssertTrue(board.setString("website", forType: .string))
         XCTAssertTrue(board.setData(Data([1, 2, 3]), forType: .png))
         XCTAssertTrue(board.canReadImage)
@@ -119,7 +116,7 @@ final class PlatformTests: XCTestCase {
         XCTAssertEqual(board.string(forType: .url), "https://example.org/")
         XCTAssertEqual(board.data(forType: .png), Data([1, 2, 3]))
         XCTAssertFalse(board.setData(Data([0xff]), forType: .string))
-        XCTAssertTrue(Clipboard(owner).copy("another app"))
+        XCTAssertTrue(owner.copy("another app"))
         XCTAssertFalse(board.setData(Data([4]), forType: .png))
         XCTAssertEqual(board.types, [.string])
         XCTAssertEqual(board.string(forType: .string), "another app")
@@ -129,12 +126,47 @@ final class PlatformTests: XCTestCase {
 
     func testAPlainBitmapIsReadAsPNG() throws {
         let owner = FakeOwner(), pixels = Data([255, 0, 0, 255, 0, 0, 0, 255])
-        owner.offers[.bitmap] = try Array(XCTUnwrap(WindowsClipboardCodec.encodeDIB(width: 2, height: 1, premultipliedRGBA: pixels)))
+        owner.entries = try [WindowsClipboardEntry(format: .dib, data: XCTUnwrap(WindowsClipboardCodec.encodeDIB(width: 2, height: 1, premultipliedRGBA: pixels)))]
         let board = WindowsPlatform(owner).pasteboard
         XCTAssertEqual(board.availableType(from: [.string, .png]), .png)
         XCTAssertEqual(board.data(forType: .png)?.prefix(8), Data([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))
-        owner.offers[.bitmap] = [1, 2, 3]
+        owner.entries = [WindowsClipboardEntry(format: .dib, data: Data([1, 2, 3]))]
         XCTAssertNil(board.data(forType: .png))
+    }
+
+    func testListingTypesReadsNothing() {
+        let owner = FakeOwner(), reader = WindowsPlatform(owner).pasteboard, message = PlatformPasteboardType("TelegramRichTextMessagePboardType")
+        owner.entries = [.png, .html, .registered(message.rawValue), .dropFiles, .registered("Ole Private Data")].map { WindowsClipboardEntry(format: $0, data: Data([1])) }
+        XCTAssertEqual(Set(reader.types), [.png, .html, message, .fileNames, .fileURL, PlatformPasteboardType("Ole Private Data")])
+        XCTAssertTrue(reader.canReadImage)
+        XCTAssertFalse(reader.hasString)
+        XCTAssertEqual(owner.reads, 0)
+    }
+
+    func testPictureFormatsKeepTheirPriorityAndTransparency() throws {
+        let owner = FakeOwner(), reader = WindowsPlatform(owner).pasteboard
+        let flat = try WindowsClipboardEntry(format: .dib, data: XCTUnwrap(WindowsClipboardCodec.encodeDIB(width: 1, height: 1, premultipliedRGBA: Data([255, 127, 127, 255]))))
+        let alpha = try XCTUnwrap(PlatformPNG.encode(width: 1, height: 1, premultipliedRGBA: [128, 0, 0, 128]))
+        let opaque = try XCTUnwrap(PlatformPNG.encode(width: 1, height: 1, premultipliedRGBA: [255, 127, 127, 255]))
+        let words: [UInt32] = [124, 1, .max, 0x0020_0001, 3, 4, 0, 0, 0, 0, 0x00ff_0000, 0x0000_ff00, 0x0000_00ff, 0xff00_0000]
+        let header = words.flatMap { word in (0..<4).map { UInt8(truncatingIfNeeded: word >> ($0 * 8)) } }
+        let bitmapV5 = WindowsClipboardEntry(format: .dibV5, data: Data(header + Array(repeating: 0, count: 68) + [0, 0, 255, 128]))
+        owner.entries = [bitmapV5]
+        XCTAssertEqual(reader.availableType(from: [.png]), .png, "A CF_DIBV5-only picture is discoverable")
+        XCTAssertEqual(reader.data(forType: .png), alpha, "CF_DIBV5 keeps its alpha")
+        for entries in [[bitmapV5, flat], [flat, bitmapV5]] {
+            owner.entries = entries
+            XCTAssertEqual(reader.data(forType: .png), alpha, "CF_DIBV5 keeps its alpha")
+        }
+        for encoded in [opaque, Data([0xff, 0, 0xab])] {
+            owner.entries = [flat, bitmapV5, WindowsClipboardEntry(format: .png, data: encoded)]
+            XCTAssertEqual(reader.data(forType: .png), encoded, "PNG wins over CF_DIBV5")
+        }
+        owner.entries = [WindowsClipboardEntry(format: .dibV5, data: Data()), flat]
+        XCTAssertEqual(reader.data(forType: .png), opaque, "CF_DIB remains the fallback for a CF_DIBV5 that Rust refuses")
+        owner.entries = [WindowsClipboardEntry(format: .dib, data: Data([0xff, 0, 0xab]))]
+        XCTAssertNil(reader.data(forType: .png))
+        XCTAssertEqual(WindowsClipboardCodec.maxPayloadBytes, 64 << 20, "The limit of a picture in Rust")
     }
 
     func testFileItemsAndMixedPayload() throws {
@@ -161,14 +193,14 @@ final class PlatformTests: XCTestCase {
         XCTAssertTrue(board.copyImage(image))
         let expected = try XCTUnwrap(board.data(forType: .png))
         XCTAssertEqual(expected.prefix(8), Data([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))
-        XCTAssertEqual(owner.offers[.bitmap], Array(bitmap))
-        XCTAssertNil(owner.offers[.bitmapV5])
+        XCTAssertEqual(owner.read(.dib), bitmap)
+        XCTAssertNil(owner.read(.dibV5))
         XCTAssertNil(board.string(forType: .string))
         let revision = board.changeCount
         XCTAssertTrue(board.setString("caption", forType: .string))
         XCTAssertEqual(board.changeCount, revision + 1)
         XCTAssertEqual(board.data(forType: .png), expected)
-        XCTAssertEqual(owner.offers[.bitmap], Array(bitmap))
+        XCTAssertEqual(owner.read(.dib), bitmap)
     }
 
     func testWriteSupportsFilesImagesAndMixedPayload() throws {

@@ -414,9 +414,12 @@ pub fn loom_host_select_window(id: u32) -> u32 {
 }
 
 #[ffi_export]
-pub fn loom_host_redraw_window(id: u32, track: stage::navigation::LoomPageTrack) -> bool {
+pub fn loom_host_redraw_window(id: u32, track: stage::navigation::LoomPageTrack, reason: u32) -> bool {
     if track.clock != 0 {
         return CURRENT.get() == id && stage::navigation::offer(track);
+    }
+    if CURRENT.get() == id {
+        super::frame_log::source(reason);
     }
     redraw_window(id);
     true

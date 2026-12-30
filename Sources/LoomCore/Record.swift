@@ -348,25 +348,6 @@ public struct LoomRecord: Hashable, Sequence {
         return r
     }
 
-    func merge(into keys: inout [String], _ merged: inout [Value]) {
-        guard !keys.isEmpty else {
-            keys.append(contentsOf: shape.keys)
-            merged.append(contentsOf: values)
-            return
-        }
-        var at = 0
-        for (key, value) in self {
-            at = LoomShape.insertionIndex(of: key, in: keys, from: at)
-            if at < keys.count, keys[at] == key {
-                merged[at] = value
-            } else {
-                keys.insert(key, at: at)
-                merged.insert(value, at: at)
-            }
-            at += 1
-        }
-    }
-
     public struct Iterator: IteratorProtocol {
         let record: LoomRecord
         var i = 0

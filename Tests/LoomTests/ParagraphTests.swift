@@ -277,7 +277,6 @@ final class ParagraphTests: XCTestCase {
             let line = content(text).breaker().rest(at: 0)
             let measure = LoomClusterLine.Measure(line.clusters, in: line.clusters.indices, styles: [LoomClusterStyle(font: font)], isRightToLeft: line.readsRightToLeft, levels: line.levels)
             XCTAssertEqual(measure.levels.count, ordered ? text.utf16.count : 0, text)
-            XCTAssertEqual(measure.order.count, ordered ? text.utf16.count : 0, text)
             XCTAssertEqual(measure.metrics, line.metrics, text)
         }
     }

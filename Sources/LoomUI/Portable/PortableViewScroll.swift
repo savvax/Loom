@@ -98,7 +98,7 @@ public extension LoomView {
 
     internal func play(_ move: LoomViewScrolling.Move) {
         scrolling.moves.append(move)
-        LoomHostMotion.requestFrame(in: window)
+        LoomHostMotion.requestFrame(in: window, reason: 78)
         if let scroll = move.scroll { landLater(scroll, at: move.flight.end) }
     }
 
@@ -179,7 +179,7 @@ public extension LoomView {
 
     internal var scrollsTitles: ((Element) -> Bool)? { surface.scrollsTitles }
     internal func layOutHeldChanges() { updateNow() }
-    internal func applyScroll(_ pager: Element) { LoomHostMotion.requestFrame(in: window) }
+    internal func applyScroll(_ pager: Element) { LoomHostMotion.requestFrame(in: window, reason: 79) }
     internal func endGlide(of pager: Element) -> CGFloat? {
         surface.stopGlide(of: pager)
         return pager.takeRevealAnimation() ?? pager.scrollOffset.x
@@ -215,7 +215,7 @@ public extension LoomView {
         if !scrollObservers.entries.isEmpty { watchScrolls() }
         element.settleScroll(at: y)
         needsLayout = true
-        LoomHostMotion.requestFrame(in: window)
+        LoomHostMotion.requestFrame(in: window, reason: 80)
     }
 
     private func advanceMoves() {
@@ -240,7 +240,7 @@ public extension LoomView {
                 scrolling.moves.append(move)
             }
         }
-        if !scrolling.moves.isEmpty { LoomHostMotion.requestFrame(in: window) }
+        if !scrolling.moves.isEmpty { LoomHostMotion.requestFrame(in: window, reason: 81) }
         for (move, finished) in ended { move.finish(finished) }
     }
 

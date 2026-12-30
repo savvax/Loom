@@ -421,14 +421,25 @@ impl Data<'_> {
         if let Some(root) = chain.first()
             && let Some(library) = index.libraries.get(root)
         {
-            let is_shadowed = single.is_some()
-                && (symbols.has_value(root, dot)
-                    || symbols.enums.contains_key(root)
-                    || symbols.aliases.contains_key(root));
+            let imported = symbols.libraries.contains(root);
+            let value = single.is_some() && symbols.has_value(root, dot);
+            let target = if value && imported && !is_optional {
+                symbols.library_target(
+                    receiver - length(root),
+                    units,
+                    after_await && scope == Scope::Action,
+                )
+            } else {
+                None
+            };
+            let is_shadowed = value && target.is_none()
+                || single.is_some()
+                    && (symbols.enums.contains_key(root) || symbols.aliases.contains_key(root));
             if !is_shadowed {
-                if !symbols.libraries.contains(root) {
+                if !imported {
                     return vec![];
                 }
+                let scope = target.unwrap_or(scope);
                 return self.library_completions(library, &chain, partial, scope, after_await);
             }
         }

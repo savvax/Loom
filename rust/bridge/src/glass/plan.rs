@@ -1,5 +1,5 @@
 use loom_glass::{
-    CaptureFormat, Inputs, Numbers, Point, PyramidPlan, Rect, Scene, ShapeTransform, Size,
+    Capture, CaptureFormat, Inputs, Numbers, Point, PyramidPlan, Rect, Scene, ShapeTransform, Size,
 };
 
 #[repr(C)]
@@ -64,4 +64,30 @@ pub struct Pixels {
 
 impl From<[i64; 2]> for Pixels {
     fn from([x, y]: [i64; 2]) -> Self { Self { x, y } }
+}
+
+#[repr(C)]
+#[derive(Default)]
+pub struct Derived {
+    capture: Capture,
+    skips_pyramid: bool,
+    capture_lossy_by_rule: bool,
+    pyramid_lossy_by_rule: bool,
+    tex_coord_base: Pixels,
+    cap_origin_canvas: Pixels,
+    stored_size: Pixels,
+}
+
+impl From<&PyramidPlan> for Derived {
+    fn from(plan: &PyramidPlan) -> Self {
+        Self {
+            capture: plan.geometry(),
+            skips_pyramid: plan.skips_pyramid(),
+            capture_lossy_by_rule: plan.capture_lossy_by_rule(),
+            pyramid_lossy_by_rule: plan.pyramid_lossy_by_rule(),
+            tex_coord_base: plan.tex_coord_base().into(),
+            cap_origin_canvas: plan.cap_origin_canvas().into(),
+            stored_size: plan.stored_size().into(),
+        }
+    }
 }

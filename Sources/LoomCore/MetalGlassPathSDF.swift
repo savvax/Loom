@@ -35,7 +35,6 @@ public enum MetalGlassPathSDF {
         case close
     }
 
-    public static let segmentLimit = 2048
     public static let coordinateLimit = 1e6
     public static let elementLimit = 1 << 15
     public static let cachedFields = 16
@@ -59,21 +58,11 @@ public enum MetalGlassPathSDF {
         return size.width > 0 ? (size.width, size.height) : nil
     }
 
-    public static func affordable(width: Int, height: Int, segments: Int) -> Bool {
-        loom_glass_affordable(Int64(width), Int64(height), Int64(segments))
-    }
-
     static func values(_ answer: LoomBridgeAnswer) -> [Float]? {
         guard answer.length > 0, let held = try? LoomBridgeObject(answer) else { return nil }
         var values = [Float](repeating: 0, count: answer.length)
         guard held.use({ loom_glass_segments_read($0, &values, answer.length) }) else { return nil }
         return values
-    }
-
-    public static func segments(_ steps: [Step], tolerance: Double = 0.02, limit: Int = segmentLimit) -> [Float]? {
-        guard limit > 0 else { return nil }
-        let data = words(steps)
-        return values(loom_glass_segments(data, data.count, tolerance, limit))
     }
 
     public static func halves(_ v: [Float]) -> [UInt8] {

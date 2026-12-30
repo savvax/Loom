@@ -22,7 +22,16 @@ use gpui::{Platform, PlatformTextSystem};
 use std::{rc::Rc, sync::Arc};
 
 thread_local! {
+    static FRAME: std::cell::Cell<Option<fn(u32)>> = const { std::cell::Cell::new(None) };
     static TOUCH: std::cell::Cell<Option<fn(&mut gpui::TouchEvent)>> = const { std::cell::Cell::new(None) };
+}
+
+pub fn observe_frames(observer: Option<fn(u32)>) {
+    FRAME.set(observer);
+}
+
+fn requested(reason: u32) {
+    if let Some(observer) = FRAME.get() { observer(reason); }
 }
 
 pub fn observe_touch(observer: fn(&mut gpui::TouchEvent)) {

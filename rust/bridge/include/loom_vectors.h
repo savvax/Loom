@@ -33,7 +33,6 @@ size_t loom_vector_layouts(LoomVectorTextBox box, const LoomVectorPen *_Nonnull 
 LoomVectorPlan loom_vector_plan(LoomVectorTextPath path, const LoomVectorCluster *_Nonnull clusters, size_t count, bool animate, double carried, LoomVectorSample *_Nonnull output, size_t length);
 
 typedef struct { double x, y; } LoomVectorPoint;
-typedef struct { double m11, m12, m14, m21, m22, m24, m41, m42, m44; } LoomVectorPlanar;
 
 typedef struct { uint32_t index, start, length; uint8_t scaling; bool found; } LoomVectorTableEntry;
 

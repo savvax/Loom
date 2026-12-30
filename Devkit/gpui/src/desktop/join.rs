@@ -83,12 +83,8 @@ pub(super) fn join(effect: &mut BackdropEffect) {
     };
     glass[3] = values;
     glass.push(EffectBinding::FramePixel);
-    *name = if let Some(tint) = tint {
-        glass.push(tint);
-        "glass_tint_rim_frag"
-    } else {
-        "glass_rim_frag"
-    };
+    glass.push(tint.unwrap_or_else(|| EffectBinding::Uniform(Rc::new([0.; 52]))));
+    *name = "glass_rim_frag";
     effect.steps.truncate(count + 1);
 }
 #[cfg(test)]
@@ -115,6 +111,6 @@ mod tests {
         else {
             panic!()
         };
-        assert!(matches!(bindings.last(), Some(EffectBinding::FramePixel)));
+        assert!(matches!(bindings.as_slice(), [.., EffectBinding::FramePixel, EffectBinding::Uniform(v)] if v.as_ref() == [0.; 52]));
     }
 }

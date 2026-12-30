@@ -97,8 +97,7 @@ public final class Images {
     }
 
     private let folder, mediaFolder: URL?
-    private let icons: [String: Icon]
-    private let media: [String: String]
+    private let icons: [String: Icon], media: [String: String]
     private var arts: [String: Art?] = [:]
     private var notes: [String: Note] = [:], leaving: Set<String> = []
     private var frame = 0, isPainting = false
@@ -106,7 +105,7 @@ public final class Images {
     private var paths: [String: PathShape?] = [:]
     var symbols: [SystemSymbol.Look: SystemSymbol?] = [:]
     private var registeredImages: [String: (revision: Int, image: LoomLottieImage)] = [:]
-    private var registryObserver: NSObjectProtocol?
+    private var registryObserver: NSObjectProtocol?, awaitingData: Set<String> = []
     typealias ThemePicture = (pixels: [UInt8], width: Int, scale: Double)
 
     enum NamedPicture { case vector(LoomVector), bitmap(ThemePicture) }
@@ -174,19 +173,12 @@ public final class Images {
         #endif
         let isSet = icons?.pathExtension.lowercased() == "lvt"
         iconSet = isSet ? try icons.map(LoomIconCatalog.init(file:)) : nil
-        let folder = isSet ? nil : icons
-        self.folder = folder
+        folder = isSet ? nil : icons
         let index = folder?.appendingPathComponent("icons.json")
         self.icons = try index.flatMap { FileManager.default.fileExists(atPath: $0.path) ? $0 : nil }
             .map { try JSONDecoder().decode([String: Icon].self, from: Data(contentsOf: $0)) } ?? [:]
         mediaFolder = media?.deletingLastPathComponent()
         self.media = try media.map { try JSONDecoder().decode([String: String].self, from: Data(contentsOf: $0)) } ?? [:]
-        registryObserver = NotificationCenter.default.addObserver(forName: LoomMediaData.didChange, object: nil, queue: nil) { [weak self] notification in
-            guard let self, let id = notification.userInfo?[LoomMediaData.changedIDKey] as? String else { return }
-            self.closeRegisteredImage(id)
-            self.registrationsChanged()
-            loom_host_redraw()
-        }
     }
 
     deinit {
@@ -206,13 +198,21 @@ public final class Images {
     }
 
     func registeredPicture(_ source: LoomMediaSource) -> (image: LoomLottieImage, revision: Int)? {
-        guard source.kind == "lottie", let id = source.dataID, let payload = source.payload else { return nil }
-        if let known = registeredImages[id], known.revision == payload.revision {
-            if known.image.id == 0 { return nil }
-            if loom_image_lottie_exists(known.image) { return known }
+        guard source.kind == "lottie", let id = source.dataID else { return nil }
+        if registryObserver == nil {
+            registryObserver = NotificationCenter.default.addObserver(forName: LoomMediaData.didChange, object: nil, queue: nil) { [weak self] notification in
+                guard let self, let key = notification.userInfo?[LoomMediaData.changedIDKey] as? String,
+                      self.awaitingData.remove(key) != nil || self.registeredImages[key] != nil else { return }
+                self.closeRegisteredImage(key)
+                self.registrationsChanged()
+                RenderWindows.current.redraw(64)
+            }
+        }
+        guard let payload = source.payload, !payload.data.isEmpty, payload.data.count <= loom_image_lottie_limit() else { awaitingData.insert(id); return nil }
+        if let known = registeredImages[id], known.revision == payload.revision, known.image.id == 0 || loom_image_lottie_exists(known.image) {
+            return known.image.id == 0 ? nil : known
         }
         closeRegisteredImage(id)
-        guard !payload.data.isEmpty, payload.data.count <= loom_image_lottie_limit() else { return nil }
         let image = loom_image_load_lottie(Array(payload.data), payload.data.count)
         registeredImages[id] = (payload.revision, image)
         return image.id == 0 ? nil : (image, payload.revision)
@@ -259,7 +259,7 @@ public final class Images {
         let current = loom_image_session()
         if session != current {
             session = current
-            (handles, symbols, registeredImages) = ([:], [:], [:])
+            (handles, symbols, registeredImages, awaitingData) = ([:], [:], [:], [])
             wear(icons: iconSet, pictures: themed, named: named)
         }
         for name in leaving where !mayShow(name) || isWatched(name) { drop(name) }
