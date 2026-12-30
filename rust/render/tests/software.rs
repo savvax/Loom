@@ -4078,3 +4078,20 @@ fn a_pulled_circle_and_the_multiline_field_draw_as_one_glass_lens() {
         }
     }
 }
+
+#[test]
+fn a_field_draws_its_border_on_the_corners_of_its_surface_and_a_bare_search_draws_neither() {
+    let draw = |field: &str| {
+        let source = format!("state name = \"\"\n{field}.frame(width: 40, height: 16)");
+        snapshot(&mut page(&source, 40, 16), 40, 16, 2).bgra().as_chunks::<4>().0.to_vec()
+    };
+    let bare = draw(r##"SearchField("Name", text: $name, chrome: false).border("#ff0000", 1)"##);
+    assert!(bare.iter().all(|pixel| pixel[3] == 0));
+    let plain = draw(r#"TextField("Name", text: $name)"#);
+    let bordered = draw(r##"TextField("Name", text: $name).border("#ff0000", 1)"##);
+    let covers = |pixels: &[[u8; 4]]| pixels.iter().map(|pixel| pixel[3] > 0).collect::<Vec<_>>();
+    assert_eq!(covers(&bordered), covers(&plain));
+    assert!(!covers(&plain)[0] && covers(&plain)[40]);
+    assert_eq!([40, 80 + 40].map(|at| bordered[at]), [[0, 0, 255, 255]; 2]);
+    assert_eq!(bordered[2 * 80 + 40], plain[2 * 80 + 40]);
+}
