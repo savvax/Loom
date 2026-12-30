@@ -107,7 +107,6 @@ double loom_wheel_autoscroll(bool rendered, double limit, double y, double top, 
 uint8_t loom_wheel_sync(bool dirty, bool rendered);
 double loom_scroll_start(LoomJumpPlan plan, bool far);
 bool loom_scroll_far(LoomJumpPlan plan, double presented, double settled, double viewport);
-double loom_scroll_remaining(double deadline, double now, double duration, bool hasDeadline);
 double loom_scroll_left(double end, double now);
 LoomControlRect loom_scroll_spring(double duration, double settle);
 double loom_scroll_max(double content, double viewport);

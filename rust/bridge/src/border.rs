@@ -10287,7 +10287,6 @@ control_calls! {
 control_calls! {
     fn loom_scroll_start(plan:JumpPlan,far:bool) -> f64 = 0., loom_motion::NavigationPlan::from(plan).start(far);
     fn loom_scroll_far(plan:JumpPlan,presented:f64,settled:f64,viewport:f64) -> bool = false, loom_motion::NavigationPlan::from(plan).is_far_after_settling(presented,settled,viewport);
-    fn loom_scroll_remaining(deadline:f64,now:f64,duration:f64,has_deadline:bool) -> f64 = duration, loom_motion::NavigationPlan::remaining(has_deadline.then_some(deadline),now,duration);
     fn loom_scroll_left(end:f64,now:f64) -> f64 = 0., (end-now).max(0.);
     fn loom_scroll_spring(duration:f64,settle:f64) -> ControlRect = ControlRect::default(), scroll::spring_parameters(duration,settle);
     fn loom_scroll_max(content:f64,viewport:f64) -> f64 = 0., (content-viewport).max(0.);

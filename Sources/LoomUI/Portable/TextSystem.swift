@@ -480,22 +480,6 @@ public final class TextSystem: TextMeasurer {
         return known ?? theme.font(spec)
     }
 
-    func refreshPaintOnly(_ e: Element) {
-        guard !e.dirty.contains(.layout), let old = e.textLayout as? TextBox else { return }
-        guard e.style.counter.isEmpty else { return }
-        let id = LoomHostText.id(e.style.spans)
-        if hostMatches(id, existing: old.key.host, for: e) {
-            if old.key.host != nil {
-                e.textStamp = e.styleStamp
-                return
-            }
-            if box(e, maxWidth: old.width).size == old.size { return }
-        }
-        e.invalidateLayout()
-        e.dirty.insert(.layout)
-        onHostLayoutInvalidated?(e)
-    }
-
     private var lockedPalette: Int {
         if let paletteKey { return paletteKey }
         let key = LoomSharedTextBoxes.palette(current)
@@ -1462,11 +1446,6 @@ public final class TextSystem: TextMeasurer {
     static func hasEmoji(_ s: ElementStyle) -> Bool {
         let spans = s.spans
         return !spans.isNull && LoomSpans.hasEmoji(spans)
-    }
-
-    static func hasSpoilers(_ s: ElementStyle) -> Bool {
-        if !s.spans.isNull { return LoomSpans.hasSpoiler(s.spans) || (s.markdown == LoomRichMarkdown.mode && s.text.contains("||")) }
-        return s.markdown == LoomRichMarkdown.mode && s.text.contains("||")
     }
 
     public func fieldBaseline(_ element: Element, height: CGFloat) -> CGFloat? {

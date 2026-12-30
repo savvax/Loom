@@ -36,8 +36,5 @@ public struct LoomScrollNavigationPlan: Equatable, Sendable {
     public static func displacement(from: CGFloat, to: CGFloat, contentsScale: CGFloat) -> CGFloat {
         loom_scroll_displacement(from, to, contentsScale)
     }
-    public static func remainingDuration(deadline: Double?, now: Double, fallbackDuration: Double) -> Double {
-        loom_scroll_remaining(deadline ?? 0, now, fallbackDuration, deadline != nil)
-    }
     public static func flightRemaining(end: Double, now: Double) -> Double { loom_scroll_left(end, now) }
 }
