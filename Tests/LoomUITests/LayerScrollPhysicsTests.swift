@@ -678,7 +678,9 @@ final class LayerScrollPhysicsTests: VisibleWindowTestCase {
             clock += frame
             try send(view, 0, phase: 4)
             let plan = try XCTUnwrap(view.layerScrollMotion.glide.plan)
-            let first = plan.offset(at: plan.anchorTime)
+            clock = plan.anchorTime
+            view.layerScrollMotion.tick(frame)
+            let first = scroll.scrollPosition
             return (CGFloat(plan.initialVelocity), plan.anchor, first, plan.rest)
         }
         let plain = try release(shift: 0)

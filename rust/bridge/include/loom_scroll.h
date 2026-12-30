@@ -69,7 +69,6 @@ LoomGlideResult loom_glide_translate(uint64_t id, double delta, double limit);
 double loom_glide_offset(uint64_t id, double time);
 double loom_glide_speed(uint64_t id, double time);
 double loom_glide_momentum_end(uint64_t id, double time);
-bool loom_glide_bouncing(uint64_t id, double time);
 LoomBridgeAnswer loom_glide_samples(uint64_t id, double start, double limit);
 bool loom_glide_read(uint64_t id, double *_Nonnull times, double *_Nonnull offsets, size_t count);
 

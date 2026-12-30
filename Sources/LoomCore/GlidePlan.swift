@@ -19,7 +19,6 @@ package struct LoomGlideFrames: Equatable {
 }
 
 package struct LoomGlidePlan {
-    package static let hold: TimeInterval = 1.0 / 240
     package static let replayFramePeriod: TimeInterval = 1.0 / 120
 
     package let anchorTime: TimeInterval, frames: LoomGlideFrames, finish: TimeInterval, rest: CGFloat, bounceTime: TimeInterval?
@@ -48,10 +47,6 @@ package struct LoomGlidePlan {
     package func translated(by moved: CGFloat, maxY newMaxY: CGFloat) -> LoomGlidePlan {
         guard let result = rust?.use({ loom_glide_translate($0, moved, newMaxY) }), result.plan.state == LOOM_BRIDGE_DONE else { return self }
         return LoomGlidePlan(anchorTime, frames, result)
-    }
-
-    package func isBouncing(at t: TimeInterval) -> Bool {
-        rust?.use { loom_glide_bouncing($0, t) } ?? false
     }
 
     package func momentumEndSampleTime(at time: TimeInterval) -> TimeInterval {

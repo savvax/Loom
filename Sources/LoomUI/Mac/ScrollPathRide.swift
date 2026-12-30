@@ -24,11 +24,10 @@ extension CALayer { var scrollPathTransform: LoomTransform3D { LoomTransform3D(t
 
 struct LoomScrollPathRide {
     private let glide: LoomGlidePath?, offset: CGFloat
-    let stepped: Bool
+    let stepped = false
 
     init(_ scroll: Element, in view: LoomView) {
         (glide, offset) = (view.glidePath(of: scroll), scroll.scrollPosition)
-        stepped = false
     }
 
     func track(of path: LoomScrollPath) -> LoomScrollPath.Track? {
@@ -37,8 +36,8 @@ struct LoomScrollPathRide {
     }
 
     func play(_ values: [LoomAnimatedValue], at times: [TimeInterval], _ keyPath: String, on layer: CALayer, forKey key: String) {
-        let span = max(times[times.count - 1] - times[0], stepped ? 0 : 1.0 / 240) + (stepped ? LoomGlidePlan.hold : 0)
-        let animation = CAKeyframeAnimation(keyPath, values: values.compactMap(\.layerValue), times: (times.map { ($0 - times[0]) / span } + (stepped ? [1] : [])).map { NSNumber(value: $0) }, seconds: span, mode: stepped ? .discrete : .linear)
+        let span = max(times[times.count - 1] - times[0], 1.0 / 240)
+        let animation = CAKeyframeAnimation(keyPath, values: values.compactMap(\.layerValue), times: times.map { NSNumber(value: ($0 - times[0]) / span) }, seconds: span, mode: .linear)
         animation.isAdditive = keyPath == "position"
         animation.beginTime = glide.map { layer.convertTime(times[0], from: $0.content) } ?? layer.convertTime(CACurrentMediaTime(), from: nil) - 1
         animation.fillMode = .both

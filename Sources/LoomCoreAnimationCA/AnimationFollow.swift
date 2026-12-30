@@ -171,7 +171,6 @@ package enum LoomNativeFollow {
     package static let nativeMotionPaths: Set<String> = transformPaths.union(rotationPaths).union([LoomBlur.keyPath])
     package static let layerPaths: Set<String> = nativeMotionPaths.union(["opacity"])
     package static let opacityPaths: Set<String> = ["opacity"]
-    package static let contentPaths: Set<String> = ["position", "position.x", "position.y"]
     package static let none: Set<String> = []
     package static let matchedPositionKey = "loom.matched.position"
     package static let moveKeys: Set<String> = ["position", "bounds"]
