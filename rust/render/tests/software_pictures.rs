@@ -776,3 +776,9 @@ rg.
         assert!(far <= Some(1), "{map} {size} {camera}at {scale}x differs by {far:?}");
     }
 }
+
+#[test]
+fn padding_that_fills_the_frame_leaves_no_picture() {
+    let image = sample(r#"Image("full").padding(8).frame(width: 10, height: 10)"#, 2., 10., 10.).unwrap();
+    assert!(image.bgra().as_chunks::<4>().0.iter().all(|pixel| pixel[3] == 0));
+}

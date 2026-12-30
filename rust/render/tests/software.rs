@@ -4095,3 +4095,20 @@ fn a_field_draws_its_border_on_the_corners_of_its_surface_and_a_bare_search_draw
     assert_eq!([40, 80 + 40].map(|at| bordered[at]), [[0, 0, 255, 255]; 2]);
     assert_eq!(bordered[2 * 80 + 40], plain[2 * 80 + 40]);
 }
+
+#[test]
+fn a_shape_without_a_colour_draws_nothing_and_a_background_takes_the_corners_of_its_view() {
+    for source in [
+        "Circle().frame(width: 12, height: 12)",
+        "HStack { }.frame(width: 20, height: 10).cornerRadius(4)",
+    ] {
+        let image = snapshot(&mut page(source, 20, 12), 20, 12, 2);
+        assert!(image.bgra().as_chunks::<4>().0.iter().all(|pixel| pixel[3] == 0), "{source}");
+    }
+    for curve in ["", r#", curve: "drawn""#] {
+        let source = format!(r##"HStack {{ }}.frame(width: 20, height: 10).background("#ff0000").cornerRadius(4{curve})"##);
+        let image = snapshot(&mut page(&source, 20, 10), 20, 10, 2);
+        let alpha = [(0, 0), (39, 19), (3, 3), (8, 0), (0, 8), (20, 10)].map(|(x, y)| alpha_at(&image, 20, 2, x, y) > 128);
+        assert_eq!(alpha, [false, false, true, true, true, true], "{source}");
+    }
+}
