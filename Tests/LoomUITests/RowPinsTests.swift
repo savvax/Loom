@@ -67,8 +67,11 @@ final class RowPinsTests: LoomUITestCase {
         self.scroll(list, scroll, to: 5000)
         try fling(list, step: 24)
         let bar = try XCTUnwrap(list.scrollBar(of: scroll))
+        var clock = list.layerScrollMotion.glideTime
+        list.layerScrollMotion.glide.now = { clock }
         func glide(_ steps: Int) -> Set<CGFloat> {
             Set((0..<steps).map { _ in
+                clock += 1.0 / 120
                 list.layerScrollMotion.tick(1.0 / 120)
                 XCTAssertEqual(bar.indicator.frame, bar.knobRect(offset: scroll.scrollOffset.y, contentSize: scroll.contentSize))
                 return scroll.scrollOffset.y
