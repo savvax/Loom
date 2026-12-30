@@ -115,7 +115,7 @@ when several ancestors animate opacity at once only the innermost is followed, a
 Opacity contract: a control with `followsAncestorOpacity` follows every later change too, not only the value at creation:
 a plain `.opacity(x)` change on the `Media` or any ancestor sets the view's layer opacity in the same update, and a `withAnimation(d) { … }` change or `.keyframes(opacity:)` runs on the view with the document's curve and duration, so a host never animates the view's alpha itself.
 A control with `followsAncestorOpacity` also takes the static `.opacity` of itself and its ancestors (the host view's layer opacity, and the scroll container's for the scroll view and its ancestors), and, inside a scrolled container,
-an `"in|out"` transition on it or an ancestor appears the view when the drawn row appears (not for rows realized by scrolling) and fades it out when the row leaves; its moves in a container stay immediate.
+an `"in|out"` transition of its own appears the view when the drawn row appears (not for rows realized by scrolling) and fades it out when the row leaves; its moves in a container stay immediate.
 Every hosted view, opted in or not, also follows the moves its element and its ancestors make on their own `.animation`: the view is placed at its final frame,
 and the move of each animated layer above it (its position, and its size about the layer's anchor; the `Media`'s own layer about its centre, since the view keeps its final size) is copied onto the view's layer as an additive animation with the same curve, duration and start, in the same commit,
 so a reaction chip's emoji stays on its pill while the chip slides or grows, and a custom emoji stays in its row through the row's spring.
@@ -138,12 +138,12 @@ A host can hand media bytes to a document at run time instead of naming a bundle
 
 ### Host switches and control protocols
 
-- **Hosted media.** Hosted `Media` views take the same appear, exit and move from the nearest view at or above them with an `"in|out"` transition: with `Media(m).transition("springGrow|springShrink").animation(duration: 0.2)` the native view springs in, shrinks about its centre and fades before it is removed, and slides to its new frame.
-  A media view re-created by a theme or document change doesn't animate.
+- **Hosted media.** Hosted `Media` views take the appear, exit and move of their own `"in|out"` transition, not of a view above them: with `Media(m).transition("springGrow|springShrink").animation(duration: 0.2)` the native view springs in, shrinks about its centre and fades before it is removed, and slides to its new frame.
+  A media view re-created by a theme or document change doesn't animate. Other native controls play their own transition on Linux and Windows, but not on the Mac.
 - **Handing a view to another element.** When the media factory returns a view that an element of the same update already hosts (one renderer view per call endpoint shared by `if paused { Media("v").id("a") } else { Media("v").id("b") }`), the view moves to the new element's frame and stays attached:
   the retired element neither removes it nor runs its exit on it, and the new element doesn't run its appear on it.
 - **Host switches for hosted views (opt-in).** `LoomView.nativesFollowPaintOrder` keeps the screen's own hosted views stacked in the document's paint order (keyed siblings that swap places swap their views too, without re-creating them; a new view goes under a later sibling). Views inside a `LoomPresentationHost` always follow it.
-  `LoomView.nativeMovesFollowCurve` moves a hosted `Media` view on the curve of its `"in|out"` owner: a spring `animation(mass:stiffness:damping:springDuration:duration:)` becomes Core Animation spring animations on the view's position and bounds; a zero duration and drag-tracking updates move it at once.
+  `LoomView.nativeMovesFollowCurve` moves a hosted `Media` view on the curve of its own `"in|out"` transition: a spring `animation(mass:stiffness:damping:springDuration:duration:)` becomes Core Animation spring animations on the view's position and bounds; a zero duration and drag-tracking updates move it at once.
   A host that starts a flush with `LoomRustSession.animateNextFlush(_ duration:, curve:)` makes every structural move of that flush (siblings sliding to their new place, hosted `Media` views) use the given `LoomCurve` instead of the default easeOut, stretched to the longest duration requested for that flush.
 - **Artwork layers.** Subclass `LoomHostedArtwork` for a layer in a `Media` element and override `arrange`, `hostChanged` or `playbackChanged`.
 - **Playback in a window that is not key.** A `LoomNativePlaybackControl` or a playing `LoomHostedLayer` is paused while its window is not the key window (or is occluded).
@@ -151,7 +151,7 @@ A host can hand media bytes to a document at run time instead of naming a bundle
 - **Content slots.** A `LoomNativeSlot` wraps one hosted child. Its wrapper follows the Media frame and continuous corners, leaving child sizing to the host.
   The Media modifier `.mask(["verticalFade": [top, bottom], "duration": seconds, "curve": "easeOut"])` fades the child from clear to opaque at the top fraction and back to clear after the bottom fraction.
   Call `applySlot(element)` after attaching or resizing the child outside a document update. Removing the mask leaves unrelated child masks alone.
-- **Host control protocols.** A host control that conforms to `LoomNativeMotionControl` gets every move as `move(to:curve:)` (the owner's curve, the structural easeOut, or nil for an immediate move) and lays out its own layers on it.
+- **Host control protocols.** A host control that conforms to `LoomNativeMotionControl` gets every move as `move(to:curve:)` (its own curve, the structural easeOut, or nil for an immediate move) and lays out its own layers on it.
   A host control that conforms to `LoomHostFramedControl` (opt-in per hosted view: the screen's media factory returns such a control for the `Media` names it wants to own) keeps the frame its host gives it: Loom never sets its frame, never animates its appear, move or exit and never masks it to a rounded ancestor, so the host's own frame code and transitions stay as they are.
   Loom still creates it, updates it, stacks it (with `nativesFollowPaintOrder`) and removes it at once with its element, and calls `slotChanged(_ frame:)` with the rect its layout gives the `Media` (after `.padding`, in the `LoomView`'s coordinates, or the scroll document's inside a natively hosted `ScrollView`) when the view is created and whenever that rect changes;
   the default implementation ignores it.

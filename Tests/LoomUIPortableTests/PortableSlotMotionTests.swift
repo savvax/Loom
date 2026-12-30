@@ -605,6 +605,56 @@ final class PortableSlotMotionTests: HeldMotionTestCase {
         XCTAssertFalse(LoomHostMotion.isRunning)
     }
 
+    func testAViewWithoutTimesOfItsOwnLeavesAndSlidesInTheUsualTime() throws {
+        let (view, one) = try hosted(card(".transition(\"none|none\")"))
+        set("top", 100, in: view)
+        XCTAssertEqual(one.shownFrame.minY, 10)
+        pass(0.1)
+        XCTAssertEqual(one.shownFrame.minY, 60, accuracy: 0.5)
+        pass(0.11)
+        XCTAssertEqual(one.shownFrame.minY, 110)
+        XCTAssertFalse(LoomHostMotion.isRunning)
+        set("step", 0, in: view)
+        XCTAssertEqual(one.shownOpacity, 1)
+        pass(0.1)
+        XCTAssertEqual(one.shownOpacity, 0.5, accuracy: 0.001)
+        XCTAssertTrue(one.superview === view)
+        pass(0.11)
+        XCTAssertNil(one.superview)
+        set("step", 1, in: view)
+        XCTAssertEqual(one.shownOpacity, 1)
+        XCTAssertFalse(LoomHostMotion.isRunning)
+    }
+
+    func testAHostedFieldEntersMovesAndLeavesWithItsTransition() throws {
+        let field = LoomHostView(frame: .zero)
+        let context = LoomUIContext(theme: .light, localize: { $0 }, nativeControls: [.textField], makeNativeControl: { _, _ in LoomHostedControl(field) })
+        let source = card(".transition(\"fade/0.2/linear|shrink@0.5/0.2/linear\").animation(0.4)").replacingOccurrences(of: "Media(\"one\")", with: "TextField(\"Name\", text: $name)")
+        let view = LoomView(document: try LoomCompiler.compile("state name = \"\"\n" + source), context: context, frame: window.root.bounds, trust: .app)
+        window.root.addSubview(view)
+        set("step", 0, in: view)
+        pass(0.21)
+        set("step", 1, in: view)
+        let place = field.frame
+        XCTAssertEqual(field.shownOpacity, 0)
+        pass(0.1)
+        XCTAssertEqual(field.shownOpacity, 0.5, accuracy: 0.001)
+        pass(0.11)
+        XCTAssertEqual(field.shownOpacity, 1)
+        set("top", 100, in: view)
+        XCTAssertEqual(field.shownFrame, place)
+        pass(0.2)
+        XCTAssertEqual(field.shownFrame.minY, place.minY + 50, accuracy: 0.5)
+        pass(0.21)
+        XCTAssertEqual(field.shownFrame, place.offsetBy(dx: 0, dy: 100))
+        set("step", 0, in: view)
+        pass(0.1)
+        XCTAssertEqual(field.shownFrame.width, place.width * 0.75, accuracy: 0.5)
+        XCTAssertTrue(field.superview === view)
+        pass(0.11)
+        XCTAssertNil(field.superview)
+    }
+
     func testAMotionControlGetsThePlaceAndTheCurve() throws {
         let (one, _) = hosts()
         let clip = Clip(one)

@@ -1,114 +1,54 @@
-@testable import LoomCompiler
 @testable import LoomCore
 import XCTest
 
 final class HostedMotionPlanTests: XCTestCase {
     private let size = CGSize(width: 80, height: 30)
 
-    private func root(_ modifiers: String) throws -> Element {
-        let tree = try LoomTests.root("VStack { Media(\"clip\").id(\"clip\") }\(modifiers)")
-        return try XCTUnwrap(LoomInputLookup.element(id: "clip", in: tree)?.parent)
-    }
-
-    private func enter(_ name: String, _ owner: Element, flipped: Bool = true) -> LoomHostedMotion? {
-        LoomHostedMotion(entering: LoomTransition(name).enter, of: owner, size: size, flipped: flipped)
-    }
-
-    private func leave(_ name: String, _ owner: Element) throws -> LoomHostedMotion {
-        LoomHostedMotion(leaving: try XCTUnwrap(LoomTransition("|" + name).exit), of: owner, size: size, flipped: true)
-    }
-
-    func testASlideCoversItsOwnSideOrTheGivenDistance() throws {
-        XCTAssertEqual(LoomSlide("slideRight")?.offset(distance: nil, size: size, flipped: true), CGPoint(x: 80, y: 0))
-        XCTAssertEqual(LoomSlide("slideBottom")?.offset(distance: nil, size: size, flipped: true), CGPoint(x: 0, y: 30))
-        XCTAssertEqual(LoomSlide("slideBottom")?.offset(distance: 12, size: size, flipped: false), CGPoint(x: 0, y: -12))
-        XCTAssertEqual(LoomSlide("slideLeftFade")?.offset(distance: -5, size: size, flipped: true).x, 0)
-        XCTAssertEqual(LoomSlide("slideTopFade")?.fade, true)
-        XCTAssertNil(LoomSlide("slideFade"))
-        XCTAssertNil(LoomSlide("Fade"))
-    }
-
-    func testASlideFadesOnlyWhenItsNameSaysSo() throws {
-        let owner = try root("")
-        let plain = try XCTUnwrap(enter("slideRight/0.4/easeIn", owner))
-        XCTAssertEqual(plain.slide, .init(offset: CGPoint(x: 80, y: 0), pace: .timing(.named("easeIn"))))
-        XCTAssertEqual(plain.duration, 0.4)
-        XCTAssertNil(plain.fade)
-        XCTAssertNil(plain.scale)
-        let springing = try XCTUnwrap(enter("slideRightFade/0.4/spring", owner))
-        XCTAssertEqual(springing.slide?.pace, .gentleSpring)
-        XCTAssertEqual(springing.fade, .init(duration: 0.4, timing: .named("easeOut")))
-        XCTAssertNil(try leave("slideTop", owner).fade)
-        XCTAssertEqual(try leave("slideTopFade/0.4/linear", owner).fade, .init(duration: 0.4, timing: .named("linear")))
-    }
-
-    func testAViewGrowsFromTheScaleOfItsTransition() throws {
-        let owner = try root("")
-        let grow = try XCTUnwrap(enter("grow@0.5/0.3/linear", owner))
-        XCTAssertEqual(grow.scale, .init(factor: 0.5, pace: .timing(.named("linear")), aroundPivot: false))
-        XCTAssertEqual(grow.fade, .init(duration: 0.3, timing: .named("linear")))
-        XCTAssertEqual(enter("springGrow", owner)?.scale, .init(factor: 0.2, pace: .bouncySpring, aroundPivot: true))
-        let soft = try XCTUnwrap(enter("nativeSoftGrow", owner))
-        XCTAssertEqual(soft.scale, .init(factor: 0.1, pace: .gentleSpring, aroundPivot: false))
-        XCTAssertEqual(soft.fade, .init(duration: 0.2, timing: .named("easeOut")))
-        XCTAssertEqual(soft.duration, 0.3)
-    }
-
-    func testAPaceGivesTheCurveThatPlaysIt() {
-        typealias Pace = LoomHostedMotion.Pace
-        XCTAssertEqual(Pace.timing(.named("easeIn")).curve(over: 0.4), LoomCurve(kind: .timing("easeIn"), duration: 0.4, delay: 0))
-        XCTAssertEqual(Pace.timing(.bezier(0.1, 0.2, 0.3, 0.4)).curve(over: 0.4), LoomCurve(kind: .bezier(0.1, 0.2, 0.3, 0.4), duration: 0.4, delay: 0))
-        XCTAssertEqual(Pace.gentleSpring.curve(over: 0.4), LoomCurve(kind: .spring(mass: 3, stiffness: 1000, damping: 500, springDuration: 0.5), duration: 0.4, delay: 0))
-        guard case let .spring(mass, stiffness, damping, length) = Pace.bouncySpring.curve(over: 0.4).kind else { return XCTFail("no spring") }
-        XCTAssertEqual([mass, stiffness, damping], [5, 900, 88])
-        XCTAssertGreaterThan(length, 0.5)
-        XCTAssertEqual(Pace.bouncySpring.curve(over: 0.4).duration, 0.4)
-    }
-
-    func testAnUnknownNameStaysStillOnEntryAndFadesOnExit() throws {
-        let owner = try root("")
-        for name in ["", "none", "shrink", "softGrow"] { XCTAssertNil(enter(name, owner), name) }
-        XCTAssertNil(enter("fade", owner)?.scale)
-        for name in ["grow", "fade", "softShrink"] {
-            let exit = try leave(name, owner)
-            XCTAssertNotNil(exit.fade, name)
-            XCTAssertNil(exit.scale, name)
-            XCTAssertNil(exit.slide, name)
+    func testAViewScalesAroundItsMiddleOrItsPivot() {
+        func shift(_ anchor: CGPoint, pivot: CGPoint? = nil) -> CGPoint {
+            let scaled = LoomNativeMotion.scaledTransform(0.5, size: size, anchor: anchor, pivot: pivot)
+            XCTAssertEqual([scaled.m11, scaled.m22], [0.5, 0.5])
+            return CGPoint(x: scaled.m41, y: scaled.m42)
         }
-        XCTAssertEqual(try leave("shrink@0.7", owner).scale?.factor, 0.7)
-        XCTAssertEqual(try leave("springShrink", owner).scale, .init(factor: 0.2, pace: .bouncySpring, aroundPivot: false))
-        XCTAssertEqual(try leave("nativeSoftShrink", owner).fade, LoomHostedMotion.softFade)
+        XCTAssertEqual(shift(CGPoint(x: 0.5, y: 0.5)), .zero)
+        XCTAssertEqual(shift(.zero), CGPoint(x: 20, y: 7.5))
+        XCTAssertEqual(shift(CGPoint(x: 0.5, y: 0), pivot: CGPoint(x: 80, y: 30)), CGPoint(x: 20, y: 15))
     }
 
-    func testTheNearestViewWithBothSidesOwnsTheMotion() throws {
-        let owner = try root(".transition(\"grow|shrink\").animation(duration: 0.6, curve: \"easeIn\")")
-        let clip = try XCTUnwrap(LoomInputLookup.element(id: "clip", in: owner))
-        XCTAssertTrue(LoomHostedMotion.owner(of: clip) === owner)
-        XCTAssertNil(LoomHostedMotion.owner(of: try XCTUnwrap(LoomInputLookup.element(id: "clip", in: try root(".transition(\"grow\")")))))
-        XCTAssertEqual(LoomHostedMotion.moveCurve(of: owner)?.duration, 0.6)
-        XCTAssertNil(LoomHostedMotion.moveCurve(of: clip))
-        XCTAssertEqual(enter("fade", owner)?.fade, .init(duration: 0.6, timing: .named("easeIn")))
-    }
-
-    func testTheCenterIsMeasuredFromTheAnchor() {
-        XCTAssertEqual(LoomHostedMotion.center(of: size, anchor: CGPoint(x: 0.5, y: 0.5)), .zero)
-        XCTAssertEqual(LoomHostedMotion.center(of: size, anchor: .zero), CGPoint(x: 40, y: 15))
-        XCTAssertEqual(LoomHostedMotion.center(of: size, anchor: CGPoint(x: 0.5, y: 0), pivot: CGPoint(x: 80, y: 30)), CGPoint(x: 40, y: 30))
-    }
-
-    func testNativeMotionBoundsDurationsClampsScaleAndGuardsZeroDurationSprings() throws {
-        let owner = try root(".transition(\"grow@250/5/linear|shrink@-2/4/linear\")")
-        let motion = try XCTUnwrap(LoomNativeMotion.owner(owner, longest: 1.5))
-        let entering = try XCTUnwrap(motion.entering(size: size, flipped: true))
-        XCTAssertEqual(entering.scale?.1.duration, 1.5)
-        XCTAssertEqual(entering.fade?.duration, 1.5)
-        let leaving = try XCTUnwrap(motion.leaving(size: size, flipped: true))
-        XCTAssertEqual(leaving.total, 1.5)
-        XCTAssertEqual(leaving.fade?.duration, 1.5)
-        XCTAssertEqual(leaving.scale?.1.duration, 1.5)
-        XCTAssertEqual(LoomNativeMotion.scaledTransform(250, size: size, anchor: CGPoint(x: 0.5, y: 0.5)).m11, 100)
-        XCTAssertEqual(LoomNativeMotion.scaledTransform(-2, size: size, anchor: CGPoint(x: 0.5, y: 0.5)).m11, 0)
-        XCTAssertEqual(LoomHostedMotion.Pace.gentleSpring.curve(over: 0).duration, 0.001)
-        XCTAssertEqual(LoomHostedMotion.Pace.bouncySpring.curve(over: 0).duration, 0.001)
+    func testABrokenMotionOfAHostedViewIsRefused() throws {
+        func curve(_ timing: String, _ points: [Value]? = nil) -> Value {
+            .record(["duration": .double(0.4), "delay": .double(0.1), "timing": .string(timing)].merging(points.map { ["points": .list($0)] } ?? [:]) { $1 })
+        }
+        func row(_ motion: Value) -> [UInt8] {
+            [NodeKind.media.rawValue, 2, 0, 0, 0, 0xff, 0x3f] + LoomRustPacket(motion).bytes.dropFirst(4)
+                + [UInt8(PropKey.image.rawValue & 255), UInt8(PropKey.image.rawValue >> 8)] + LoomRustPacket(.string("clip")).bytes.dropFirst(4)
+        }
+        func decode(_ bytes: [UInt8]) -> Element? {
+            var reader = LoomRustReader(bytes), style = Style()
+            return reader.readLeaf(into: &style).map { Element.hostedLeaf(kind: $0.kind, style: style, font: $0.font, foreground: $0.foreground, size: .zero) }
+        }
+        let points: [Value] = [3, 1000, 500, 0.5].map(Value.double)
+        let side: [String: Value] = ["slide": curve("spring", points), "scale": curve("bezier", points), "fade": curve("easeIn"), "x": .double(1), "y": .double(-1),
+                                     "factor": .double(0.2), "duration": .double(0.4), "ownSizes": .bool(true), "growsFromPivot": .bool(true)]
+        let motion: [String: Value] = ["enter": .record(side), "exit": .record(["fade": curve("linear"), "duration": .double(0.4)]), "move": curve("easeOut"), "glide": curve("easeInOut")]
+        let whole = row(.record(motion)), style = try XCTUnwrap(decode(whole)).style, read = try XCTUnwrap(style.hostedMotion)
+        XCTAssertEqual(style.image, "clip")
+        XCTAssertEqual(read.enter?.slide, LoomCurve(kind: .spring(mass: 3, stiffness: 1000, damping: 500, springDuration: 0.5), duration: 0.4, delay: 0.1))
+        XCTAssertEqual(read.enter?.scale, LoomCurve(kind: .bezier(3, 1000, 500, 0.5), duration: 0.4, delay: 0.1))
+        XCTAssertEqual(read.enter?.offset(in: size, flipped: false), CGPoint(x: 80, y: 30))
+        XCTAssertEqual([read.enter?.factor, read.enter?.duration], [0.2, 0.4])
+        XCTAssertEqual([read.enter?.growsFromPivot, read.exit?.growsFromPivot], [true, false])
+        let written = try XCTUnwrap(decode(row(.record(["enter": .record(["x": .double(-7), "y": .double(12)])])))?.style.hostedMotion?.enter)
+        XCTAssertEqual([true, false].map { written.offset(in: size, flipped: $0) }, [CGPoint(x: -7, y: 12), CGPoint(x: -7, y: -12)])
+        XCTAssertEqual(read.exit?.fade, LoomCurve(kind: .timing("linear"), duration: 0.4, delay: 0.1))
+        XCTAssertEqual([read.move, read.glide], ["easeOut", "easeInOut"].map { LoomCurve(kind: .timing($0), duration: 0.4, delay: 0.1) })
+        for end in whole.indices {
+            XCTAssertNil(decode(Array(whole[..<end])), "\(end)")
+        }
+        for (name, value) in [("enters", .record(side)), ("enter", .null), ("enter", .record(["speed": .double(1)])), ("exit", .record(["duration": .int(1)])), ("exit", .record(["ownSizes": .int(1)])),
+                              ("move", .record(["timing": .double(1)])), ("move", curve("spring", Array(points.dropLast()))), ("move", curve("spring")), ("move", curve("bezier")), ("move", curve("swing")), ("move", .record(["duration": .double(0.4)])),
+                              ("exit", .record(["growsFromPivot": .bool(false)])), ("glide", .double(1))] as [(String, Value)] {
+            XCTAssertNil(decode(row(.record([name: value]))), "\(name) \(value)")
+        }
     }
 }

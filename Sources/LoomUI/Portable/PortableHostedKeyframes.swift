@@ -111,23 +111,23 @@ extension LoomNativeMotion {
     private static func isFlipped(_ view: LoomHostView) -> Bool { view.superview?.isFlipped ?? true }
 
     func appear(_ view: LoomHostView, springPivot: () -> CGPoint?) {
-        guard let plan = entering(size: view.bounds.size, flipped: Self.isFlipped(view)), let layer = view.layer else { return }
-        if let (offset, curve) = plan.slide { layer.apply(curve, keyPath: "position", from: offset, to: CGPoint.zero, key: Self.appearKey, additive: true) }
-        if let (scale, curve) = plan.scale {
-            let from = Self.scaledTransform(scale.factor, size: layer.bounds.size, anchor: layer.anchorPoint, pivot: scale.aroundPivot ? springPivot() : nil)
+        guard let enter, let layer = view.layer else { return }
+        if let curve = enter.slide { layer.apply(curve, keyPath: "position", from: enter.offset(in: view.bounds.size, flipped: Self.isFlipped(view)), to: CGPoint.zero, key: Self.appearKey, additive: true) }
+        if let curve = enter.scale {
+            let from = Self.scaledTransform(enter.factor, size: layer.bounds.size, anchor: layer.anchorPoint, pivot: enter.growsFromPivot ? springPivot() : nil)
             layer.apply(curve, keyPath: "transform", from: from, to: layer.affineTransform, key: Self.appearKey)
         }
-        if let curve = plan.fade { layer.apply(curve, keyPath: "opacity", from: 0, to: layer.opacity, key: Self.appearOpacityKey) }
+        if let curve = enter.fade { layer.apply(curve, keyPath: "opacity", from: 0, to: layer.opacity, key: Self.appearOpacityKey) }
     }
 
     func leave(_ view: LoomHostView, completion: @escaping () -> Void) {
-        guard let layer = view.layer, let plan = leaving(size: view.bounds.size, flipped: Self.isFlipped(view)) else { return completion() }
-        if let (offset, curve) = plan.slide { layer.apply(curve, keyPath: "position", from: CGPoint.zero, to: offset, key: Self.retireSlideKey, removeOnCompletion: false, additive: true) }
-        if let curve = plan.fade { layer.apply(curve, keyPath: "opacity", from: layer.shownOpacity, to: 0, key: Self.retireKey, removeOnCompletion: false) }
-        if let (factor, curve) = plan.scale {
-            layer.apply(curve, keyPath: "transform", from: layer.affineTransform, to: Self.scaledTransform(factor, size: layer.bounds.size, anchor: layer.anchorPoint), key: Self.retireScaleKey, removeOnCompletion: false)
+        guard let layer = view.layer, let exit else { return completion() }
+        if let curve = exit.slide { layer.apply(curve, keyPath: "position", from: CGPoint.zero, to: exit.offset(in: view.bounds.size, flipped: Self.isFlipped(view)), key: Self.retireSlideKey, removeOnCompletion: false, additive: true) }
+        if let curve = exit.fade { layer.apply(curve, keyPath: "opacity", from: layer.shownOpacity, to: 0, key: Self.retireKey, removeOnCompletion: false) }
+        if let curve = exit.scale {
+            layer.apply(curve, keyPath: "transform", from: layer.affineTransform, to: Self.scaledTransform(exit.factor, size: layer.bounds.size, anchor: layer.anchorPoint), key: Self.retireScaleKey, removeOnCompletion: false)
         }
-        var end = LoomLayerRun(LoomRunProperty.expiry, values: [], begin: LoomHostMotion.now(), duration: plan.total)
+        var end = LoomLayerRun(LoomRunProperty.expiry, values: [], begin: LoomHostMotion.now(), duration: exit.duration)
         end.completion = { [weak layer] _ in
             for key in Self.exitKeys { layer?.removeAnimation(forKey: key) }
             completion()

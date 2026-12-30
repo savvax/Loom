@@ -1,3 +1,4 @@
+use loom_motion::{Curve, CurveKind};
 use loom_runtime::{
     access::{Role, allowed, code_cells, offered_actions, segments, text_links, time_fields, tokens},
     page::AccessAction,
@@ -59,6 +60,45 @@ impl Writer {
     }
     pub(super) fn string(&mut self, s: &str) -> Option<()> {
         self.blob(s.as_bytes())
+    }
+
+    pub(super) fn fields(&mut self, count: usize) -> Option<()> {
+        self.byte(7)?;
+        self.count(count)
+    }
+
+    pub(super) fn number(&mut self, name: &str, n: f64) -> Option<()> {
+        self.string(name)?;
+        self.byte(4)?;
+        self.floats(&[n])
+    }
+
+    pub(super) fn curve(&mut self, name: &str, curve: Curve) -> Option<()> {
+        let (timing, points) = match curve.kind {
+            CurveKind::Preset(preset) => (preset.name(), None),
+            CurveKind::Bezier(points) => ("bezier", Some(points)),
+            CurveKind::Spring { mass, stiffness, damping, spring_duration } => ("spring", Some([mass, stiffness, damping, spring_duration])),
+        };
+        let delay = Some(curve.delay).filter(|delay| *delay != 0.);
+        self.string(name)?;
+        self.fields(2 + usize::from(delay.is_some()) + usize::from(points.is_some()))?;
+        self.number("duration", curve.duration)?;
+        if let Some(delay) = delay {
+            self.number("delay", delay)?;
+        }
+        self.string("timing")?;
+        self.byte(5)?;
+        self.string(timing)?;
+        if let Some(points) = points {
+            self.string("points")?;
+            self.byte(6)?;
+            self.count(4)?;
+            for n in points {
+                self.byte(4)?;
+                self.floats(&[n])?;
+            }
+        }
+        Some(())
     }
 
     pub(super) fn value(&mut self, values: Values<'_>, value: Value, depth: usize) -> Option<()> {

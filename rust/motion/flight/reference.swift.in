@@ -44,25 +44,8 @@ func geometry(_ d:[Double])->[Double] {
     return result
 }
 
-let slideOwner: Element = LoomRustSession(document: Document(nodes: [Node(kind: .vstack)])).root
-let slideNames = ["slideRight", "slideLeft", "slideTop", "slideBottom", "slideRightFade", "slideLeftFade", "slideTopFade", "slideBottomFade", "slideFade", "slideBottomFadeFade"]
-func slideCheck(_ d: [Double], _ i: Int) -> [Double] {
-    let name = slideNames[i % slideNames.count]
-    guard let slide = LoomSlide(Substring(name)) else { return [] }
-    let size = CGSize(width: d[2], height: d[3]), flipped = i & 16 == 0
-    let offset = slide.offset(distance: i & 32 == 0 ? nil : d[4], size: size, flipped: flipped)
-    let spring = i & 64 != 0
-    let side = LoomTransition(name + (spring ? "/0.2/spring" : "/0.2/easeInOut")).enter
-    let plan = i & 1 == 0 ? LoomHostedMotion(entering: side, of: slideOwner, size: size, flipped: flipped)
-                           : LoomHostedMotion(leaving: side, of: slideOwner, size: size, flipped: flipped)
-    guard let plan, let step = plan.slide else { return [] }
-    return [offset.x, offset.y, step.offset.x, step.offset.y, plan.duration, step.pace == .gentleSpring ? 1 : 0,
-            plan.fade?.duration ?? -1, plan.fade?.timing == .named("easeOut") ? 1 : 0]
-}
-
 func compare(_ d: [Double]) {
     let i = Int(d[1])
-    if d[0] == 7 { emit(slideCheck(d,i)); return }
     if d[0] == 6 {
         let a = rect(d,2), b = rect(d,6), opening = i&1 == 0, live = i&2 == 0
         let style = ModalMorphStyle(cornerRadius:d[11],controlCornerRadius:d[12],controlCorners:CACornerMask(rawValue:UInt(i & 15)),borderWidth:1,backgroundAlpha:nil,hasControl:true)

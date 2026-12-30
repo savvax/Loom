@@ -82,10 +82,6 @@ def cases():
         yield [3, *row[1:]]
         if i < 2048:
             yield [6, *row[1:]]
-    limits = [0., -0., 1., -1., 100000., 100001., sys.float_info.max, -sys.float_info.max, math.inf, -math.inf, math.nan]
-    for i in range(2048):
-        digits = [limits[(i + j * 3) % len(limits)] if i < 1024 else rng.uniform(-200000, 200000) for j in range(3)]
-        yield [7, i, *digits] + [0]*16
     for i in [0, 1, 7, 8, 9, 255]:
         for n in [0, 1, 8, 27, 28, 40, 2048]:
             yield [4, i, n] + [0]*18

@@ -410,3 +410,104 @@ fn a_blur_runs_between_its_side_and_the_view_within_the_limit() {
         assert_eq!((enter.pose(0.).blur(3., limit), exit.pose(1.).blur(3., limit)), (3., 3.), "{text}");
     }
 }
+
+#[test]
+fn a_hosted_view_plays_the_times_of_its_own_sides() {
+    let stiff = |seconds| {
+        Curve::new(CurveKind::Spring { mass: 5., stiffness: 900., damping: 88., spring_duration: 0.8560375970676438 }, seconds, 0.)
+    };
+    let named = |name, seconds| Some(Curve::named(name, seconds, 0.));
+    let ease_in = (Some(Curve::named("easeIn", 0.35, 0.1)), 0.35);
+    let spring = (Some(Curve::spring(0.4, 0., 0.1)), 0.45);
+    let still = (None, 0.);
+    let linear = Curve::named("linear", 0.4, 0.);
+    let (ease, late) = (Curve::named("easeInOut", 0.2, 0.), Curve::named("easeIn", 0.35, 0.));
+    let points = |x, y| Travel::Points(Point { x, y });
+    let sizes = |x, y| Travel::OwnSizes(Point { x, y });
+    let read = |text, (own, animation), enters| {
+        hosted(Side::read(text, |v| v.parse().ok()), own, animation, enters, f64::INFINITY)
+    };
+    for (text, view, slide, scale, fade, duration) in [
+        ("none", still, None, None, Some(ease), 0.2),
+        ("none", ease_in, None, None, Some(late), 0.35),
+        ("fade", spring, None, None, named("easeInOut", 0.45), 0.45),
+        ("fade/0.3", ease_in, None, None, named("easeInOut", 0.3), 0.3),
+        ("fade/0.4/spring", still, None, None, named("easeInOut", 0.4), 0.4),
+        ("shrink@0.5//spring", ease_in, None, Some((0.5, late)), Some(late), 0.35),
+        ("shrink", still, None, Some((0.2, ease)), Some(ease), 0.2),
+        ("springShrink/0.4/spring", still, None, Some((0.2, stiff(0.4))), named("easeInOut", 0.4), 0.4),
+        ("nativeSoftShrink@0.75", ease_in, None, Some((0.75, soft(0.3))), named("easeOut", 0.2), 0.3),
+        ("nativeSoftShrink/0.1", still, None, Some((0.1, soft(0.1))), named("easeOut", 0.2), 0.2),
+        ("softShrink", ease_in, None, None, named("easeIn", 0.3), 0.3),
+        ("softGrow", still, None, None, named("easeInOut", 0.3), 0.3),
+        ("nativeSoftGrow@0.5", still, None, None, named("easeInOut", 0.3), 0.3),
+        ("grow", still, None, None, Some(ease), 0.2),
+        ("shrink@-2/0.4/linear", still, None, Some((0., linear)), Some(linear), 0.4),
+        ("slideBottomFade", still, Some((sizes(0., 1.), ease)), None, Some(ease), 0.2),
+        ("slideTop", ease_in, Some((sizes(0., -1.), late)), None, None, 0.35),
+        ("slideTopFade/0.4/linear", still, Some((sizes(0., -1.), linear)), None, Some(linear), 0.4),
+        ("slideLeft@7/0.4/spring", still, Some((points(-7., 0.), soft(0.4))), None, None, 0.4),
+    ] {
+        let side = HostedSide { slide, scale, grows_from_pivot: false, fade, duration };
+        assert_eq!(read(text, view, false), Some(side), "{text}");
+    }
+    for (text, view, slide, scale, fade, duration) in [
+        ("fade", still, None, None, Some(ease), 0.2),
+        ("fade", ease_in, None, None, Some(late), 0.35),
+        ("fade", spring, None, None, named("easeInOut", 0.45), 0.45),
+        ("opacity/0.4", ease_in, None, None, named("easeInOut", 0.4), 0.4),
+        ("fade/0.4/spring", still, None, None, named("easeInOut", 0.4), 0.4),
+        ("fade//spring", ease_in, None, None, Some(late), 0.35),
+        ("grow@0.5/0.4/linear", still, None, Some((0.5, linear)), Some(linear), 0.4),
+        ("grow@300/0.4/linear", still, None, Some((100., linear)), Some(linear), 0.4),
+        ("springGrow/0.4/spring", still, None, Some((0.2, stiff(0.4))), named("easeInOut", 0.4), 0.4),
+        ("springGrow/0", still, None, Some((0.2, stiff(0.001))), named("easeInOut", 0.), 0.),
+        ("nativeSoftGrow", still, None, Some((0.1, soft(0.3))), named("easeOut", 0.2), 0.3),
+        ("nativeSoftGrow/-1", still, None, Some((0.1, soft(0.001))), named("easeOut", 0.2), 0.2),
+        ("slideRight", still, Some((sizes(1., 0.), ease)), None, None, 0.2),
+        ("slideRight/0.4/easeIn", still, Some((sizes(1., 0.), Curve::named("easeIn", 0.4, 0.))), None, None, 0.4),
+        ("slideTopFade@9/0.4/spring", still, Some((points(0., -9.), soft(0.4))), None, named("easeOut", 0.4), 0.4),
+        ("slideLeftFade@-5", still, Some((points(-0., 0.), ease)), None, Some(ease), 0.2),
+    ] {
+        let side = HostedSide { slide, scale, grows_from_pivot: text.starts_with("springGrow"), fade, duration };
+        assert_eq!(read(text, view, true), Some(side), "{text}");
+    }
+    for text in ["", "none", "shrink", "softGrow", "softGrowHold", "pop", "scale", "bounce", "slide", "slideFade", "slideLeading"] {
+        assert_eq!(read(text, ease_in, true), None, "{text}");
+    }
+    let brief = |text, enters| hosted(Side::read(text, |v| v.parse().ok()), None, 0., enters, 1.5).unwrap();
+    let (enter, exit) = (brief("grow@0.5/5/linear", true), brief("shrink@0.5/4/linear", false));
+    assert_eq!((enter.scale.unwrap().1.duration, enter.fade.unwrap().duration), (1.5, 1.5));
+    assert_eq!((exit.scale.unwrap().1.duration, exit.fade.unwrap().duration, exit.duration), (1.5, 1.5, 1.5));
+}
+
+#[test]
+fn testASideTakesItsTimeAndCurveFirstAndThenThoseOfItsView() {
+    let own = Curve::named("easeOut", 0.25, 0.);
+    let timing = |text: &str, own, animation| {
+        let (seconds, curve) = Side::read(text, |v| v.parse().ok()).timing(own, animation);
+        assert_eq!((curve.duration, curve.delay), (seconds, 0.));
+        (seconds, curve.kind)
+    };
+    let preset = |name| Curve::named(name, 0., 0.).kind;
+    let bezier = CurveKind::Bezier([0.5, 0., 0.25, 1.]);
+    assert_eq!(timing("fade", Some(own), 0.25), (0.25, preset("easeOut")));
+    assert_eq!(timing("fade", Some(Curve::new(bezier, 1., 0.)), 0.25), (0.25, bezier));
+    assert_eq!(timing("fade", Some(Curve::spring(0.3, 0.2, 0.)), 0.25), (0.25, preset("easeInOut")));
+    assert_eq!(timing("fade", None, 0.), (0.2, preset("easeInOut")));
+    assert_eq!(timing("fade/0.4", Some(own), 0.25), (0.4, preset("easeInOut")));
+    assert_eq!(timing("softGrow/0.4", Some(own), 0.25).0, 0.4);
+    for name in ["linear", "easeIn", "easeOut", "easeInOut"] {
+        assert_eq!(timing(&format!("fade/0.4/{name}"), Some(own), 0.25), (0.4, preset(name)));
+        assert_eq!(timing(&format!("fade//{name}"), Some(own), 0.25), (0.25, preset(name)));
+    }
+    assert_eq!(timing("fade/0.4/easeOutCirc", Some(own), 0.25).1, CurveKind::Bezier([0., 0.55, 0.45, 1.]));
+    assert_eq!(timing("fade/0.4/spring", Some(own), 0.25).1, preset("easeInOut"));
+    assert_eq!(timing("fade//spring", Some(own), 0.25).1, preset("easeOut"));
+    for name in ["softGrow", "softGrowHold", "softShrink", "nativeSoftGrow", "nativeSoftShrink"] {
+        assert_eq!(timing(name, Some(own), 0.25), (0.3, preset("easeOut")), "{name}");
+    }
+    for name in ["grow", "shrink", "springGrow", "fade", ""] {
+        assert_eq!(timing(name, Some(own), 0.25).0, 0.25, "{name}");
+    }
+}

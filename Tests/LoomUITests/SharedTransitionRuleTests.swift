@@ -107,60 +107,55 @@ final class SharedTransitionRuleTests: LoomUITestCase {
         }
     }
 
-    private func check(_ animation: CAAnimation?, _ motion: LoomEntranceTrack.Motion, side: LoomTiming, _ name: String, line: UInt = #line) throws {
+    private func check(_ animation: CAAnimation?, _ curve: LoomCurve, _ name: String, line: UInt = #line) throws {
         let animation = try XCTUnwrap(animation, name, line: line)
-        switch motion {
-        case let .curve(curve):
-            XCTAssertEqual(animation.duration, curve.duration, name, line: line)
-            XCTAssertEqual(animation.timingFunction, LoomCurve.timingFunction(LoomSideMotion.timing(ofView: curve)), name, line: line)
-        case let .spring(spring, seconds):
+        if case let .spring(mass, stiffness, damping, _) = curve.kind {
             let played = try XCTUnwrap(animation as? CASpringAnimation, name, line: line)
-            XCTAssertEqual([played.mass, played.stiffness, played.damping], [spring.mass, spring.stiffness, spring.damping], name, line: line)
-            XCTAssertEqual(played.duration / Double(played.speed), try XCTUnwrap(seconds), accuracy: 1e-6, name, line: line)
-        case let .timed(seconds, easing):
+            XCTAssertEqual([played.mass, played.stiffness, played.damping], [mass, stiffness, damping], name, line: line)
+            XCTAssertEqual(played.duration / Double(played.speed), curve.duration, accuracy: 1e-6, name, line: line)
+        } else if case let .timing(timing) = curve.kind {
             XCTAssertFalse(animation is CASpringAnimation, name, line: line)
-            XCTAssertEqual(animation.duration, seconds, name, line: line)
-            XCTAssertEqual(animation.timingFunction, easing == .out ? CAMediaTimingFunction(name: .easeOut) : LoomCurve.timingFunction(side), name, line: line)
+            XCTAssertEqual(animation.duration, curve.duration, name, line: line)
+            XCTAssertEqual(animation.timingFunction, LoomCurve.timingFunction(.named(timing)), name, line: line)
         }
     }
 
     private func point(_ value: Any?) -> CGPoint? { (value as? NSValue)?.pointValue }
 
-    private typealias Motion = LoomEntranceTrack.Motion
-    private typealias Shift = (offset: CGPoint, motion: Motion)
-    private static let own = LoomCurve(kind: .timing("easeIn"), duration: 0.7, delay: 0)
+    private typealias Shift = (offset: CGPoint, curve: LoomCurve)
+    private static let own = timed(0.7, "easeIn"), soft = LoomCurve(kind: .spring(mass: 3, stiffness: 1000, damping: 500, springDuration: 0.5), duration: 0.4, delay: 0)
+    private static func timed(_ seconds: Double, _ name: String) -> LoomCurve { LoomCurve(kind: .timing(name), duration: seconds, delay: 0) }
 
-    private static let sides: [(name: String, enters: [Shift], fadeIn: Motion?, leaves: Shift, fadeOut: Motion?)] = [
-        ("slideRight", [(CGPoint(x: 40, y: 0), .timed(0.7, .side))], nil, (CGPoint(x: 40, y: 0), .timed(0.7, .side)), nil),
-        ("slideLeftFade@30", [(CGPoint(x: -30, y: 0), .timed(0.7, .side))], .timed(0.7, .side), (CGPoint(x: -30, y: 0), .timed(0.7, .side)), .timed(0.7, .side)),
-        ("slideTop/0.4/spring", [(CGPoint(x: 0, y: -30), .spring(.soft, seconds: 0.4))], nil, (CGPoint(x: 0, y: -30), .spring(.soft, seconds: 0.4)), nil),
-        ("slideBottomFade/0.4/spring", [(CGPoint(x: 0, y: 30), .spring(.soft, seconds: 0.4))], .timed(0.4, .out), (CGPoint(x: 0, y: 30), .spring(.soft, seconds: 0.4)), .timed(0.4, .out)),
-        ("slideRightFade/0.3/easeIn+x5+y-7", [(CGPoint(x: 40, y: 0), .timed(0.3, .side)), (CGPoint(x: 5, y: -7), .timed(0.3, .side))], .timed(0.3, .side), (CGPoint(x: 40, y: 0), .timed(0.3, .side)), .timed(0.3, .side)),
-        ("fade+y6", [(CGPoint(x: 0, y: 6), .curve(own))], .curve(own), (CGPoint(x: 0, y: 6), .timed(0.7, .side)), .timed(0.7, .side)),
-        ("fade/0.4+y6", [(CGPoint(x: 0, y: 6), .timed(0.4, .side))], .timed(0.4, .side), (CGPoint(x: 0, y: 6), .timed(0.4, .side)), .timed(0.4, .side)),
-        ("fade/0.4/spring+x-9", [(CGPoint(x: -9, y: 0), .spring(.soft, seconds: 0.4))], .spring(.soft, seconds: 0.4), (CGPoint(x: -9, y: 0), .timed(0.4, .side)), .spring(.soft, seconds: 0.4)),
-        ("slideLeft@0", [(CGPoint(x: 0, y: 0), .timed(0.7, .side))], nil, (CGPoint(x: 0, y: 0), .timed(0.7, .side)), nil)
+    private static let sides: [(name: String, enters: [Shift], fadeIn: LoomCurve?, leaves: Shift, fadeOut: LoomCurve?)] = [
+        ("slideRight", [(CGPoint(x: 40, y: 0), own)], nil, (CGPoint(x: 40, y: 0), own), nil),
+        ("slideLeftFade@30", [(CGPoint(x: -30, y: 0), own)], own, (CGPoint(x: -30, y: 0), own), own),
+        ("slideTop/0.4/spring", [(CGPoint(x: 0, y: -30), soft)], nil, (CGPoint(x: 0, y: -30), soft), nil),
+        ("slideBottomFade/0.4/spring", [(CGPoint(x: 0, y: 30), soft)], timed(0.4, "easeOut"), (CGPoint(x: 0, y: 30), soft), timed(0.4, "easeOut")),
+        ("slideRightFade/0.3/easeIn+x5+y-7", [(CGPoint(x: 40, y: 0), timed(0.3, "easeIn")), (CGPoint(x: 5, y: -7), timed(0.3, "easeIn"))], timed(0.3, "easeIn"), (CGPoint(x: 40, y: 0), timed(0.3, "easeIn")), timed(0.3, "easeIn")),
+        ("fade+y6", [(CGPoint(x: 0, y: 6), own)], own, (CGPoint(x: 0, y: 6), own), own),
+        ("fade/0.4+y6", [(CGPoint(x: 0, y: 6), timed(0.4, "easeInOut"))], timed(0.4, "easeInOut"), (CGPoint(x: 0, y: 6), timed(0.4, "easeInOut")), timed(0.4, "easeInOut")),
+        ("fade/0.4/spring+x-9", [(CGPoint(x: -9, y: 0), soft)], soft, (CGPoint(x: -9, y: 0), timed(0.4, "easeInOut")), soft),
+        ("slideLeft@0", [(CGPoint(x: 0, y: 0), own)], nil, (CGPoint(x: 0, y: 0), own), nil)
     ]
 
     func testASideEntersByItsSharedSlideOffsetAndFade() throws {
         for (name, shifts, fadeIn, _, _) in Self.sides {
             let view = try box(".transition(\"\(name)\").animation(duration: 0.7, curve: \"easeIn\")")
             show(view, true)
-            let layer = try layer(view), side = LoomTransition(name).enter, motion = LoomSideMotion(side, animation: 0.7, curve: Self.own)
-            let slides = name.hasPrefix("slide")
+            let layer = try layer(view), slides = name.hasPrefix("slide")
             for (key, shift) in zip(slides ? ["appear", "appearOffset"] : ["appearOffset"], shifts) {
                 let move = try XCTUnwrap(layer.animation(forKey: key) as? CABasicAnimation, "\(name) \(key)")
                 XCTAssertEqual(move.keyPath, "position", name)
                 XCTAssertTrue(move.isAdditive, name)
                 XCTAssertEqual(point(move.fromValue), shift.offset, name)
                 XCTAssertEqual(point(move.toValue), .zero, name)
-                try check(move, shift.motion, side: motion.timing, "\(name) \(key)")
+                try check(move, shift.curve, "\(name) \(key)")
             }
             XCTAssertEqual(layer.animation(forKey: "appearOffset") != nil, name.contains("+"), name)
             XCTAssertEqual(layer.animation(forKey: "appearOpacity") != nil, slides && fadeIn != nil, name)
             if let fadeIn {
                 XCTAssertEqual(try start(layer, slides ? "appearOpacity" : "appear"), 0, name)
-                try check(layer.animation(forKey: slides ? "appearOpacity" : "appear"), fadeIn, side: motion.timing, name)
+                try check(layer.animation(forKey: slides ? "appearOpacity" : "appear"), fadeIn, name)
             }
         }
     }
@@ -169,7 +164,7 @@ final class SharedTransitionRuleTests: LoomUITestCase {
         for (name, _, _, shift, fadeOut) in Self.sides {
             let view = try box(".transition(\"|\(name)\").animation(duration: 0.7, curve: \"easeIn\")")
             show(view, true)
-            let layer = try layer(view), side = LoomTransition(name).enter, motion = LoomSideMotion(side, animation: 0.7, curve: Self.own)
+            let layer = try layer(view)
             layer.removeAllAnimations()
             CATransaction.flush()
             show(view, false)
@@ -182,13 +177,13 @@ final class SharedTransitionRuleTests: LoomUITestCase {
                 XCTAssertEqual(move.fillMode, .forwards, name)
                 XCTAssertEqual(point(move.fromValue), .zero, name)
                 XCTAssertEqual(point(move.toValue), shift.offset, name)
-                try check(move, shift.motion, side: motion.timing, name)
+                try check(move, shift.curve, name)
             }
             XCTAssertEqual(layer.opacity, fadeOut == nil ? 1 : 0, name)
             XCTAssertEqual((layer.animation(forKey: "retire") as? CABasicAnimation)?.keyPath, fadeOut == nil ? "position" : "opacity", name)
             if let fadeOut {
                 XCTAssertEqual(try start(layer), 1, name)
-                try check(layer.animation(forKey: "retire"), fadeOut, side: motion.timing, name)
+                try check(layer.animation(forKey: "retire"), fadeOut, name)
             }
         }
     }

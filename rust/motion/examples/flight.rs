@@ -7,39 +7,6 @@ fn parts(r: Rect) -> [f64; 4] {
 }
 fn compare(d: [f64; 21]) -> Vec<f64> {
     let i = d[1] as usize;
-    if d[0] == 7. {
-        use loom_motion::directional_slide::{DirectionalSlide, SlidePace};
-        use loom_motion::{Size, Timing};
-        let names = [
-            "slideRight",
-            "slideLeft",
-            "slideTop",
-            "slideBottom",
-            "slideRightFade",
-            "slideLeftFade",
-            "slideTopFade",
-            "slideBottomFade",
-            "slideFade",
-            "slideBottomFadeFade",
-        ];
-        let Some(slide) = DirectionalSlide::named(names[i % names.len()]) else {
-            return vec![];
-        };
-        let size = Size { width: d[2], height: d[3] };
-        let flipped = i & 16 == 0;
-        let offset = slide.offset((i & 32 != 0).then_some(d[4]), size, flipped);
-        let plan = slide.motion(None, size, flipped, 0.2, Timing::named("easeInOut"), i & 64 != 0);
-        return vec![
-            offset.x,
-            offset.y,
-            plan.offset.x,
-            plan.offset.y,
-            plan.duration,
-            (plan.pace == SlidePace::GentleSpring) as u8 as f64,
-            plan.fade.map_or(-1., |_| plan.duration),
-            (plan.fade == Some(Timing::named("easeOut"))) as u8 as f64,
-        ];
-    }
     if d[0] == 6. {
         let a = Rect::new(d[2], d[3], d[4], d[5]);
         let b = Rect::new(d[6], d[7], d[8], d[9]);

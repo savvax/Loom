@@ -1524,7 +1524,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
                 let slot = raisedParent == nil && (mediaFollowsScroll || hostedViewsFollowScroll) ? rustPage?.inputLayer(e) : nil
                 projectIntoScene(projected, frame: slot == nil ? frame : frame.offsetBy(dx: -rect.minX, dy: -rect.minY), in: slot ?? container?.content)
             }
-            let motion = runtime.hasTransitions && e.kind == .media && (container == nil || control.followsAncestorOpacity) ? LoomNativeMotion.owner(e) : nil
+            let motion = runtime.hasTransitions && e.kind == .media && (container == nil || control.followsAncestorOpacity) ? e.style.hostedMotion : nil
             let moveMotion = container == nil && !holdsStill ? motion : nil
             if let motion, motion.exit != nil {
                 nativeExits[id] = motion
@@ -1541,13 +1541,13 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
                 let move = LoomHostedMove.next(moved: control.view.frame != frame, created: created,
                                                takesCurve: e.kind == .media && container == nil && (nativeMovesFollowCurve || control is LoomNativeMotionControl),
                                                holdsStill: renderer.tracking || holdsStill, animation: animation, flushCurve: renderer.flushCurve,
-                                               transitionCurve: moveMotion?.curve, transitionDuration: moveMotion?.duration)
+                                               transitionCurve: moveMotion?.move, transitionDuration: moveMotion?.glide?.duration)
                 if let pause = move.followPause { suppressFollow(id, for: pause) }
                 switch move {
                 case .stay: break
                 case .place: control.view.frame = frame
                 case let .follow(curve): LoomNativeMotion.move(control, to: frame, curve: curve)
-                case .transition: moveMotion?.move(control.view, to: frame)
+                case .transition: LoomNativeMotion.move(control.view, to: frame, curve: moveMotion?.glide)
                 case let .ease(duration):
                     NSAnimationContext.runAnimationGroup { ctx in
                         ctx.duration = duration

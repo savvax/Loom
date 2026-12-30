@@ -145,15 +145,17 @@ final class TransitionSideCurveTests: XCTestCase {
     }
 
     func testTheSharedSpringsPlayAsCoreAnimationDoes() throws {
-        let cases: [(exit: String, scale: Double, motion: LoomEntranceTrack.Motion)] = [
-            ("springShrink@0.5/0.4", 0.5, .spring(.stiff, seconds: 0.4)), ("softShrink/0.4", 0.1, .spring(.soft, seconds: 0.4)), ("shrink/0.4/linear", 0.2, .timed(0.4, .side))
+        let cases: [(exit: String, scale: Double, curve: LoomCurve)] = [
+            ("springShrink@0.5/0.4", 0.5, LoomCurve(kind: .spring(mass: 5, stiffness: 900, damping: 88, springDuration: 0.8560375970676438), duration: 0.4, delay: 0)),
+            ("softShrink/0.4", 0.1, LoomCurve(kind: .spring(mass: 3, stiffness: 1000, damping: 500, springDuration: 0.5), duration: 0.4, delay: 0)),
+            ("shrink/0.4/linear", 0.2, LoomCurve(kind: .timing("linear"), duration: 0.4, delay: 0))
         ]
-        for (exit, scale, motion) in cases {
+        for (exit, scale, curve) in cases {
             let a = try retire(make("fade|\(exit)"), "retireScale")
-            XCTAssertEqual(a.duration / Double(a.speed), motion.curve(side: .named("linear")).duration, accuracy: 1e-6, exit)
+            XCTAssertEqual(a.duration / Double(a.speed), curve.duration, accuracy: 1e-6, exit)
             XCTAssertEqual(a.toValue as? Double ?? 0, scale, accuracy: 1e-9, exit)
             XCTAssertFalse(a.isRemovedOnCompletion, exit)
-            guard let spring = a as? CASpringAnimation, case let .spring(mass, stiffness, damping, length) = motion.curve(side: .named("linear")).kind else { continue }
+            guard let spring = a as? CASpringAnimation, case let .spring(mass, stiffness, damping, length) = curve.kind else { continue }
             XCTAssertEqual([spring.mass, spring.stiffness, spring.damping], [mass, stiffness, damping], exit)
             XCTAssertEqual(spring.duration, length, accuracy: 1e-6, exit)
         }

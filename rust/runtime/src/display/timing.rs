@@ -133,7 +133,7 @@ pub fn input_curve(input: crate::session::Input<'_>) -> (f64, Option<Curve>) {
     curve(Values { constants: &constants, arena: &arena }, value)
 }
 
-pub(crate) fn curve(values: Values<'_>, value: Value) -> (f64, Option<Curve>) {
+pub fn curve(values: Values<'_>, value: Value) -> (f64, Option<Curve>) {
     let whole = |curve: Curve| (curve.duration, Some(curve));
     match value {
         Value::List(_) => timing(values, value).map_or((0.0, None), |t| whole(timed(t, 0.25, 0.0))),

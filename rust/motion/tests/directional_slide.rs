@@ -1,7 +1,7 @@
 #![forbid(unsafe_code)]
 #![allow(non_snake_case)]
-use loom_motion::directional_slide::{DirectionalSlide, SlideMotion, SlidePace};
-use loom_motion::{Point, Size, Timing};
+use loom_motion::directional_slide::DirectionalSlide;
+use loom_motion::{Point, Size};
 
 const SIZE: Size = Size { width: 80., height: 30. };
 
@@ -15,24 +15,6 @@ fn testASlideCoversItsOwnSideOrTheGivenDistance() {
     assert!(DirectionalSlide::named("slideTopFade").unwrap().fades);
     assert!(DirectionalSlide::named("slideFade").is_none());
     assert!(DirectionalSlide::named("Fade").is_none());
-}
-
-#[test]
-fn testASlideFadesOnlyWhenItsNameSaysSo() {
-    let motion =
-        |name, timing, spring| DirectionalSlide::named(name).unwrap().motion(None, SIZE, true, 0.4, timing, spring);
-    let ease_in = Timing::named("easeIn");
-    let plain = motion("slideRight", ease_in, false);
-    assert_eq!(
-        plain,
-        SlideMotion { offset: Point { x: 80., y: 0. }, duration: 0.4, pace: SlidePace::Timed(ease_in), fade: None }
-    );
-    let sprung = motion("slideRightFade", ease_in, true);
-    assert_eq!(sprung.pace, SlidePace::GentleSpring);
-    assert_eq!((sprung.duration, sprung.fade), (0.4, Some(Timing::named("easeOut"))));
-    assert!(motion("slideTop", ease_in, false).fade.is_none());
-    let exit = motion("slideTopFade", Timing::LINEAR, false);
-    assert_eq!((exit.duration, exit.fade), (0.4, Some(Timing::LINEAR)));
 }
 
 #[test]

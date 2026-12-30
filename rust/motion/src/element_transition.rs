@@ -1,5 +1,5 @@
 use crate::number::{max, min};
-use crate::{Curve, CurveKind, Point, Preset, Rect, Timing, directional_slide::DirectionalSlide};
+use crate::{Curve, CurveKind, Point, Preset, Rect, Size, Timing, directional_slide::DirectionalSlide};
 
 fn over(elapsed: f64, curve: Curve) -> bool {
     elapsed >= curve.delay + curve.duration
@@ -118,21 +118,66 @@ fn timed(t: Timing, seconds: f64) -> Curve {
     )
 }
 
-impl Context {
-    fn timing(self, side: Side<'_>) -> (f64, Curve) {
-        let duration = side.duration.unwrap_or(match side.name {
+impl Side<'_> {
+    pub fn timing(self, own: Option<Curve>, animation: f64) -> (f64, Curve) {
+        let duration = self.duration.unwrap_or(match self.name {
             "softGrow" | "softGrowHold" | "softShrink" | "nativeSoftGrow" | "nativeSoftShrink" => 0.3,
-            _ if self.animation > 0. => self.animation,
+            _ if animation > 0. => animation,
             _ => 0.2,
         });
-        let own = if side.duration.is_none() { self.own.map(|c| c.kind) } else { None };
-        let timing = side.timing.unwrap_or(match own {
+        let own = if self.duration.is_none() { own.map(|c| c.kind) } else { None };
+        let timing = self.timing.unwrap_or(match own {
             Some(CurveKind::Preset(p)) => Timing::Preset(p),
             Some(CurveKind::Bezier(v)) => Timing::Bezier(v),
             _ => Timing::Preset(Preset::EaseInOut),
         });
         (duration, timed(timing, duration))
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Travel {
+    Points(Point),
+    OwnSizes(Point),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct HostedSide {
+    pub slide: Option<(Travel, Curve)>,
+    pub scale: Option<(f64, Curve)>,
+    pub grows_from_pivot: bool,
+    pub fade: Option<Curve>,
+    pub duration: f64,
+}
+
+pub fn hosted(side: Side<'_>, own: Option<Curve>, animation: f64, enters: bool, longest: f64) -> Option<HostedSide> {
+    let bounded = |seconds| min(longest, max(0., seconds));
+    let (seconds, mut paced) = side.timing(own, animation);
+    let seconds = bounded(seconds);
+    paced.duration = seconds;
+    let short = Curve::named("easeOut", bounded(0.2), 0.);
+    let slide = DirectionalSlide::named(side.name);
+    let sprung = |curve: fn(f64) -> Curve| curve(max(0.001, seconds));
+    let (scale, fade) = match (side.name, enters) {
+        _ if slide.is_some_and(|slide| !slide.fades) => (None, None),
+        _ if slide.is_some() && side.spring => (None, Some(Curve::named("easeOut", seconds, 0.))),
+        ("nativeSoftGrow", true) | ("nativeSoftShrink", false) => (Some((0.1, sprung(soft))), Some(short)),
+        ("grow", true) | ("shrink", false) => (Some((0.2, paced)), Some(paced)),
+        ("springGrow", true) | ("springShrink", false) => (Some((0.2, sprung(stiff))), Some(paced)),
+        _ if slide.is_some() || !enters || matches!(side.name, "fade" | "opacity") => (None, Some(paced)),
+        _ => return None,
+    };
+    Some(HostedSide {
+        slide: slide.map(|slide| {
+            let offset = slide.offset(side.scale, Size { width: 1., height: 1. }, true);
+            let travel = if side.scale.is_some() { Travel::Points(offset) } else { Travel::OwnSizes(offset) };
+            (travel, if side.spring { sprung(soft) } else { paced })
+        }),
+        scale: scale.map(|(factor, curve)| (min(100., max(0., side.scale.unwrap_or(factor))), curve)),
+        grows_from_pivot: side.name == "springGrow" && enters,
+        fade,
+        duration: max(seconds, fade.map_or(0., |curve| curve.duration)),
+    })
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -291,7 +336,7 @@ impl Moving {
         if s.name == "none" {
             return m;
         }
-        let (d, side) = c.timing(s);
+        let (d, side) = s.timing(c.own, c.animation);
         let out = |t| Curve::named("easeOut", t, 0.);
         let plain = |t| Curve::named("linear", t, 0.);
         let offset_curve = if s.spring { soft(max(0.001, d)) } else { side };
@@ -358,7 +403,7 @@ impl Moving {
             return false;
         }
         let p = self.pose(time);
-        let (d, side) = c.timing(s);
+        let (d, side) = s.timing(c.own, c.animation);
         let paced = if s.spring { soft(max(0.001, d)) } else { side };
         let out = |t| Curve::named("easeOut", t, 0.);
         let slide = DirectionalSlide::named(s.name);

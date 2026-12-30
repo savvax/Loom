@@ -4,7 +4,7 @@ import Foundation
 import LoomCoreAnimation
 
 public enum LoomTiming: Hashable, Sendable {
-    fileprivate static let names = ["", "linear", "easeIn", "easeOut", "easeInOut", "default"]
+    static let names = ["", "linear", "easeIn", "easeOut", "easeInOut", "default"]
     case named(String)
     case bezier(Double, Double, Double, Double)
 
@@ -258,7 +258,6 @@ public struct LoomSpringCurve: Hashable {
         raw = loom_host_settling_spring(mass, stiffness, damping, duration)
     }
 
-    static func settling(mass: Double, stiffness: Double, damping: Double) -> Double { loom_host_spring_duration(mass, stiffness, damping) }
     public func remaining(at time: Double) -> Double { loom_host_spring_remaining(raw, time) }
 }
 

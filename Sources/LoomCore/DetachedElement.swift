@@ -331,6 +331,7 @@ extension LoomRustReader {
                 continue
             }
             guard let key = PropKey(rawValue: UInt16(code)), inspecting || kind == .searchField || kind == .textField || !Element.isBoxKey(key) || (keepsRounding && key == .cornerRadius) || (kind == .media && (key == .mask || key == .scaleX || key == .scaleY)) || (kind == .radialProgress && key == .background) else {
+                if code == LoomNativeMotion.property { guard let motion = hostedMotion() else { return nil }; style.hostedMotion = StyleBox(motion); continue }
                 guard skipValue() else { return nil }; continue
             }
             guard let v = key == .spans && kept != nil ? spans(kept!) : value() else { return nil }

@@ -24,7 +24,6 @@ LoomHostTiming loom_host_timing(const char *_Nonnull name, size_t count);
 double loom_timing_value(double a, double b, double c, double d, double progress);
 LoomHostSpring loom_host_spring(double omega, double damping);
 LoomHostSpring loom_host_settling_spring(double mass, double stiffness, double damping, double duration);
-double loom_host_spring_duration(double mass, double stiffness, double damping);
 double loom_host_spring_remaining(LoomHostSpring spring, double time);
 LoomParsedCurve loom_curve_name(const char *_Nonnull name, size_t length, bool timing);
 LoomParsedCurve loom_curve_value(const uint8_t *_Nonnull data, size_t length);

@@ -1288,7 +1288,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     }
 
     private func nativeMotion(of element: Element, _ control: LoomNativeControl) -> LoomNativeMotion? {
-        control is LoomHostFramedControl || isScrolled(element) ? nil : LoomNativeMotion.owner(element, longest: LoomLimits.of(trust).duration)
+        control is LoomHostFramedControl || isScrolled(element) ? nil : element.style.hostedMotion
     }
 
     private func moveSlot(_ control: LoomNativeControl, of element: Element, to frame: CGRect, created: Bool) {
@@ -1296,12 +1296,12 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         let curve = isStill ? nil : surface.session.moveCurve?.bounded(LoomLimits.of(trust).duration)
         let motion = isStill || !runtime.hasTransitions ? nil : nativeMotion(of: element, control)
         let move = LoomHostedMove.next(moved: true, created: created, takesCurve: control is LoomNativeMotionControl && !isScrolled(element), holdsStill: isStill,
-                                       animation: curve?.duration ?? 0, flushCurve: curve, transitionCurve: motion?.curve, transitionDuration: motion?.duration)
+                                       animation: curve?.duration ?? 0, flushCurve: curve, transitionCurve: motion?.move, transitionDuration: motion?.glide?.duration)
         control.view.glide(move.followPause != nil) {
             switch move {
             case .stay, .place: control.mountHost.frame = frame
             case let .follow(curve): LoomNativeMotion.move(control, to: frame, curve: curve)
-            case let .transition(duration): LoomNativeMotion.move(control.view, to: frame, curve: motion.map { .timed($0.timing, duration: duration, delay: 0) })
+            case .transition: LoomNativeMotion.move(control.view, to: frame, curve: motion?.glide)
             case let .ease(duration): LoomNativeMotion.move(control.view, to: frame, curve: LoomCurve(kind: .timing("easeOut"), duration: duration, delay: 0))
             }
             if control.view.travel != nil { clipSlot(element) }

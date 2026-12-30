@@ -1,178 +1,110 @@
 import Foundation
 import LoomGeometry
 
-package struct LoomSlide: Equatable {
-    package let direction: CGPoint
-    package let fade: Bool
-
-    package init?(_ name: Substring) {
-        var base = name
-        var fade = false
-        if base.hasSuffix("Fade") {
-            base = base.dropLast(4)
-            fade = true
-        }
-        switch base {
-        case "slideRight": direction = CGPoint(x: 1, y: 0)
-        case "slideLeft": direction = CGPoint(x: -1, y: 0)
-        case "slideBottom": direction = CGPoint(x: 0, y: 1)
-        case "slideTop": direction = CGPoint(x: 0, y: -1)
-        default: return nil
-        }
-        self.fade = fade
-    }
-
-    package func offset(distance: CGFloat?, size: CGSize, flipped: Bool) -> CGPoint {
-        let along = direction.x != 0 ? size.width : size.height
-        let length = min(100_000, max(0, distance ?? along))
-        return CGPoint(x: direction.x * length, y: direction.y * length * (flipped ? 1 : -1))
-    }
-}
-
-public struct LoomHostedMotion: Equatable {
-    package enum Pace: Equatable {
-        case timing(LoomTiming), gentleSpring, bouncySpring
-
-        package func curve(over duration: Double) -> LoomCurve {
-            switch self {
-            case let .timing(timing): return .timed(timing, duration: duration, delay: 0)
-            case .gentleSpring: return LoomEntranceTrack.Motion.spring(.soft, seconds: max(0.001, duration)).curve(side: .named("linear"))
-            case .bouncySpring: return LoomEntranceTrack.Motion.spring(.stiff, seconds: max(0.001, duration)).curve(side: .named("linear"))
-            }
-        }
-    }
-
-    package struct Slide: Equatable {
-        package let offset: CGPoint
-        package let pace: Pace
-    }
-
-    public struct Scale: Equatable {
-        public let factor: CGFloat
-        package let pace: Pace
-        package let aroundPivot: Bool
-    }
-
-    public struct Fade: Equatable {
-        public let duration: Double
-        public let timing: LoomTiming
-    }
-
-    package let duration: Double
-    package let slide: Slide?
-    public let scale: Scale?
-    public let fade: Fade?
-
-    package static let softFade = Fade(duration: 0.2, timing: .named("easeOut"))
-
-    package init?(entering side: LoomTransition.Side, of owner: Element, size: CGSize, flipped: Bool) {
-        guard LoomSlide(side.name) != nil || ["nativeSoftGrow", "grow", "springGrow", "fade", "opacity"].contains(side.name) else { return nil }
-        self.init(side, of: owner, size: size, flipped: flipped, isEntering: true)
-    }
-
-    public init(leaving side: LoomTransition.Side, of owner: Element, size: CGSize, flipped: Bool) {
-        self.init(side, of: owner, size: size, flipped: flipped, isEntering: false)
-    }
-
-    private init(_ side: LoomTransition.Side, of owner: Element, size: CGSize, flipped: Bool, isEntering: Bool) {
-        let motion = LoomSideMotion(side, animation: owner.style.animation, curve: owner.style.animationCurve)
-        duration = motion.duration
-        if let slide = LoomSlide(side.name) {
-            (self.slide, fade) = Self.sliding(slide, side, motion, size: size, flipped: flipped)
-            scale = nil
-            return
-        }
-        slide = nil
-        switch side.name {
-        case isEntering ? "nativeSoftGrow" : "nativeSoftShrink":
-            scale = Scale(factor: side.scale ?? 0.1, pace: .gentleSpring, aroundPivot: false)
-            fade = Self.softFade
-            return
-        case isEntering ? "grow" : "shrink": scale = Scale(factor: side.scale ?? 0.2, pace: .timing(motion.timing), aroundPivot: false)
-        case isEntering ? "springGrow" : "springShrink": scale = Scale(factor: side.scale ?? 0.2, pace: .bouncySpring, aroundPivot: isEntering)
-        default: scale = nil
-        }
-        fade = Fade(duration: motion.duration, timing: motion.timing)
-    }
-
-    private static func sliding(_ slide: LoomSlide, _ side: LoomTransition.Side, _ motion: LoomSideMotion, size: CGSize, flipped: Bool) -> (Slide, Fade?) {
-        let springs = side.curve == .spring
-        let step = Slide(offset: slide.offset(distance: side.scale, size: size, flipped: flipped), pace: springs ? .gentleSpring : .timing(motion.timing))
-        return (step, slide.fade ? Fade(duration: motion.duration, timing: springs ? .named("easeOut") : motion.timing) : nil)
-    }
-
-    package static func center(of size: CGSize, anchor: CGPoint, pivot: CGPoint? = nil) -> CGPoint {
-        let pivot = pivot ?? CGPoint(x: size.width * 0.5, y: size.height * 0.5)
-        return CGPoint(x: pivot.x - size.width * anchor.x, y: pivot.y - size.height * anchor.y)
-    }
-
-    package static func owner(of element: Element) -> Element? {
-        var current: Element? = element
-        while let candidate = current {
-            if candidate.style.transition.contains("|") { return candidate }
-            current = candidate.parent
-        }
-        return nil
-    }
-
-    package static func moveCurve(of owner: Element) -> LoomCurve? {
-        let duration = owner.style.animation
-        guard duration > 0 else { return nil }
-        return owner.style.animationCurve ?? LoomCurve(kind: .timing("easeInOut"), duration: duration, delay: 0)
-    }
-}
-
-package struct LoomNativeMotion {
+package struct LoomNativeMotion: StylePart {
+    static let defaults = LoomNativeMotion()
     package static let appearKey = "loom.appear", appearOpacityKey = "loom.appearOpacity"
     package static let retireKey = "loom.retire", retireScaleKey = "loom.retireScale", retireSlideKey = "loom.retireSlide"
     package static let exitKeys = [retireKey, retireScaleKey, retireSlideKey]
+    static let property = UInt64(0x3fff)
 
-    package let enter: LoomTransition.Side
-    package let exit: LoomTransition.Side?
-    package let owner: Element
-    private let longest: Double
+    package struct Side: Hashable {
+        package fileprivate(set) var slide: LoomCurve?, scale: LoomCurve?, fade: LoomCurve?
+        package fileprivate(set) var factor = 0.0, duration = 0.0, growsFromPivot = false
+        fileprivate var x = 0.0, y = 0.0, ownSizes = false
 
-    private init(_ owner: Element, longest: Double) {
-        (self.owner, self.longest) = (owner, longest)
-        let transition = LoomTransition(owner.style.transition)
-        enter = transition.enter
-        exit = transition.exit
+        package func offset(in size: CGSize, flipped: Bool) -> CGPoint {
+            CGPoint(x: ownSizes ? x * size.width : x, y: (ownSizes ? y * size.height : y) * (flipped ? 1 : -1))
+        }
     }
 
-    package static func owner(_ e: Element, longest: Double = .infinity) -> LoomNativeMotion? { LoomHostedMotion.owner(of: e).map { LoomNativeMotion($0, longest: longest) } }
-
-    package func bounded(_ duration: Double) -> Double { min(longest, max(0, duration)) }
-
-    package var duration: Double { bounded(LoomSideMotion.duration(owner.style.animation)) }
-
-    package var timing: LoomTiming { LoomSideMotion.timing(ofView: owner.style.animationCurve) }
-
-    package var curve: LoomCurve? { LoomHostedMotion.moveCurve(of: owner)?.bounded(longest) }
+    package fileprivate(set) var enter: Side?, exit: Side?, move: LoomCurve?
+    fileprivate var plainGlide: LoomCurve?
+    package var glide: LoomCurve? { plainGlide ?? move }
 
     package static func scaledTransform(_ factor: CGFloat, size: CGSize, anchor: CGPoint, pivot: CGPoint? = nil) -> LoomTransform3D {
-        let c = LoomHostedMotion.center(of: size, anchor: anchor, pivot: pivot), scale = min(100, max(0, factor))
-        return LoomTransform3D.identity.translatedBy(x: c.x, y: c.y, z: 0).scaledBy(x: scale, y: scale, z: 1).translatedBy(x: -c.x, y: -c.y, z: 0)
-    }
-
-    package func entering(size: CGSize, flipped: Bool) -> (slide: (CGPoint, LoomCurve)?, scale: (LoomHostedMotion.Scale, LoomCurve)?, fade: LoomCurve?)? {
-        guard let motion = LoomHostedMotion(entering: enter, of: owner, size: size, flipped: flipped) else { return nil }
-        let duration = bounded(motion.duration)
-        return (motion.slide.map { ($0.offset, $0.pace.curve(over: duration)) },
-                motion.scale.map { ($0, $0.pace.curve(over: duration)) },
-                motion.fade.map { .timed($0.timing, duration: bounded($0.duration), delay: 0) })
-    }
-
-    package func leaving(size: CGSize, flipped: Bool) -> (total: Double, slide: (CGPoint, LoomCurve)?, fade: LoomCurve?, scale: (CGFloat, LoomCurve)?)? {
-        guard let exit else { return nil }
-        let motion = LoomHostedMotion(leaving: exit, of: owner, size: size, flipped: flipped)
-        let duration = bounded(motion.duration), fading = bounded(motion.fade?.duration ?? 0)
-        return (max(duration, fading),
-                motion.slide.map { ($0.offset, $0.pace.curve(over: duration)) },
-                motion.fade.map { .timed($0.timing, duration: fading, delay: 0) },
-                motion.scale.map { ($0.factor, $0.pace.curve(over: duration)) })
+        let pivot = pivot ?? CGPoint(x: size.width * 0.5, y: size.height * 0.5)
+        let x = pivot.x - size.width * anchor.x, y = pivot.y - size.height * anchor.y
+        return LoomTransform3D.identity.translatedBy(x: x, y: y, z: 0).scaledBy(x: factor, y: factor, z: 1).translatedBy(x: -x, y: -y, z: 0)
     }
 }
 
 extension LoomCurve {
     package func bounded(_ longest: Double) -> LoomCurve { LoomCurve(kind: kind, duration: min(longest, duration), delay: min(longest, delay)) }
+}
+
+extension LoomRustReader {
+    mutating func hostedMotion() -> LoomNativeMotion? {
+        fields(LoomNativeMotion()) { motion, name, reader in
+            switch name {
+            case "enter": return reader.side(&motion.enter)
+            case "exit": return reader.side(&motion.exit)
+            case "move": return reader.curve(&motion.move)
+            case "glide": return reader.curve(&motion.plainGlide)
+            default: return false
+            }
+        }
+    }
+
+    private mutating func side(_ result: inout LoomNativeMotion.Side?) -> Bool {
+        result = fields(LoomNativeMotion.Side()) { side, name, reader in
+            switch name {
+            case "slide": return reader.curve(&side.slide)
+            case "scale": return reader.curve(&side.scale)
+            case "fade": return reader.curve(&side.fade)
+            case "x": return reader.number(&side.x)
+            case "y": return reader.number(&side.y)
+            case "factor": return reader.number(&side.factor)
+            case "duration": return reader.number(&side.duration)
+            case "ownSizes": return reader.flag(&side.ownSizes)
+            case "growsFromPivot": return reader.flag(&side.growsFromPivot)
+            default: return false
+            }
+        }
+        return result != nil
+    }
+
+    private mutating func curve(_ result: inout LoomCurve?) -> Bool {
+        guard let curve = fields((timing: "", points: [Double](), duration: 0.0, delay: 0.0), { curve, name, reader in
+            switch name {
+            case "timing":
+                curve.timing = reader.byte() == 5 ? reader.utf8() ?? "" : ""
+                return !curve.timing.isEmpty
+            case "points":
+                curve.points = (reader.value()?.asList ?? []).compactMap(\.asDouble)
+                return curve.points.count == 4
+            case "duration": return reader.number(&curve.duration)
+            case "delay": return reader.number(&curve.delay)
+            default: return false
+            }
+        }) else { return false }
+        let p = curve.points
+        let kind: LoomCurve.Kind
+        switch (curve.timing, p.count) {
+        case ("spring", 4): kind = .spring(mass: p[0], stiffness: p[1], damping: p[2], springDuration: p[3])
+        case ("bezier", 4): kind = .bezier(p[0], p[1], p[2], p[3])
+        case (let name, 0) where LoomTiming.names.dropFirst().contains(name): kind = .timing(name)
+        default: return false
+        }
+        result = LoomCurve(kind: kind, duration: curve.duration, delay: curve.delay)
+        return true
+    }
+
+    private mutating func number(_ result: inout Double) -> Bool {
+        guard byte() == 4, let number = double() else { return false }
+        result = number
+        return true
+    }
+
+    private mutating func flag(_ result: inout Bool) -> Bool {
+        result = byte() == 2
+        return result
+    }
+
+    private mutating func fields<T>(_ start: T, _ read: (inout T, String, inout LoomRustReader) -> Bool) -> T? {
+        guard byte() == 7, let count = count() else { return nil }
+        var result = start
+        for _ in 0 ..< count { guard let name = utf8(), read(&result, name, &self) else { return nil } }
+        return result
+    }
 }

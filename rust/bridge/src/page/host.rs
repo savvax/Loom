@@ -1,11 +1,14 @@
 use super::frame::Writer;
+use loom_motion::{Curve, element_transition::{HostedSide, Side, Travel, hosted, sides}};
 use loom_runtime::{
     controls::step_slider::StepSlider,
+    display::curve,
+    number::parse_double,
     hashing::WordHasher,
     layout::tree::Kind,
     model::Value,
     page::Snapshot,
-    session::Session,
+    session::{EvaluatedProperty, Session},
     values::Values,
 };
 use std::{
@@ -60,6 +63,9 @@ const VALUE_KEY: u16 = 30;
 const ITEMS_KEY: u16 = 39;
 pub(super) const KEYFRAMES_KEY: u16 = 72;
 const POSITION_KEY: u16 = 193;
+const ANIMATION_KEY: u16 = 43;
+const TRANSITION_KEY: u16 = 51;
+const HOSTED_MOTION_KEY: u16 = 0x3fff;
 const OWN_TEXT: [u16; 5] = [TEXT_KEY, 37, 67, 125, 244];
 
 pub(super) fn is_inherited(key: u16) -> bool {
@@ -597,11 +603,11 @@ pub(crate) fn append_element(page: &Session<'_>, instance: u32, bytes: &mut Vec<
 
 /// The record from which a host builds the element itself.
 pub(super) fn append_target(page: &Session<'_>, instance: u32, bytes: &mut Vec<u8>) -> Option<()> {
-    append_slot(page, instance, None, bytes)
+    append_rows(page, instance, None, None, false, Rows::Target(None), bytes)
 }
 
-pub(super) fn append_slot(page: &Session<'_>, instance: u32, restriction: Option<Value>, bytes: &mut Vec<u8>) -> Option<()> {
-    append_rows(page, instance, None, restriction.map(|role| (69, role)), false, Rows::Target, bytes)
+pub(super) fn append_slot(page: &Session<'_>, instance: u32, restriction: Option<Value>, longest: Option<f64>, bytes: &mut Vec<u8>) -> Option<()> {
+    append_rows(page, instance, None, restriction.map(|role| (69, role)), false, Rows::Target(longest), bytes)
 }
 
 pub(super) fn append_press(page: &Session<'_>, instance: u32, bytes: &mut Vec<u8>) -> Option<()> {
@@ -764,7 +770,8 @@ fn drawn_on_parent(key: u16) -> bool {
 pub(crate) fn element_into(page: &Snapshot<'_, '_>, instance: u32, bytes: &mut Vec<u8>) -> Option<()> {
     let moved = content_override(page, instance);
     bytes.clear();
-    append_rows(page.session, instance, None, moved, turned(page, instance), Rows::Target, bytes)
+    let longest = (page.session.instances().get(instance as usize)?.kind == Kind::Media as u8).then_some(f64::INFINITY);
+    append_rows(page.session, instance, None, moved, turned(page, instance), Rows::Target(longest), bytes)
 }
 
 pub(crate) fn metal_shader(page: &Session<'_>, spec: Value, arguments: &[[f32; 4]]) -> Option<Vec<u8>> {
@@ -783,8 +790,77 @@ pub(crate) fn counter_text(page: &Snapshot<'_, '_>, instance: u32, text: &str, p
     Some(bytes)
 }
 
+struct HostedMotion {
+    enter: Option<HostedSide>,
+    exit: Option<HostedSide>,
+    moves: Option<Curve>,
+    glides: Option<Curve>,
+}
+
+impl HostedMotion {
+    fn of(values: Values<'_>, props: &[EvaluatedProperty], longest: f64) -> Option<Self> {
+        let last = |key| props.iter().rev().find(|p| p.key == key && p.action.is_none()).map(|p| p.value);
+        let Value::String(text) = last(TRANSITION_KEY)? else { return None };
+        let text = values.string(text).ok().filter(|text| text.contains('|'))?;
+        let (animation, own) = last(ANIMATION_KEY).map_or((0., None), |value| curve(values, value));
+        let side = |text, enters| hosted(Side::read(text, parse_double), own, animation, enters, longest);
+        let bounded = |c: Curve| Curve::new(c.kind, c.duration.min(longest), c.delay.min(longest));
+        let (enter, exit) = sides(text);
+        let moves = (animation > 0.).then(|| bounded(own.unwrap_or(Curve::named("easeInOut", animation, 0.))));
+        let glides = bounded(Side::read("", parse_double).timing(own, animation).1);
+        Some(Self {
+            enter: side(enter, true),
+            exit: exit.and_then(|exit| side(exit, false)),
+            moves,
+            glides: Some(glides).filter(|_| moves != Some(glides)),
+        })
+    }
+
+    fn write(&self, w: &mut Writer) -> Option<()> {
+        let sides = [("enter", self.enter), ("exit", self.exit)];
+        w.0.reserve(512);
+        let curves = [("move", self.moves), ("glide", self.glides)];
+        w.fields(sides.iter().filter(|s| s.1.is_some()).count() + curves.iter().filter(|c| c.1.is_some()).count())?;
+        for (name, side) in sides {
+            let Some(side) = side else { continue };
+            let curves = [("slide", side.slide.map(|s| s.1)), ("scale", side.scale.map(|s| s.1)), ("fade", side.fade)];
+            let (offset, own_sizes) = match side.slide {
+                Some((Travel::Points(offset), _)) => (offset, false),
+                Some((Travel::OwnSizes(offset), _)) => (offset, true),
+                None => Default::default(),
+            };
+            let numbers = [("x", offset.x), ("y", offset.y), ("factor", side.scale.map_or(0., |s| s.0)), ("duration", side.duration)];
+            let flags = [("ownSizes", own_sizes), ("growsFromPivot", side.grows_from_pivot)];
+            w.string(name)?;
+            w.fields(
+                curves.iter().filter(|c| c.1.is_some()).count()
+                    + numbers.iter().filter(|n| n.1 != 0.).count()
+                    + flags.iter().filter(|f| f.1).count(),
+            )?;
+            for (name, curve) in curves {
+                if let Some(curve) = curve {
+                    w.curve(name, curve)?;
+                }
+            }
+            for (name, n) in numbers.into_iter().filter(|n| n.1 != 0.) {
+                w.number(name, n)?;
+            }
+            for (name, _) in flags.into_iter().filter(|f| f.1) {
+                w.string(name)?;
+                w.byte(2)?;
+            }
+        }
+        for (name, curve) in curves {
+            if let Some(curve) = curve {
+                w.curve(name, curve)?;
+            }
+        }
+        Some(())
+    }
+}
+
 /// `Target` is an element with the actions and slots that a host connects to it.
-enum Rows { Element, Target, Press, Counter, Inspection }
+enum Rows { Element, Target(Option<f64>), Press, Counter, Inspection }
 
 pub(super) fn append_inspected(page: &Session<'_>, instance: u32, bytes: &mut Vec<u8>) -> Option<()> {
     append_rows(page, instance, None, None, false, Rows::Inspection, bytes)
@@ -849,7 +925,7 @@ fn append_rows(
                         w.value(page.values(), p.value, 0)?;
                     }
                 }
-                if matches!(rows, Rows::Target | Rows::Inspection) {
+                if matches!(rows, Rows::Target(_) | Rows::Inspection) {
                     for p in slice {
                         // Keys of properties end far below these two bits.
                         let (bit, wire) = match (p.action, p.binding) {
@@ -861,6 +937,13 @@ fn append_rows(
                         w.put(&(p.key | bit).to_le_bytes())?;
                         w.value(page.values(), Value::Int(wire.into()), 0)?;
                     }
+                }
+                if let Rows::Target(Some(longest)) = rows
+                    && let Some(motion) = HostedMotion::of(page.values(), slice, longest)
+                {
+                    count = count.checked_add(1)?;
+                    w.put(&HOSTED_MOTION_KEY.to_le_bytes())?;
+                    motion.write(&mut w)?;
                 }
                 if page.is_protected(item.identity) {
                     count = count.checked_add(1)?;

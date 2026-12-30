@@ -12,14 +12,17 @@ pub enum Preset {
 
 impl Preset {
     pub fn named(name: &str) -> Option<Self> {
-        Some(match name {
-            "linear" => Self::Linear,
-            "easeIn" => Self::EaseIn,
-            "easeOut" => Self::EaseOut,
-            "easeInOut" => Self::EaseInOut,
-            "default" => Self::Default,
-            _ => return None,
-        })
+        [Self::Linear, Self::EaseIn, Self::EaseOut, Self::EaseInOut, Self::Default].into_iter().find(|p| p.name() == name)
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Linear => "linear",
+            Self::EaseIn => "easeIn",
+            Self::EaseOut => "easeOut",
+            Self::EaseInOut => "easeInOut",
+            Self::Default => "default",
+        }
     }
 
     pub fn control_points(self) -> [f64; 4] {
@@ -239,7 +242,7 @@ impl SpringCurve {
         Self { omega, damping, fall: -damping * omega, turn, lean: damping * omega / turn }
     }
 
-    pub fn duration(mass: f64, stiffness: f64, damping: f64) -> f64 {
+    fn duration(mass: f64, stiffness: f64, damping: f64) -> f64 {
         let ratio = damping / (2.0 * (mass * stiffness).sqrt());
         (1000.0 * (1.0 + ratio / (1.0 - ratio * ratio).sqrt())).ln() * 2.0 * mass / damping
     }

@@ -588,6 +588,7 @@ struct RareMotion: StylePart {
     var keyframes: LoomKeyframes? = nil
     var matchedGeometry: String = ""
     var transition: String = ""
+    var hostedMotion: StyleBox<LoomNativeMotion>? = nil
     var zIndex: Double = 0
     static let defaults = RareMotion()
 }
