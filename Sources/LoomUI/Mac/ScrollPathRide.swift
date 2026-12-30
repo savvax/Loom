@@ -28,7 +28,7 @@ struct LoomScrollPathRide {
 
     init(_ scroll: Element, in view: LoomView) {
         (glide, offset) = (view.glidePath(of: scroll), scroll.scrollPosition)
-        stepped = !view.rustScrollSurface && glide != nil && (scroll.renderObject as? ScrollLayer)?.glideTrack != nil
+        stepped = false
     }
 
     func track(of path: LoomScrollPath) -> LoomScrollPath.Track? {

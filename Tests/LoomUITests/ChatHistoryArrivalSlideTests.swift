@@ -35,7 +35,7 @@ final class ChatHistoryArrivalSlideTests: LoomUITestCase {
 
     private func residualShift(_ layer: ScrollLayer) -> CGFloat {
         var total: CGFloat = 0
-        for key in layer.content.animationKeys() ?? [] where key.hasPrefix(ScrollLayer.residualPrefix) {
+        for key in layer.content.animationKeys() ?? [] where key.hasPrefix("loom.scroll.") {
             guard let a = layer.content.animation(forKey: key) as? CABasicAnimation, let from = (a.fromValue as? NSValue)?.pointValue.y else { continue }
             total += from
         }

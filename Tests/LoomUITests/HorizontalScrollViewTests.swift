@@ -301,9 +301,7 @@ final class HorizontalScrollViewTests: XCTestCase {
         XCTAssertEqual(spring.stiffness, 1000)
         XCTAssertEqual(spring.damping, 500)
         XCTAssertEqual(Double(spring.duration) / Double(spring.speed), LoomRevealMotion.duration, accuracy: 0.0001)
-        XCTAssertEqual(layer.revealFrom, CGPoint(x: 620, y: 0))
         view.scrollWheel(with: wheel(dy: -40), at: onStrip)
-        XCTAssertNil(layer.revealFrom)
         XCTAssertNil(layer.content.animation(forKey: LoomRevealMotion.key))
     }
 

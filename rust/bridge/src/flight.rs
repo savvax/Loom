@@ -1,10 +1,4 @@
 use crate::scroll::ControlRect;
-use loom_runtime::controls::track;
-
-pub fn prune(count: isize) -> bool {
-    count > track::COUNTER_KEY_PRUNE_THRESHOLD as isize
-}
-
 use loom_motion::{Curve, CurveKind, modal};
 
 #[repr(C)]

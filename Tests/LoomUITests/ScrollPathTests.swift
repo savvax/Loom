@@ -25,7 +25,6 @@ final class ScrollPathTests: OneWindowTestCase {
         try fling(view, step: -24)
         let layer = try XCTUnwrap(scroll.renderObject as? ScrollLayer)
         let glide = try XCTUnwrap(view.glidePath(of: scroll))
-        XCTAssertNotNil(layer.glideTrack)
         let moves = try XCTUnwrap(title.animation(forKey: "loom.scrollPath.position") as? CAKeyframeAnimation)
         let scales = try XCTUnwrap(title.animation(forKey: "loom.scrollPath.transform") as? CAKeyframeAnimation)
         let rows = try XCTUnwrap(layer.content.animation(forKey: LoomLayerScrolling.glideKey) as? CAKeyframeAnimation)

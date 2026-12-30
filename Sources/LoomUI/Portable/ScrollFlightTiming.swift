@@ -3,14 +3,8 @@ import Foundation
 import LoomCore
 
 enum LoomScrollFlightTiming {
-    static let glidePinHoldDuration: TimeInterval = 3600
-
     struct CriticalSpring: Equatable {
         let mass: CGFloat, stiffness: CGFloat, damping: CGFloat, initialVelocity: CGFloat
-    }
-
-    struct GlideKeyframes: Equatable {
-        let span: TimeInterval, offsets: [CGFloat], keyTimes: [Double]
     }
 
     static func pinTrack(from: CGFloat, begin: TimeInterval, end: TimeInterval, progress: (TimeInterval) -> Double) -> (times: [TimeInterval], offsets: [CGFloat]) {
@@ -25,20 +19,5 @@ enum LoomScrollFlightTiming {
             return CriticalSpring(mass: 1, stiffness: 0, damping: 0, initialVelocity: 0)
         }
         return CriticalSpring(mass: CGFloat(mass), stiffness: CGFloat(stiffness), damping: CGFloat(damping), initialVelocity: 0)
-    }
-
-    static func glideKeyframes(_ track: LoomGlideTrack, hold: TimeInterval = LoomGlidePlan.hold) -> GlideKeyframes? {
-        var times = track.times + [1], offsets = track.offsets.map { Double($0) }
-        let count = times.count, length = offsets.count
-        let span = loom_glide_project(&times, count, &offsets, length, track.position, hold)
-        return span.isNaN ? nil : GlideKeyframes(span: span, offsets: offsets.map { CGFloat($0) }, keyTimes: times)
-    }
-
-    static func trackingBlendFrom(moved: CGFloat, existing: LoomTrackingBlend?, at start: TimeInterval) -> CGFloat {
-        loom_glide_blend_from(moved, Double(existing?.from ?? 0), existing?.begin ?? 0, existing?.duration ?? 0, start)
-    }
-
-    static func shouldPruneCounterKeys(count: Int) -> Bool {
-        loom_flight_prune(count)
     }
 }

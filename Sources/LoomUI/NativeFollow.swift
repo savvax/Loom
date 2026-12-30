@@ -39,13 +39,6 @@ extension LoomLayer {
     }
 }
 
-extension ScrollLayer {
-    func noteContentMotion() {
-        contentStamp = LoomNativeFollow.stamp()
-        followHub?.note(self)
-    }
-}
-
 extension LoomView {
     static func drawsAppear(_ e: Element) -> Bool {
         guard let layer = e.renderObject as? LoomLayer, layer.animationKeys() != nil else { return false }
@@ -180,7 +173,7 @@ extension LoomView {
                     processed[stop] = union
                     let unionTransforms = union & 1 != 0, unionOpacity = union & 2 != 0, unionMoves = union & 4 != 0
                     let unionPaths = unionTransforms ? (unionOpacity ? LoomNativeFollow.layerPaths : LoomNativeFollow.nativeMotionPaths) : (unionOpacity ? LoomNativeFollow.opacityPaths : LoomNativeFollow.none)
-                    let outer = followedMotion(shared: &shared, from: scroll, until: nil, target: LoomFollowTarget(layer: containerLayer, space: space), own: nil, appearing: nil, ownContent: scroll, paths: unionPaths, transforms: unionTransforms, opacity: unionOpacity, moves: unionMoves)
+                    let outer = followedMotion(shared: &shared, from: scroll, until: nil, target: LoomFollowTarget(layer: containerLayer, space: space), own: nil, appearing: nil, paths: unionPaths, transforms: unionTransforms, opacity: unionOpacity, moves: unionMoves)
                     followedTargets.apply(outer.animations, to: containerLayer, ownsFilters: containerLayer is LoomLayer)
                     if unionOpacity {
                         var previous = container.followedOpacity
@@ -192,10 +185,10 @@ extension LoomView {
             if control.view.layer == nil, motion || opacity { control.view.wantsLayer = true }
             guard let layer = control.view.layer, let space = layer.superlayer ?? superview.layer else { continue }
             let target = LoomFollowTarget(layer: layer, space: space)
-            let followed = followedMotion(shared: &shared, from: e, until: stop, target: target, own: e, appearing: appearing, ownContent: nil, paths: pressed ? LoomNativeFollow.none : paths, transforms: transforms, opacity: opacity, moves: moves)
+            let followed = followedMotion(shared: &shared, from: e, until: stop, target: target, own: e, appearing: appearing, paths: pressed ? LoomNativeFollow.none : paths, transforms: transforms, opacity: opacity, moves: moves)
             var animations = followed.animations
             if ownOnly, let parent = e.parent {
-                let own = followedMotion(shared: &shared, from: e, until: ObjectIdentifier(parent), target: target, own: e, appearing: appearing, ownContent: nil, paths: LoomNativeFollow.nativeMotionPaths, transforms: true, opacity: false, moves: false)
+                let own = followedMotion(shared: &shared, from: e, until: ObjectIdentifier(parent), target: target, own: e, appearing: appearing, paths: LoomNativeFollow.nativeMotionPaths, transforms: true, opacity: false, moves: false)
                 animations.merge(own.animations)
             }
             followedTargets.apply(animations, to: layer, ownsFilters: layer is LoomLayer)
@@ -205,7 +198,7 @@ extension LoomView {
                 var mask = layer.mask
                 for owner in owners {
                     guard let current = mask, current.name == LoomNativeFollow.clipMaskName else { break }
-                    let below = followedMotion(shared: &shared, from: e, until: owner, target: target, own: e, appearing: appearing, ownContent: nil, paths: motionPaths, transforms: transforms, opacity: false, moves: moves).animations
+                    let below = followedMotion(shared: &shared, from: e, until: owner, target: target, own: e, appearing: appearing, paths: motionPaths, transforms: transforms, opacity: false, moves: moves).animations
                     followedTargets.apply(below.excluding(inner).countered(flipped: layer.isGeometryFlipped), to: current, ownsFilters: current is LoomLayer)
                     inner = below
                     mask = current.mask
@@ -238,7 +231,7 @@ extension LoomView {
                 target = LoomFollowTarget(layer: anchor.layer, space: content)
             }
             guard followedTargets.contains(anchor.layer) || touches(parent, dirty) else { continue }
-            let followed = followedMotion(shared: &shared, from: parent, until: stop, target: target, own: nil, appearing: nil, ownContent: nil,
+            let followed = followedMotion(shared: &shared, from: parent, until: stop, target: target, own: nil, appearing: nil,
                                           paths: LoomNativeFollow.transformPaths, transforms: true, opacity: false, moves: true)
             followedTargets.apply(followed.animations, to: anchor.layer, ownsFilters: anchor.layer is LoomLayer)
         }
@@ -248,7 +241,7 @@ extension LoomView {
         (key == "appear" || key == "appearOpacity") && (element === own || element === appearing)
     }
 
-    private func followedMotion(shared: inout [ObjectIdentifier: SharedMove], from start: Element, until stop: ObjectIdentifier?, target: LoomFollowTarget, own: Element?, appearing: Element?, ownContent: Element?, paths: Set<String>, transforms: Bool, opacity: Bool, moves: Bool = false) -> (animations: LoomFollowedAnimations, opacity: Float) {
+    private func followedMotion(shared: inout [ObjectIdentifier: SharedMove], from start: Element, until stop: ObjectIdentifier?, target: LoomFollowTarget, own: Element?, appearing: Element?, paths: Set<String>, transforms: Bool, opacity: Bool, moves: Bool = false) -> (animations: LoomFollowedAnimations, opacity: Float) {
         let readsOpacity = opacity && runtime.hasOpacity
         var levels = LoomFollowedLevels()
         var animatedLayer: ObjectIdentifier?
@@ -263,7 +256,6 @@ extension LoomView {
                 continue
             }
             if !source.followStamps.isEmpty { hasStamps = true }
-            if let scroll = source as? ScrollLayer, scroll.mirror == nil, scroll.contentStamp.serial != 0 { hasStamps = true }
             if levels.add(level, moves: opacity && !source.followStamps.isEmpty && animatesOpacity(source, element, own, appearing)) {
                 animatedLayer = ObjectIdentifier(source)
             }
@@ -314,14 +306,6 @@ extension LoomView {
                     shared[ObjectIdentifier(source)] = SharedMove(space: ObjectIdentifier(target.space), position: source.followStamps["position"]?.serial, bounds: source.followStamps["bounds"]?.serial, key: key, animations: named)
                 }
                 desired.merge(named)
-            }
-            guard transforms, let scroll = source as? ScrollLayer, scroll.mirror == nil, element !== ownContent else { continue }
-            for key in scroll.content.animationKeys() ?? [] where key.hasPrefix(LoomRevealMotion.key) {
-                guard let animation = scroll.content.animation(forKey: key) else { continue }
-                let name = tag ?? String(UInt(bitPattern: ObjectIdentifier(source).hashValue), radix: 36)
-                tag = name
-                let prefix = "\(LoomNativeFollow.keyPrefix)\(name).content.\(key).\(scroll.contentStamp.serial)"
-                desired.merge(LoomNativeFollow.mirrors(of: animation, from: scroll.content, to: target, stamp: scroll.contentStamp, paths: LoomNativeFollow.contentPaths, opacityFactor: levels.still).prefixed(prefix))
             }
         }
         return (desired, levels.rest)

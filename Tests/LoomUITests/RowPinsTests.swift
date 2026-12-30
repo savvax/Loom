@@ -62,31 +62,24 @@ final class RowPinsTests: LoomUITestCase {
         view.scroll(scroll, by: offset - scroll.scrollOffset.y)
     }
 
-    func testTheScrollThumbFliesOnTheSameTrackAsTheRows() throws {
+    func testTheScrollThumbMovesWithTheRowsInEveryFrameOfAGlide() throws {
         let (list, _, scroll) = try pair(Self.fixture("row-pin-held-headers"), rows: 200)
-        let layer = try XCTUnwrap(scroll.renderObject as? ScrollLayer)
         self.scroll(list, scroll, to: 5000)
         try fling(list, step: 24)
-        let rows = try XCTUnwrap(layer.content.animation(forKey: LoomLayerScrolling.glideKey) as? CAKeyframeAnimation)
-        let key = ScrollLayer.indicatorGlidePrefix + "position.y"
-        let thumb = try XCTUnwrap(layer.indicator.animation(forKey: key) as? CAKeyframeAnimation)
-        XCTAssertEqual(rows.keyTimes, thumb.keyTimes)
-        XCTAssertEqual(rows.duration, thumb.duration)
-        XCTAssertEqual(rows.beginTime, thumb.beginTime)
-        let track = try XCTUnwrap(layer.glideTrack)
-        let values = try XCTUnwrap(thumb.values as? [CGFloat])
-        XCTAssertEqual(values.count, track.offsets.count)
-        XCTAssertGreaterThan(Set(values).count, 10)
-        for (offset, y) in zip(track.offsets, values) {
-            XCTAssertEqual(y, layer.knobRect(offset: offset + track.translation, contentSize: scroll.contentSize).midY, accuracy: 0.6)
+        let bar = try XCTUnwrap(list.scrollBar(of: scroll))
+        func glide(_ steps: Int) -> Set<CGFloat> {
+            Set((0..<steps).map { _ in
+                list.layerScrollMotion.tick(1.0 / 120)
+                XCTAssertEqual(bar.indicator.frame, bar.knobRect(offset: scroll.scrollOffset.y, contentSize: scroll.contentSize))
+                return scroll.scrollOffset.y
+            })
         }
+        XCTAssertGreaterThan(glide(20).count, 10)
         list.publish("rows", .list((-100 ..< 200).map { .int($0) }))
         list.updateNow()
-        list.layerScrollMotion.tick(1.0 / 120)
-        let moved = try XCTUnwrap(layer.indicator.animation(forKey: key) as? CAKeyframeAnimation)
-        XCTAssertNotEqual(moved.values as? [CGFloat], values)
+        XCTAssertGreaterThan(glide(20).count, 10)
         list.layerScrollMotion.stopGlide(touching: true)
-        XCTAssertNil(layer.indicator.animation(forKey: key))
+        XCTAssertEqual(glide(2).count, 1)
     }
 
     func testAHeaderWaitsAtItsRowHoldsAtTheLineAndLeavesWithItsRows() throws {

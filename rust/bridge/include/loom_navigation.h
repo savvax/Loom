@@ -23,7 +23,6 @@ uint8_t loom_reveal_pending(bool minimal, bool same, bool matching, bool waiting
 bool loom_reveal_due(bool minimal, bool waiting);
 double loom_reveal_center(double viewport, double top, double bottom, double content, double scale, double row, double height);
 typedef struct { double top, bottom, x, y; bool horizontal, hold, grid; } LoomDragInput;
-bool loom_flight_prune(intptr_t count);
 bool loom_reorder_spring(LoomDragInput drag, bool followed);
 intptr_t loom_reorder_offset(intptr_t index, intptr_t delta, intptr_t low, intptr_t high);
 bool loom_reorder_lift(LoomDragInput drag, double x, double y);

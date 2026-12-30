@@ -5,8 +5,6 @@ import LoomCoreAnimationCA
 
 extension LoomLayerScrolling {
     static let glideKey = LoomRowMotionRuntimePlan.glideKey
-    static let glidePinKey = ScrollLayer.pinPrefix + ScrollLayer.residualPrefix + "glide.pin"
-    static let trackingBlendKey = "loom.tracking.blend"
 }
 
 public struct LoomGlidePath {
@@ -20,10 +18,10 @@ extension LoomRowPins {
 
     func hitTransform(for element: Element) -> LoomPluginTransform? { transform(for: element) }
 
-    static func flightPath(of scroll: Element, page: LoomRustPage? = nil) -> LoomGlidePath? {
-        let layer = page == nil ? scroll.renderObject as? ScrollLayer : nil, key = layer?.activeNavigation?.key ?? "loom.scroll.jump"
-        guard let content = page?.jumpLayer(scroll) ?? layer?.content, let animation = content.animation(forKey: key) else { return nil }
-        let end = layer?.activeNavigation?.end ?? animation.beginTime + animation.duration
+    static func flightPath(of scroll: Element, page: LoomRustPage?) -> LoomGlidePath? {
+        let key = "loom.scroll.jump"
+        guard let content = page?.jumpLayer(scroll), let animation = content.animation(forKey: key) else { return nil }
+        let end = animation.beginTime + animation.duration
         return LoomRowMotion.verticalFlight(on: content, key: key) { from, begin, progress in
             let track = LoomScrollFlightTiming.pinTrack(from: from, begin: begin, end: end, progress: progress)
             return LoomGlidePath(times: track.times, offsets: track.offsets, content: content)
@@ -84,30 +82,20 @@ extension CALayer {
         fade.beginTime = convertTime(CACurrentMediaTime(), from: nil)
         add(fade, forKey: CALayer.listMoveEntrance)
     }
-
-    var hasRowContent: Bool {
-        guard !isHidden, opacity > 0 else { return false }
-        guard self is FlatLayer, contents == nil, (backgroundColor?.alpha ?? 0) == 0 else { return true }
-        return sublayers?.contains { $0.hasRowContent } == true
-    }
 }
 
 extension LoomView {
     var screenRate: Int? { window?.screen?.loomMaximumFramesPerSecond }
     public var displayRate: Int? { screenRate }
 
-    public func isGliding(_ e: Element) -> Bool { rustScrollSurface ? layerScroll?.glide.element === e && layerScroll?.glide.owned == true : (e.renderObject as? ScrollLayer)?.content.animation(forKey: Self.glideAnimationKey) != nil }
+    public func isGliding(_ e: Element) -> Bool { rustScrollSurface && layerScroll?.glide.element === e && layerScroll?.glide.owned == true }
 
     public func animatedScrollOffset(of e: Element) -> CGFloat? {
-        if rustScrollSurface { return rustPage?.jump(e).map { CGFloat($0.value) } }
-        guard let content = (e.renderObject as? ScrollLayer)?.content, content.animationKeys()?.isEmpty == false, let shown = content.presentation() else { return nil }
-        return -shown.position.y
+        rustScrollSurface ? rustPage?.jump(e).map { CGFloat($0.value) } : nil
     }
 
     public func scrollContentLayers(of e: Element) -> [CALayer] {
-        if rustScrollSurface { return rustPage?.jumpLayers(e) ?? [] }
-        guard let s = e.renderObject as? ScrollLayer else { return [] }
-        return [s.content] + (s.mirror.map { [$0] } ?? [])
+        rustScrollSurface ? rustPage?.jumpLayers(e) ?? [] : []
     }
 }
 
@@ -123,19 +111,6 @@ extension CAAnimation {
 }
 
 extension ScrollLayer {
-    var holdsRate: Bool { animation(forKey: LoomLayerScrollMotion.rateHoldKey) != nil }
-
-    func holdRate(for span: TimeInterval, screenRate: Int) -> Bool {
-        guard let rate = CAAnimation.fastFrames(screenRate: screenRate) else { return false }
-        let a = LoomRowMotion.positionAnimation(from: .zero, to: .zero)
-        (a.isAdditive, a.duration) = (true, span)
-        a.request(rate)
-        add(a, forKey: LoomLayerScrollMotion.rateHoldKey)
-        return true
-    }
-
-    func releaseRate() { if holdsRate { removeAnimation(forKey: LoomLayerScrollMotion.rateHoldKey) } }
-
     static func flight(_ displacement: CGFloat, _ begin: Double, _ duration: Double, _ timing: LoomTiming?, _ screenRate: Int) -> CABasicAnimation {
         let a: CABasicAnimation
         if let timing {
@@ -151,125 +126,6 @@ extension ScrollLayer {
         (a.isAdditive, a.beginTime, a.duration) = (true, begin, duration)
         a.request(CAAnimation.fastFrames(screenRate: screenRate))
         return a
-    }
-
-    func issueGlide(_ track: LoomGlideTrack, screenRate: Int) {
-        guard let first = track.times.first, let keyframes = LoomScrollFlightTiming.glideKeyframes(track) else { return }
-        let a = CAKeyframeAnimation("position", values: keyframes.offsets.map { NSValue(point: CGPoint(x: 0, y: $0)) }, times: keyframes.keyTimes.map { NSNumber(value: $0) }, seconds: keyframes.span, mode: .discrete)
-        (a.beginTime, a.isAdditive, a.fillMode, a.isRemovedOnCompletion) = (first, true, .both, false)
-        a.request(CAAnimation.fastFrames(screenRate: screenRate))
-        dropTrackingBlend()
-        let key = LoomLayerScrolling.glideKey
-        content.add(a, forKey: key); mirror?.add(a, forKey: key)
-        if !counterKeys.contains(key) {
-            if LoomScrollFlightTiming.shouldPruneCounterKeys(count: counterKeys.count) { counterKeys = counterKeys.filter { content.animation(forKey: $0) != nil } }
-            counterKeys.insert(key)
-        }
-        glidePins = (content.sublayers ?? []).filter { $0.zPosition == 1 }
-        for sub in glidePins { ScrollLayer.counter(a, key: key, on: sub) }
-        if !glidePins.isEmpty { pinnedCounterLayers = true }
-        glideTrack = track
-        glideChanged?()
-    }
-
-    func holdGlidePins(model: CGFloat) {
-        guard !glidePins.isEmpty else { return }
-        let hold = -model - content.position.y
-        let b = CABasicAnimation("position", from: NSValue(point: CGPoint(x: 0, y: hold)), to: NSValue(point: CGPoint(x: 0, y: hold)), seconds: LoomScrollFlightTiming.glidePinHoldDuration)
-        (b.beginTime, b.isAdditive, b.fillMode, b.isRemovedOnCompletion) = (0, true, .both, false)
-        pinnedCounterLayers = true
-        for sub in glidePins where sub.superlayer === content && sub.zPosition == 1 { sub.add(b, forKey: LoomLayerScrolling.glidePinKey) }
-    }
-
-    func blendTracking(by moved: CGFloat, from begin: CFTimeInterval, duration: CFTimeInterval) {
-        let start = content.convertTime(begin, from: nil)
-        let from = LoomScrollFlightTiming.trackingBlendFrom(moved: moved, existing: trackingBlend, at: start)
-        let a = CABasicAnimation("position", from: NSValue(point: CGPoint(x: 0, y: from)), to: NSValue(point: .zero), seconds: duration)
-        (a.isAdditive, a.beginTime, a.fillMode) = (true, start, .backwards)
-        let key = LoomLayerScrolling.trackingBlendKey
-        content.add(a, forKey: key); mirror?.add(a, forKey: key)
-        for sub in content.sublayers ?? [] where sub.zPosition == 1 {
-            ScrollLayer.counter(a, key: key, on: sub)
-            pinnedCounterLayers = true
-        }
-        if !horizontal, showsIndicator, indicator.opacity > 0, appliedContentSize.height > bounds.height + 1, let thumb = a.copy() as? CABasicAnimation {
-            let end = appliedContentSize.height - bounds.height
-            let travel = knobRect(offset: end, contentSize: appliedContentSize, rounded: false).minY - knobRect(offset: 0, contentSize: appliedContentSize, rounded: false).minY
-            thumb.fromValue = NSValue(point: CGPoint(x: 0, y: -from * travel / end))
-            indicator.add(thumb, forKey: key)
-        }
-        LoomGlideTrace.log("blend moved=\(LoomGlideTrace.f(moved)) from=\(LoomGlideTrace.f(from)) begin=\(String(format: "%.4f", start - LoomTraceClock.origin)) duration=\(String(format: "%.4f", duration)) now=\(String(format: "%.4f", LoomHostClock.now - LoomTraceClock.origin))")
-        trackingBlend = LoomTrackingBlend(from: from, begin: start, duration: duration)
-        glideChanged?()
-    }
-
-    func syncIndicatorGlide() {
-        guard let track = glideTrack, let first = track.times.first, let keyframes = LoomScrollFlightTiming.glideKeyframes(track),
-              !horizontal, showsIndicator, indicator.opacity > 0, appliedContentSize.height > bounds.height + 1 else {
-            return dropIndicatorGlide()
-        }
-        let insets = trackInsets, key = [first, keyframes.span, track.offsets.last ?? 0, track.translation, appliedContentSize.height, bounds.height, insets.top, insets.bottom].map { CGFloat($0) }
-        guard indicatorGlide != key else { return }
-        indicatorGlide = key
-        let knobs = track.offsets.map { knobRect(offset: $0 + track.translation, contentSize: appliedContentSize, rounded: false) }
-        for (path, values) in [("position.y", knobs.map(\.midY)), ("bounds.size.height", knobs.map(\.height))] {
-            let a = CAKeyframeAnimation(path, values: values, times: keyframes.keyTimes.map { NSNumber(value: $0) }, seconds: keyframes.span, mode: .discrete)
-            (a.beginTime, a.fillMode, a.isRemovedOnCompletion) = (first, .both, false)
-            indicator.add(a, forKey: ScrollLayer.indicatorGlidePrefix + path)
-        }
-    }
-
-    func dropIndicatorGlide() {
-        guard indicatorGlide != nil else { return }
-        indicatorGlide = nil
-        for path in ["position.y", "bounds.size.height"] { indicator.removeAnimation(forKey: ScrollLayer.indicatorGlidePrefix + path) }
-    }
-
-    static let indicatorGlidePrefix = "loom.indicator.glide."
-
-    func dropTrackingBlend() {
-        guard trackingBlend != nil else { return }
-        trackingBlend = nil
-        let key = LoomLayerScrolling.trackingBlendKey
-        content.removeAnimation(forKey: key)
-        indicator.removeAnimation(forKey: key)
-        mirror?.removeAnimation(forKey: key)
-        for sub in content.sublayers ?? [] where sub.zPosition == 1 { sub.removeAnimation(forKey: ScrollLayer.pinPrefix + key) }
-    }
-
-    func dropGlide() {
-        guard glideTrack != nil else { return }
-        (glideTrack, glidePins) = (nil, [])
-        clearGlideReach()
-        let key = LoomLayerScrolling.glideKey
-        content.removeAnimation(forKey: key); mirror?.removeAnimation(forKey: key)
-        counterKeys.remove(key)
-        for sub in content.sublayers ?? [] where sub.zPosition == 1 {
-            sub.removeAnimation(forKey: ScrollLayer.pinPrefix + key)
-            sub.removeAnimation(forKey: LoomLayerScrolling.glidePinKey)
-        }
-        clearGlideLead()
-        dropIndicatorGlide()
-        glideChanged?()
-    }
-}
-
-extension ScrollLayer {
-    func cancelReveal() {
-        guard revealFrom != nil else { return }
-        revealFrom = nil
-        minimalRevealActive = false
-        pendingRevealFlash?.removeFromSuperlayer()
-        pendingRevealFlash = nil
-        for key in content.animationKeys() ?? [] where key.hasPrefix(LoomRevealMotion.key) {
-            content.removeAnimation(forKey: key)
-            mirror?.removeAnimation(forKey: key)
-            followHub?.note(self)
-        }
-        for sub in content.sublayers ?? [] where sub.zPosition == 1 {
-            for key in sub.animationKeys() ?? [] where key.hasPrefix(ScrollLayer.pinPrefix + LoomRevealMotion.key) { sub.removeAnimation(forKey: key) }
-        }
-        lastOffset = CGPoint(x: -1, y: -1)
     }
 }
 
@@ -317,10 +173,7 @@ final class LoomRustScrollBars {
     }
 
     func leave() {
-        for bar in bars {
-            bar.holder.removeFromSuperlayer()
-            if bar.layer.indicator.opacity > 0 { (bar.element?.renderObject as? ScrollLayer)?.flashIndicator() }
-        }
+        for bar in bars { bar.holder.removeFromSuperlayer() }
         bars = []
     }
 

@@ -44,7 +44,7 @@ final class AnimatedScrollUpdateTests: LoomUITestCase {
                 turnMainQueue()
             }
             XCTAssertLessThan(count, 10, "one change during the scroll to \(target)")
-            XCTAssertNotNil(layer.activeNavigation)
+            XCTAssertNotNil(view.scrollFlight(of: scroll))
             XCTAssertEqual(scroll.scrollOffset.y, CGFloat(target), accuracy: 0.5)
             XCTAssertEqual(text(view, "label"), "tick \(jump + 1) section \(target / 1000) told \(target / 1000)")
         }
@@ -71,7 +71,7 @@ final class AnimatedScrollUpdateTests: LoomUITestCase {
                 XCTAssertLessThan(count, 10, "jump \(jump), change \(change)")
             }
             layer.content.timeOffset = start + 2
-            XCTAssertNil(layer.activeNavigation)
+            XCTAssertNil(animated.scrollFlight(of: flying))
             instant.scroll(still, toOffset: target, animated: false)
             instant.runtime.set("tick", .int(jump * 10 + moments.count - 1))
             turnMainQueue()

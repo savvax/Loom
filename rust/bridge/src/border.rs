@@ -9097,12 +9097,6 @@ control_calls! {
     fn loom_stretch_reaches(track:scroll::ScrollEdges,y:f64) -> bool = false, loom_runtime::controls::stretch::reaches(track.into(),y);
     fn loom_stretch_held(track:scroll::ScrollEdges,y:f64) -> f64 = y, loom_runtime::controls::stretch::held(track.into(),y);
     fn loom_glide_frame(target:f64,now:f64,period:f64) -> f64 = now, scroll::frame(target,now,period);
-    fn loom_glide_blends(owned:bool,divisor:isize,period:f64,tracking:bool,over:f64) -> bool = false, !owned && divisor > 1 && period > 0. && !tracking && over == 0.;
-    fn loom_glide_matches(moved:f64,requested:f64,present:bool) -> bool = false, moved.abs() > 0.5 && (!present || (moved-requested).abs()<0.5);
-    fn loom_glide_blend_start(target:f64,period:f64,divisor:isize,now:f64) -> f64 = now, (target-period/divisor as f64).max(now);
-    fn loom_glide_refresh(now:f64,interval:f64,fraction:f64,until:f64) -> bool = false, now+interval*fraction/2. >= until;
-    fn loom_glide_reach(travel:f64,speed:f64,interval:f64,remaining:f64,forward:bool) -> f64 = 0., scroll::reach(travel,speed,interval,remaining,forward);
-    fn loom_glide_rebase(old:f64,new:f64,rest:f64,next:f64,moved:f64,lazy:bool) -> scroll::Rebase = scroll::Rebase::NONE, scroll::rebase(old,new,rest,next,moved,lazy);
     fn loom_glide_new(time:f64,anchor:f64,velocity:f64,edges:ScrollEdges,scale:f64,phase:f64,period:f64) -> GlideResult = GlideResult::MISSING, scroll::glide(time,anchor,velocity,edges,scale,phase,period);
     fn loom_glide_translate(id:u64,delta:f64,limit:f64) -> GlideResult = GlideResult::MISSING, scroll::translate(id,delta,limit);
     fn loom_glide_offset(id:u64,time:f64) -> f64 = 0., crate::with::<GlidePlan,_>(id,|p|p.offset(time)).unwrap_or_default();
@@ -10472,7 +10466,6 @@ const _: () = assert!(size_of::<DustWord>() == 8 * size_of::<u64>());
 numbers!(ControlRect DustWord crate::dust::Strip);
 
 control_calls! {
-    fn loom_flight_prune(count:isize) -> bool = false, flight::prune(count);
     fn loom_reorder_offset(index:isize,delta:isize,low:isize,high:isize) -> isize = -1, nav::reorder_offset(index,delta,low,high);
     fn loom_reorder_spring(drag:DragInput,followed:bool) -> bool = false, drag.springs(followed);
 }
@@ -10558,16 +10551,6 @@ control_calls! {
     fn loom_wheel_sync(dirty:bool,rendered:bool) -> u8 = 0, if dirty { 1 + u8::from(rendered) } else { 0 };
 }
 
-#[unsafe(no_mangle)]
-extern "C" fn loom_glide_index(times:*const f64,count:usize,offsets:usize,time:f64)->isize{
-    guard(-1,|| lend(times,count.min(offsets),|values| {
-        values.and_then(|v|loom_runtime::controls::track::GlideTrack::sample_index(v,time)).map_or(-1,|i|i as isize)
-    }))
-}
-
-control_calls! {
-    fn loom_glide_value(sample:f64,translation:f64,position:f64,lead:f64) -> f64 = 0., scroll::glide_value(sample,translation,position,lead);
-}
 control_calls! {
     fn loom_scroll_start(plan:JumpPlan,far:bool) -> f64 = 0., loom_motion::NavigationPlan::from(plan).start(far);
     fn loom_scroll_far(plan:JumpPlan,presented:f64,settled:f64,viewport:f64) -> bool = false, loom_motion::NavigationPlan::from(plan).is_far_after_settling(presented,settled,viewport);
@@ -10656,7 +10639,6 @@ control_calls! {
     fn loom_scroll_destination(to:f64,shown:f64,current:f64,limit:f64,bottom:bool,aim:f64,explicit:bool) -> f64 = to, scroll::destination(to,shown,current,limit,bottom,aim,explicit);
     fn loom_scroll_decision(target:f64,old:f64,animated:bool,duration:f64) -> scroll::ScrollDecision = scroll::ScrollDecision::default(), scroll::decision(target,old,animated,duration);
     fn loom_scroll_install(d:f64,r:f64) -> bool = false, d!=0. && r>0.;
-    fn loom_scroll_visible(y:f64,residual:f64) -> f64 = y, y+residual;
     fn loom_scroll_rate(rate:isize,present:bool) -> isize = 60, if present {rate} else {60};
     fn loom_scroll_area(scroll:bool,pager:bool,limit:f64) -> bool = false, scroll && !pager && limit>0.;
     fn loom_scroll_elastic(value:f64,limit:f64) -> f64 = 0., value-loom_motion::clamped(value,limit);
@@ -10727,23 +10709,10 @@ control_calls! {
     };
 }
 
-#[unsafe(no_mangle)]
-extern "C" fn loom_glide_project(times:*mut f64,count:usize,offsets:*mut f64,length:usize,position:f64,hold:f64)->f64 {
-    guard(f64::NAN,||{
-        if count<2 || count>1_000_001 || length>1_000_000 || overlaps(times,count,offsets,length) {return f64::NAN;}
-        lend_written(times,count,|times|{
-            lend_written(offsets,length,|offsets|{
-                times.zip(offsets).and_then(|(times,offsets)|loom_runtime::controls::track::GlideTrack::project(times,offsets,position,hold)).unwrap_or(f64::NAN)
-            })
-        })
-    })
-}
-
 control_calls! {
     fn loom_pin_steps(span:f64) -> usize = 1, loom_runtime::controls::track::pin_steps(span);
     fn loom_pin_time(begin:f64,span:f64,i:usize,count:usize) -> f64 = begin, begin+span*i as f64/count as f64;
     fn loom_pin_offset(from:f64,progress:f64) -> f64 = 0., -from*(1.-progress);
-    fn loom_glide_blend_from(moved:f64,from:f64,begin:f64,duration:f64,start:f64) -> f64 = moved, moved+scroll::blend(from,begin,duration,start);
     fn loom_trail_match(t:f64,old:f64,y:f64,position:f64,base:f64) -> bool = false, !((t-old).abs()>0.000001 || (y+base-position).abs()>0.001);
     fn loom_trail_span(last:f64,first:f64) -> f64 = 0., (last-first).max(1./240.);
     fn loom_trail_step(base:f64,previous:f64) -> f64 = 0., previous-base;
@@ -10884,7 +10853,6 @@ extern "C" fn loom_follow_samples(times:*const f64,offsets:*const f64,count:usiz
 
 control_calls! {
     fn loom_course_time(id:u64,from:f64,v:f64,top:f64,bottom:f64,height:f64,now:f64) -> f64 = f64::INFINITY, scroll::course(id,from,v,top,bottom,height,now);
-    fn loom_course_interval(value:f64) -> f64 = 0.25, if value.is_finite(){value.max(1./60.)}else{0.25};
     fn loom_follow_fraction(time:f64,start:f64,span:f64) -> f64 = 0., (time-start)/span;
 }
 
@@ -10987,12 +10955,10 @@ control_calls! {
 }
 
 control_calls! {
-    fn loom_glide_drift(owned:bool,same:bool,setting:bool,base:f64,current:f64,previous:f64,delta:f64,explicit:bool,limit:f64,last_limit:f64) -> scroll::Drift = scroll::Drift::default(), scroll::drift(owned,same,setting,base,current,previous,delta,explicit,limit,last_limit);
+    fn loom_glide_drift(owned:bool,same:bool,setting:bool,current:f64,previous:f64,delta:f64,explicit:bool,limit:f64,last_limit:f64) -> scroll::Drift = scroll::Drift::default(), scroll::drift(owned,same,setting,current,previous,delta,explicit,limit,last_limit);
     fn loom_glide_caught(current:f64,previous:f64,track:f64,tracked:bool,limit:f64) -> scroll::GlideTick = scroll::GlideTick::new(current,false,current,limit,false), scroll::sample_glide(current,previous,track,tracked,limit);
     fn loom_glide_recover(value:f64,limit:f64,touching:bool) -> f64 = f64::NAN, scroll::settle_after_stop(value,limit,touching);
-    fn loom_glide_launch(rendered:bool,horizontal:bool,live:bool,vertical:bool) -> bool = false, rendered && !horizontal && (live || vertical);
     fn loom_glide_runs(finish:f64,now:f64) -> bool = false, finish>now;
-    fn loom_glide_attached(rendered:bool,live:bool,layer:bool,issued:bool,track:bool) -> u8 = 0, if !rendered || (!live && !layer){0}else if issued && !track{1}else{2};
 }
 
 control_calls! {

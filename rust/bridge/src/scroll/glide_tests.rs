@@ -115,15 +115,3 @@ fn a_bridge_glide_with_broken_numbers_ends() {
     free(keys.id);
     free(endless.plan.id);
 }
-
-#[test]
-fn a_rebase_answers_for_a_steady_and_for_a_bouncing_glide() {
-    let answers = |old, new, rest, next, moved, lazy| {
-        let r = rebase(old, new, rest, next, moved, lazy);
-        [r.steady, r.bouncing]
-    };
-    assert_eq!(answers(f64::NAN, f64::NAN, 100., 101., 1., false), [0, 0]);
-    assert_eq!(answers(2.0, 1.5, 100., 100., 0., true), [2, 1]);
-    assert_eq!(answers(1.5, 2.0, 100., 100., 0., true), [3, 1]);
-    assert_eq!(answers(f64::NAN, f64::NAN, 100., 100.5, 0.5, false), [4, 0]);
-}

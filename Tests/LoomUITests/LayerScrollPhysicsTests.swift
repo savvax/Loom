@@ -169,7 +169,7 @@ final class LayerScrollPhysicsTests: VisibleWindowTestCase {
     }
 
     private func shown(_ track: (times: [CFTimeInterval], offsets: [CGFloat]), at t: CFTimeInterval) -> CGFloat {
-        LoomGlideTrack(times: track.times, offsets: track.offsets, position: 0).offset(at: t)
+        track.offsets[track.times.lastIndex { $0 <= t } ?? 0]
     }
 
     func testEveryDisplayFrameShowsThePositionAppKitComputesForIt() {
@@ -226,26 +226,6 @@ final class LayerScrollPhysicsTests: VisibleWindowTestCase {
             XCTAssertEqual(shown(track, at: t), plan.offset(at: t), "frame \(k)")
         }
         XCTAssertEqual(shown(track, at: plan.finish + 1), 1600)
-    }
-
-    func testTheKeyframesHoldEachFramesPointUntilTheNextFrame() throws {
-        let (view, _, scroll, layer) = try make()
-        view.scroll(scroll, toOffset: 2000, animated: false)
-        try flick(view, speed: 3000)
-        let motion = view.layerScrollMotion
-        let plan = try XCTUnwrap(motion.glide.plan)
-        let track = try XCTUnwrap(layer.glideTrack)
-        let animation = try XCTUnwrap(layer.content.animation(forKey: LoomLayerScrolling.glideKey) as? CAKeyframeAnimation)
-        XCTAssertEqual(animation.calculationMode, .discrete)
-        XCTAssertEqual(animation.keyTimes?.count, (animation.values?.count ?? 0) + 1)
-        XCTAssertEqual(animation.keyTimes?.last, 1)
-        XCTAssertLessThanOrEqual(animation.values?.count ?? 0, Int((plan.finish - plan.anchorTime) * 120) + 2)
-        var k = 0.0
-        while plan.anchorTime + k / 120 < plan.finish + 0.05 {
-            let t = plan.anchorTime + k / 120
-            XCTAssertEqual(track.offset(at: layer.content.convertTime(t, from: nil)), plan.offset(at: t), "frame \(k)")
-            k += 1
-        }
     }
 
     func testAFlickGlidesOnTheRenderServerWithAppKitsMomentum() throws {
@@ -435,13 +415,12 @@ final class LayerScrollPhysicsTests: VisibleWindowTestCase {
     }
 
     func testATouchCatchesTheGlideWhereItIsShown() throws {
-        let (view, _, scroll, layer) = try make()
+        let (view, _, scroll) = try makeSurface()
         view.scroll(scroll, toOffset: 2000, animated: false)
         let motion = view.layerScrollMotion
         try flick(view, speed: 3600)
         advance(view, frames: 30)
         XCTAssertTrue(motion.glide.owned)
-        XCTAssertNotNil(layer.glideTrack)
         clock += 0.002
         let shown = try XCTUnwrap(motion.glide.plan).offset(at: clock)
         try send(view, 0, phase: 128)
@@ -450,7 +429,6 @@ final class LayerScrollPhysicsTests: VisibleWindowTestCase {
         let stopped = scroll.scrollOffset.y
         advance(view, frames: 60)
         XCTAssertEqual(scroll.scrollOffset.y, stopped, "and stays there")
-        XCTAssertNil(layer.content.animation(forKey: LoomLayerScrolling.glideKey))
     }
 
     func testATouchThatLiftsWithoutScrollingLeavesTheCaughtGlideStill() throws {
@@ -619,7 +597,7 @@ final class LayerScrollPhysicsTests: VisibleWindowTestCase {
         advance(view, frames: 10)
         let before = try XCTUnwrap(motion.glide.plan).rest
         scroll.scrollOffset.y += 400
-        motion.rebaseGlide(scroll, nil)
+        motion.rebaseGlide(scroll)
         let after = try XCTUnwrap(motion.glide.plan).rest
         XCTAssertEqual(after - before, 400, accuracy: 0.5)
         for _ in 0..<400 { advance(view) }
@@ -681,7 +659,7 @@ final class LayerScrollPhysicsTests: VisibleWindowTestCase {
     func testAContentShiftUnderTheFingersNeitherFeedsTheReleaseVelocityNorMovesTheGlideStart() throws {
         func release(shift: CGFloat) throws -> (velocity: CGFloat, anchor: CGFloat, first: CGFloat, rest: CGFloat) {
             clock = 1000
-            let (view, _, scroll, layer) = try make(rows: 3000)
+            let (view, _, scroll) = try makeSurface(rows: 3000)
             view.scroll(scroll, toOffset: 2000, animated: false)
             let step: CGFloat = -3000 * CGFloat(frame)
             try send(view, 0, phase: 128)
@@ -700,8 +678,7 @@ final class LayerScrollPhysicsTests: VisibleWindowTestCase {
             clock += frame
             try send(view, 0, phase: 4)
             let plan = try XCTUnwrap(view.layerScrollMotion.glide.plan)
-            let track = try XCTUnwrap(layer.glideTrack)
-            let first = track.offset(at: layer.content.convertTime(plan.anchorTime, from: nil)) + track.position - layer.content.position.y
+            let first = plan.offset(at: plan.anchorTime)
             return (CGFloat(plan.initialVelocity), plan.anchor, first, plan.rest)
         }
         let plain = try release(shift: 0)

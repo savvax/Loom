@@ -31,7 +31,6 @@ final class RustGlideCatchTests: XCTestCase {
                     let glide = view.layerScrollMotion.glide
                     guard glide.owned else { break }
                     guard abs(scroll.scrollOffset.y - glide.lastModel) > 2 else { continue }
-                    XCTAssertNil((scroll.renderObject as? ScrollLayer)?.glideTrack)
                     let before = scroll.scrollOffset.y, row = try XCTUnwrap(view.rustPage?.firstVisibleRow())
                     view.layerScrollMotion.stopGlide(touching: true, reason: "test")
                     stage.show()

@@ -521,15 +521,6 @@ pub fn snapshot(id: u64) -> StretchPlan {
     }
 }
 
-pub fn blend(from: f64, begin: f64, duration: f64, now: f64) -> f64 {
-    loom_runtime::controls::track::TrackingBlend {
-        from,
-        begin,
-        duration,
-    }
-    .remaining(now)
-}
-
 pub fn frame(target: f64, now: f64, period: f64) -> f64 {
     let step = if period > 0. { period } else { 1. / 60. };
     if target < now {
@@ -537,48 +528,6 @@ pub fn frame(target: f64, now: f64, period: f64) -> f64 {
     } else {
         target
     }
-}
-
-pub fn reach(travel: f64, speed: f64, interval: f64, remaining: f64, forward: bool) -> f64 {
-    let reach = travel.max(speed * interval).min(remaining);
-    if reach <= 1. {
-        0.
-    } else if forward {
-        reach
-    } else {
-        -reach
-    }
-}
-
-#[repr(C)]
-pub struct Rebase {
-    steady: u8,
-    bouncing: u8,
-}
-
-pub fn rebase(old: f64, new: f64, rest: f64, next: f64, moved: f64, lazy: bool) -> Rebase {
-    let changed = old.is_nan() != new.is_nan() || (new - old).abs() > 1e-9;
-    if changed || (next - (rest + moved)).abs() > 0.001 {
-        let sooner = !new.is_nan() && (old.is_nan() || new < old);
-        Rebase {
-            steady: if sooner { 2 } else { 3 },
-            bouncing: 1,
-        }
-    } else if !lazy && moved != moved.round() {
-        Rebase {
-            steady: 4,
-            bouncing: 0,
-        }
-    } else {
-        Rebase::NONE
-    }
-}
-
-impl Rebase {
-    pub const NONE: Self = Self {
-        steady: 0,
-        bouncing: 0,
-    };
 }
 
 #[cfg(test)]
@@ -931,19 +880,6 @@ pub fn wheel_queue(queued: f64, dy: f64, offset: f64, limit: f64) -> f64 {
 
 pub fn reversed(queued: f64, dy: f64) -> bool {
     (queued < 0. && dy > 0.) || (queued > 0. && dy < 0.)
-}
-
-pub fn glide_value(sample: f64, translation: f64, position: f64, lead: f64) -> f64 {
-    let offset = if sample.is_nan() {
-        -position
-    } else {
-        translation + sample
-    };
-    if lead.is_nan() {
-        offset
-    } else {
-        lead - offset - position
-    }
 }
 impl From<JumpPlan> for NavigationPlan {
     fn from(plan: JumpPlan) -> Self {
@@ -1805,14 +1741,12 @@ mod batch_tests {
 #[derive(Default)]
 pub struct Drift {
     moved: f64,
-    base: f64,
     translate: bool,
 }
 pub fn drift(
     owned: bool,
     same: bool,
     setting: bool,
-    base: f64,
     current: f64,
     previous: f64,
     delta: f64,
@@ -1824,7 +1758,6 @@ pub fn drift(
     let translate = owned && same && !setting && (moved.abs() > 1e-6 || limit != last_limit);
     Drift {
         moved,
-        base: if translate { base + moved } else { base },
         translate,
     }
 }
@@ -1848,7 +1781,7 @@ mod drift_tests {
     use super::*;
     #[test]
     fn glide_rebases_after_movement_or_a_new_limit() {
-        let rebase = |delta, limit| drift(true, true, false, 0., 0., 0., delta, true, limit, 100.).translate;
+        let rebase = |delta, limit| drift(true, true, false, 0., 0., delta, true, limit, 100.).translate;
         assert!(!rebase(0., 100.));
         assert!(!rebase(1e-6, 100.));
         assert!(rebase(0.01, 100.));
@@ -1858,13 +1791,13 @@ mod drift_tests {
 
     #[test]
     fn moving_content_and_changing_extent_request_one_rebase() {
-        let changed = drift(true, true, false, 40., 120., 100., 0., false, 800., 800.);
-        assert!(changed.translate && changed.moved == 20. && changed.base == 60.);
-        assert!(drift(true, true, false, 40., 100., 100., 0., false, 820., 800.).translate);
-        assert!(!drift(true, true, true, 40., 120., 100., 0., false, 820., 800.).translate);
-        assert!(!drift(true, false, false, 40., 120., 100., 0., false, 820., 800.).translate);
-        let nested = drift(true, true, false, 40., 120., 100., 4., true, 820., 800.);
-        assert_eq!(nested.base, 44.);
+        let changed = drift(true, true, false, 120., 100., 0., false, 800., 800.);
+        assert!(changed.translate && changed.moved == 20.);
+        assert!(drift(true, true, false, 100., 100., 0., false, 820., 800.).translate);
+        assert!(!drift(true, true, true, 120., 100., 0., false, 820., 800.).translate);
+        assert!(!drift(true, false, false, 120., 100., 0., false, 820., 800.).translate);
+        let nested = drift(true, true, false, 120., 100., 4., true, 820., 800.);
+        assert_eq!(nested.moved, 4.);
     }
     #[test]
     fn catch_uses_the_live_origin_unless_a_presentation_track_exists() {

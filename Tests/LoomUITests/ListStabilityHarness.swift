@@ -300,7 +300,7 @@ final class ListStabilityHarness {
     func modelCandidates() -> [(id: Int, y: CGFloat)] {
         guard let fe = list else { return [] }
         var vp = viewport
-        if let l = scrollLayer, l.hasResiduals { vp = vp.offsetBy(dx: 0, dy: l.residualOffsetY()) }
+        if navigating { vp = vp.offsetBy(dx: 0, dy: view.visualScrollOffset(of: scroll).y - scroll.scrollPosition) }
         let pinned = fe.pinnedRow?.row
         var out: [(id: Int, y: CGFloat)] = []
         for row in fe.children where row !== pinned {
@@ -311,7 +311,7 @@ final class ListStabilityHarness {
         return out.sorted { $0.y < $1.y }
     }
 
-    var navigating: Bool { scrollLayer?.activeNavigation != nil }
+    var navigating: Bool { view.scrollFlight(of: scroll) != nil }
 
     func resetExpectations() {
         if held { return }
@@ -412,7 +412,7 @@ final class ListStabilityHarness {
                 anchorID = nil
                 return
             }
-            guard abs(m.minY - anchorY) <= ListStabilityHarness.tolerance, let s = snapshot()[id], s.z == 0, let l = anchorLayer(id), (l.animationKeys() ?? []).isEmpty, !(scrollLayer?.hasResiduals ?? false) else { return }
+            guard abs(m.minY - anchorY) <= ListStabilityHarness.tolerance, let s = snapshot()[id], s.z == 0, let l = anchorLayer(id), (l.animationKeys() ?? []).isEmpty, !navigating else { return }
             if abs(s.y - anchorY) > ListStabilityHarness.tolerance {
                 fail("\(what): anchor row \(id) drifted \(s.y - anchorY) on screen")
                 anchorID = nil
@@ -514,7 +514,7 @@ final class ListStabilityHarness {
     }
 
     func update(_ what: String, animated: Bool, moved: Set<Int> = [], _ change: () -> Void) {
-        trace.append(what + (animated ? "" : " (instant)") + (ProcessInfo.processInfo.environment["LIST_DEBUG"] != nil ? " @\(frames) nav \(scrollLayer?.activeNavigation.map { "\(scroll.scrollPosition) end \($0.end - t)" } ?? "-") res \(scrollLayer?.content.animationKeys() ?? [])" : ""))
+        trace.append(what + (animated ? "" : " (instant)") + (ProcessInfo.processInfo.environment["LIST_DEBUG"] != nil ? " @\(frames) nav \(view.scrollFlight(of: scroll).map { "\(scroll.scrollPosition) end \($0.remaining)" } ?? "-") res \(scrollLayer?.content.animationKeys() ?? [])" : ""))
         let before = snapshot()
         view.structuralAnimation = animated ? 0.2 : 0
         let interrupting = navigating
@@ -647,7 +647,7 @@ final class ListStabilityHarness {
                 v *= 0.95
                 if rng.chance(0.12) { randomUpdateMidGesture(&rng) }
                 advance(1)
-                if let id = tracked, id == anchorID, let a = s0[id], let b = snapshot()[id], a.z == 0, b.z == 0, a.opacity > 0.99, abs(applied) > 1e-6, scroll.scrollOffset.y > 0.01, scroll.scrollOffset.y < maxOffset - 0.01, !(scrollLayer?.hasResiduals ?? false) {
+                if let id = tracked, id == anchorID, let a = s0[id], let b = snapshot()[id], a.z == 0, b.z == 0, a.opacity > 0.99, abs(applied) > 1e-6, scroll.scrollOffset.y > 0.01, scroll.scrollOffset.y < maxOffset - 0.01, !navigating {
                     checks += 1
                     if abs((b.y - a.y) + applied) > ListStabilityHarness.tolerance { fail("fling: row \(id) moved \(b.y - a.y) in a frame with momentum delta \(-applied)") }
                 }

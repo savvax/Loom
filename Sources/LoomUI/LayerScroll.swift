@@ -12,14 +12,13 @@ final class LoomLayerScrollMotion {
     struct Pending { weak var element: Element?; var dy: CGFloat }
 
     static let idleHold: TimeInterval = 0.1, gestureHold: TimeInterval = 0.5
-    static let rateHoldKey = "loom.gesture.rate", rateHoldSpan: TimeInterval = 1
     static var holdsGestureRate = ProcessInfo.processInfo.environment["LOOM_GESTURE_RATE"] != "0"
 
     private(set) weak var view: LoomView?
     private var states: [ObjectIdentifier: State] = [:]
     private var stopFrames: (() -> Void)?, framesPrimed = false, tracking = false
-    private weak var rateHold: ScrollLayer?, hovered: ScrollLayer?
-    private var rateHoldEnd: TimeInterval = 0, lastDirectStep: TimeInterval = 0
+    private weak var hovered: ScrollLayer?
+    private var lastDirectStep: TimeInterval = 0
     weak var latched: Element?
     private var knobDrag: (element: Element, grabFraction: CGFloat)?
     var pending: Pending?, gliding = false, lastInput: TimeInterval = 0
@@ -39,13 +38,11 @@ final class LoomLayerScrollMotion {
 
     deinit {
         stopFrames?()
-        releaseGestureRate()
         for s in states.values { s.liveEnd?.cancel() }
         wheelEnd?.cancel()
     }
 
     var isMoving: Bool { stopFrames != nil }
-    var holdsRate: Bool { rateHold?.holdsRate == true }
     private var framesTicking: Bool { stopFrames != nil && framesPrimed }
 
     var course: (scroll: Element, path: LoomScrollCourse)? {
@@ -91,14 +88,13 @@ final class LoomLayerScrollMotion {
         let dy = LoomLayerScrolling.wheelDistance(event)
         lastInput = LoomHostClock.now
         let same = pending?.element === e
-        let residual = !view.rustScrollSurface && same ? (e.renderObject as? ScrollLayer)?.residualOffsetY() ?? 0 : 0
-        let batch = loom_wheel_batch(Double(pending?.dy ?? 0), same, dy, view.canDeferToFrames, e.scrollPosition + residual, e.maxScrollOffset)
+        let batch = loom_wheel_batch(Double(pending?.dy ?? 0), same, dy, view.canDeferToFrames, e.scrollPosition, e.maxScrollOffset)
         if batch.wait {
             if batch.flush { flush() }
             pending = Pending(element: e, dy: batch.amount)
             startFrames()
         } else {
-            flushBlended()
+            flush()
             if batch.step { scrollByWheel(batch.amount, on: e) }
         }
         return true
@@ -112,7 +108,7 @@ final class LoomLayerScrollMotion {
         guard let e = latched ?? target ?? view.layerScrollTarget(at: p, bouncing: bouncing), e.rendered, e.frame.height > 0 else { return false }
         let motion = loom_wheel_motion(policy, trackpad != nil && trackpadElement === e, trackpadGestureEnded,
             policy.deferChange && stepsDirectly, view.canDeferToFrames, Self.holdsGestureRate, tracking, gliding, framesPrimed)
-        if motion.acquire { view.catchNavigation(e); touchedScroll = e; holdGestureRate(e) }
+        if motion.acquire { view.catchNavigation(e); touchedScroll = e }
         if glide.owned { stopGlide(touching: true, reason: "gesture phase=\(event.eventPhase.rawValue)") }
         let s = state(e), sample = event.loomTrackpadSample
         (lastInput, lastTouch) = (LoomHostClock.now, glideTime)
@@ -132,7 +128,7 @@ final class LoomLayerScrollMotion {
         }
         synchronizeTrackpad(e)
         if motion.release {
-            tracking = false; releaseGestureRate()
+            tracking = false
             releaseTrackpad(e, s)
         }
         if motion.frames { startFrames() }
@@ -143,19 +139,6 @@ final class LoomLayerScrollMotion {
     private var stepsDirectly: Bool {
         guard !framesPrimed, pending == nil, !trackpadDirty, let clock = view?.frameClock else { return false }
         return loom_wheel_direct(clock.framePeriod, Double(clock.rateDivisor), LoomHostClock.now - lastDirectStep)
-    }
-
-    private var pendingStep: (element: Element, offset: CGFloat, dy: CGFloat?)? {
-        if view?.rustScrollSurface == true { return nil }
-        if let p = pending, let e = p.element { return (e, e.scrollOffset.y, p.dy) }
-        if trackpadDirty, let e = trackpadElement { return (e, e.scrollOffset.y, nil) }
-        return nil
-    }
-
-    private func flushBlended() {
-        let paced = pendingStep
-        flush()
-        if let paced { blendPacedStep(paced.element, from: paced.offset, by: paced.dy) }
     }
 
     func flush() {
@@ -231,37 +214,20 @@ final class LoomLayerScrollMotion {
 
     private func tickStep(_ dt: Double) {
         defer { refreshHover() }
-        let paced = pendingStep, traced = LoomGlideTrace.enabled, began = traced ? LoomHostClock.now : 0
+        let traced = LoomGlideTrace.enabled, began = traced ? LoomHostClock.now : 0
         flush()
         let flushed = traced ? LoomHostClock.now : 0
         for (id, s) in states where s.element == nil { s.liveEnd?.cancel(); states[id] = nil }
         let reaped = traced ? LoomHostClock.now : 0, active = tickGlide(), glided = traced ? LoomHostClock.now : 0
-        if let paced { blendPacedStep(paced.element, from: paced.offset, by: paced.dy) }
         if traced, LoomHostClock.now - began > 0.004 {
-            LoomGlideTrace.log("scroll.tick total=\(String(format: "%.2f", (LoomHostClock.now - began) * 1000)) flush=\(String(format: "%.2f", (flushed - began) * 1000)) glide=\(String(format: "%.2f", (glided - reaped) * 1000)) blend=\(String(format: "%.2f", (LoomHostClock.now - glided) * 1000))")
+            LoomGlideTrace.log("scroll.tick total=\(String(format: "%.2f", (LoomHostClock.now - began) * 1000)) flush=\(String(format: "%.2f", (flushed - began) * 1000)) glide=\(String(format: "%.2f", (glided - reaped) * 1000))")
         }
         let elapsed = LoomHostClock.now - lastInput
         let step = loom_wheel_frame_end(active, pending != nil, trackpadDirty, tracking, gliding, trackpadElement?.rendered == true, elapsed, Self.gestureHold, Self.idleHold)
         if step == 2 {
             (tracking, gliding) = (false, false)
-            releaseGestureRate()
             stopFrames?(); stopFrames = nil
-        } else if step == 1, let e = trackpadElement { holdGestureRate(e) }
-    }
-
-    func holdGestureRate(_ e: Element) {
-        guard LoomLayerScrollMotion.holdsGestureRate, let view, !view.rustScrollSurface, let layer = e.renderObject as? ScrollLayer else { return }
-        let now = LoomHostClock.now, span = LoomLayerScrollMotion.rateHoldSpan
-        if rateHold === layer, now < rateHoldEnd - span / 2, layer.holdsRate { return }
-        if rateHold !== layer { releaseGestureRate() }
-        guard layer.holdRate(for: span, screenRate: view.screenRate ?? 60) else { return releaseGestureRate() }
-        (rateHold, rateHoldEnd) = (layer, now + span)
-    }
-
-    func releaseGestureRate() {
-        guard let layer = rateHold else { return }
-        (rateHold, rateHoldEnd) = (nil, 0)
-        layer.releaseRate()
+        }
     }
 
     private func beginLive(_ s: State, _ e: Element) {
@@ -384,8 +350,7 @@ extension LoomView {
     public var prioritizesScrollFrames: Bool { get { layerScroll?.prioritizesFrames ?? false } set { layerScrollMotion.prioritizesFrames = newValue } }
     var rustScrollSurface: Bool { rustDeferredLayout || rustPage?.isLive == true }
     func scrollBar(of e: Element) -> ScrollLayer? {
-        if let page = rustPage, page.isLive { return page.scrollBars.bar(of: e) }
-        return e.renderObject as? ScrollLayer
+        rustPage.flatMap { $0.isLive ? $0.scrollBars.bar(of: e) : nil }
     }
     var layerScrollMotion: LoomLayerScrollMotion {
         if let m = layerScroll { return m }

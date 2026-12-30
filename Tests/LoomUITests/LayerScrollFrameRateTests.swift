@@ -35,18 +35,6 @@ final class LayerScrollFrameRateTests: LoomUITestCase {
         XCTAssertNil(LoomFrameRatePreference.fast(screenRate: 120, lowPower: true))
     }
 
-    func testAGlideTakesItsRateFromTheRateItIsGiven() throws {
-        guard #available(macOS 12.0, *) else { return }
-        let (_, e) = try makeView(visible: true)
-        let layer = try XCTUnwrap(e.renderObject as? ScrollLayer)
-        let lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
-        let track = LoomGlideTrack(times: [0, 0.5], offsets: [0, 100], position: layer.content.position.y)
-        layer.issueGlide(track, screenRate: 120)
-        XCTAssertEqual(layer.content.animation(forKey: LoomLayerScrolling.glideKey)?.preferredFrameRateRange, LoomFrameRatePreference.fast(screenRate: 120, lowPower: lowPower)?.range ?? .default)
-        layer.issueGlide(track, screenRate: 60)
-        XCTAssertEqual(layer.content.animation(forKey: LoomLayerScrolling.glideKey)?.preferredFrameRateRange, .default)
-    }
-
     func testScrollSubscriberRequestsFastRangeAndStopsWhenIdle() throws {
         guard #available(macOS 14.0, *) else { return }
         let (view, e) = try makeView(visible: true)
@@ -71,32 +59,23 @@ final class LayerScrollFrameRateTests: LoomUITestCase {
         guard #available(macOS 14.0, *) else { return }
         let (view, e) = try makeView(visible: true)
         let motion = view.layerScrollMotion
-        let layer = try XCTUnwrap(e.renderObject as? ScrollLayer)
         let fast = LoomFrameRatePreference.fast(screenRate: Float(view.window?.screen?.maximumFramesPerSecond ?? 60), lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled)
         XCTAssertTrue(motion.wheel(try continuousWheel(phase: 128), at: .zero, scrolling: e))
         XCTAssertTrue(motion.isMoving, "touch-down starts the scroll frames before the fingers move")
         XCTAssertEqual(view.frameClock?.ratePreference, fast)
-        let hold = layer.animation(forKey: LoomLayerScrollMotion.rateHoldKey)
-        XCTAssertEqual(hold?.preferredFrameRateRange, fast?.range)
-        XCTAssertEqual((hold as? CABasicAnimation)?.isAdditive, fast.map { _ in true })
         motion.tick(1.0 / 120)
         XCTAssertTrue(motion.wheel(try continuousWheel(phase: 1, y: -10), at: .zero, scrolling: e))
         XCTAssertTrue(motion.wheel(try continuousWheel(phase: 2, y: -10), at: .zero, scrolling: e))
         motion.tick(1.0 / 120)
-        XCTAssertEqual(layer.animation(forKey: LoomLayerScrollMotion.rateHoldKey) != nil, fast != nil, "the hold lasts while the fingers move")
         XCTAssertTrue(motion.wheel(try continuousWheel(phase: 4), at: .zero, scrolling: e))
-        XCTAssertNil(layer.animation(forKey: LoomLayerScrollMotion.rateHoldKey), "a lift hands the rate to the fling or lets it fall")
-        XCTAssertFalse(motion.holdsRate)
     }
 
     func testATouchWithoutMovementReleasesTheRateAndTheFrames() throws {
         guard #available(macOS 14.0, *) else { return }
         let (view, e) = try makeView(visible: true)
         let motion = view.layerScrollMotion
-        let layer = try XCTUnwrap(e.renderObject as? ScrollLayer)
         XCTAssertTrue(motion.wheel(try continuousWheel(phase: 128), at: .zero, scrolling: e))
         XCTAssertTrue(motion.wheel(try continuousWheel(phase: 8), at: .zero, scrolling: e))
-        XCTAssertNil(layer.animation(forKey: LoomLayerScrollMotion.rateHoldKey))
         XCTAssertTrue(motion.wheel(try continuousWheel(phase: 128), at: .zero, scrolling: e))
         let deadline = Date().addingTimeInterval(1.5)
         while motion.isMoving, Date() < deadline {
@@ -104,7 +83,6 @@ final class LayerScrollFrameRateTests: LoomUITestCase {
             motion.tick(1.0 / 120)
         }
         XCTAssertFalse(motion.isMoving, "resting fingers keep the frames for the gesture hold only")
-        XCTAssertNil(layer.animation(forKey: LoomLayerScrollMotion.rateHoldKey))
         XCTAssertEqual(view.frameClock?.subscriberCount, 0)
     }
 
@@ -131,10 +109,8 @@ final class LayerScrollFrameRateTests: LoomUITestCase {
         defer { LoomLayerScrollMotion.holdsGestureRate = true }
         let (view, e) = try makeView(visible: true)
         let motion = view.layerScrollMotion
-        let layer = try XCTUnwrap(e.renderObject as? ScrollLayer)
         XCTAssertTrue(motion.wheel(try continuousWheel(phase: 128), at: .zero, scrolling: e))
         XCTAssertFalse(motion.isMoving)
-        XCTAssertNil(layer.animation(forKey: LoomLayerScrollMotion.rateHoldKey))
     }
 
     func testSteadyWheelDeltasApplyOncePerFrame() throws {
@@ -243,38 +219,5 @@ final class LayerScrollFrameRateTests: LoomUITestCase {
             motion.tick(1.0 / 120)
         }
         XCTAssertEqual(e.overscrollY, 0)
-    }
-
-    private func pinnedScroll(_ count: Int) -> (ScrollLayer, [CALayer]) {
-        let layer = ScrollLayer()
-        layer.frame = CGRect(x: 0, y: 0, width: 200, height: 400)
-        let pins = (0..<count).map { _ -> CALayer in
-            let pin = CALayer()
-            pin.zPosition = 1
-            layer.content.addSublayer(pin)
-            return pin
-        }
-        return (layer, pins)
-    }
-
-    func testPinnedLayersComeToRestWhenAGlideIsDropped() {
-        for held in [false, true] {
-            let (layer, pins) = pinnedScroll(2)
-            layer.issueGlide(LoomGlideTrack(times: [0, 0.5], offsets: [0, 100], position: layer.content.position.y), screenRate: 60)
-            if held { layer.holdGlidePins(model: 40) }
-            for pin in pins { XCTAssertEqual(pin.animationKeys()?.count, held ? 2 : 1) }
-            layer.dropResiduals()
-            for pin in pins { XCTAssertEqual(pin.animationKeys() ?? [], []) }
-        }
-    }
-
-    func testAPinnedLayerComesToRestAfterAnotherListLetGoOfItsHeader() {
-        let (layer, pins) = pinnedScroll(2)
-        layer.issueGlide(LoomGlideTrack(times: [0, 0.5], offsets: [0, 100], position: layer.content.position.y), screenRate: 60)
-        layer.syncPinned([], unpinned: [pins[0]])
-        XCTAssertEqual(pins[0].animationKeys() ?? [], [])
-        XCTAssertEqual(pins[1].animationKeys()?.count, 1)
-        layer.dropResiduals()
-        XCTAssertEqual(pins[1].animationKeys() ?? [], [])
     }
 }

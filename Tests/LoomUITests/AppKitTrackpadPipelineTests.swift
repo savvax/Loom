@@ -122,7 +122,6 @@ final class AppKitTrackpadPipelineTests: VisibleWindowTestCase {
         var planError = 0.0
         var glideError = 0.0
         var frameError = 0.0
-        var trackError = 0.0
         var checkedSamples = 0
         for c in cases {
             let (view, _, scroll, layer) = try make(documentHeight: c.documentHeight, clipHeight: c.clipHeight)
@@ -198,15 +197,9 @@ final class AppKitTrackpadPipelineTests: VisibleWindowTestCase {
                 view.layerScrollMotion.tick(frame)
                 guard motion.glide.owned || Double(k) / 120 >= c.momentumDuration else { return XCTFail("\(c.id): glide ended early at frame \(k)") }
                 let expected = Double(k) / 120 < c.momentumDuration ? c.positionsPerFrame[k] : c.momentumDestination
-                let t = clock
                 let shown = Double(scroll.scrollOffset.y)
                 frameError = max(frameError, abs(shown - expected))
                 XCTAssertEqual(shown, expected, "\(c.id) frame \(k)")
-                if let track = layer.glideTrack {
-                    let onServer = Double(track.offset(at: layer.content.convertTime(t, from: nil)))
-                    trackError = max(trackError, abs(onServer - shown))
-                    XCTAssertEqual(onServer, shown, "\(c.id) render server frame \(k)")
-                }
                 ticksDone += 1
             }
             XCTAssertGreaterThan(ticksDone, 0, c.id)
@@ -215,6 +208,6 @@ final class AppKitTrackpadPipelineTests: VisibleWindowTestCase {
             XCTAssertEqual(Double(scroll.scrollOffset.y), c.momentumDestination, "\(c.id) rests on destinationOrigin")
             XCTAssertNil(layer.content.animation(forKey: LoomLayerScrolling.glideKey), c.id)
         }
-        print("appkit pipeline framePerEvent=\(framePerEvent): cases=\(cases.count) dragOriginMaxError=\(dragError) releaseVelocityMaxError=\(velocityError) seedMaxError=\(seedError) planFromSeedMaxError=\(planError) liveGlideMaxError=\(glideError) liveFrameMaxError=\(frameError) renderServerMaxError=\(trackError) samples=\(checkedSamples)")
+        print("appkit pipeline framePerEvent=\(framePerEvent): cases=\(cases.count) dragOriginMaxError=\(dragError) releaseVelocityMaxError=\(velocityError) seedMaxError=\(seedError) planFromSeedMaxError=\(planError) liveGlideMaxError=\(glideError) liveFrameMaxError=\(frameError) samples=\(checkedSamples)")
     }
 }

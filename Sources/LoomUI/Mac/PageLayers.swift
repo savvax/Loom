@@ -454,7 +454,7 @@ class LoomPageLayers: LoomHostedMediaHost, LoomSurfaceHost, LoomTextLayerHost, L
             if cachedScrollLayer === scroll {
                 window = cachedScrollWindow
             } else {
-                window = scroll.presentedRect(offset: e.scrollOffset, size: scroll.bounds.size)
+                window = CGRect(origin: e.scrollOffset, size: scroll.bounds.size)
                 cachedScrollLayer = scroll
                 cachedScrollWindow = window
             }

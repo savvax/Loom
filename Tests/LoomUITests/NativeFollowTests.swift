@@ -225,7 +225,7 @@ final class NativeFollowTests: LoomUITestCase {
             let expected = ((content.fromValue as? NSNumber)?.doubleValue ?? .nan) - ((content.toValue as? NSNumber)?.doubleValue ?? .nan)
             XCTAssertEqual(from, expected, accuracy: 0.001)
         }
-        scroll.cancelReveal()
+        scroll.content.removeAnimation(forKey: LoomRevealMotion.key)
         view.updateNow()
         XCTAssertTrue(natives(view).allSatisfy { mirrors($0.layer).isEmpty })
     }

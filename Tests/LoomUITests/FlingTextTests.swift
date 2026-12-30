@@ -93,43 +93,4 @@ final class FlingTextTests: VisibleWindowTestCase {
         XCTAssertGreaterThan(scroll.scrollOffset.y - start, 2000)
         XCTAssertEqual(texts(view, scroll, from: scroll.scrollOffset.y - 400, to: scroll.scrollOffset.y + 1000).blank, [])
     }
-
-    func testAFrameWaitsOnlyForTheTextOfTheNearHalfOfAGlide() throws {
-        let (view, scroll) = try makeList()
-        view.scroll(scroll, toOffset: 3000, animated: false)
-        for _ in 0..<30 { advance(view) }
-        let layer = try XCTUnwrap(scroll.renderObject as? ScrollLayer)
-        let reach: CGFloat = 4000
-        let bottom = scroll.scrollOffset.y + scroll.frame.height
-        layer.glideReach = reach
-        view.applyScroll(scroll)
-        layer.glideReach = 0
-
-        let near = texts(view, scroll, from: scroll.scrollOffset.y, to: bottom + reach / 2)
-        XCTAssertGreaterThan(near.drawn, 80)
-        XCTAssertEqual(near.blank, [])
-        XCTAssertGreaterThan(texts(view, scroll, from: bottom + reach / 2 + 100, to: bottom + reach).blank.count, 40)
-
-        advance(view)
-        for _ in 0..<10 where !texts(view, scroll, from: 0, to: .infinity).blank.isEmpty { advance(view) }
-        let far = texts(view, scroll, from: bottom + reach / 2, to: bottom + reach)
-        XCTAssertEqual(far.blank, [])
-    }
-
-    func testWaitingForPicturesStartsTheOnesHeldUntilTheFrameEnds() {
-        let queue = DispatchQueue(label: "test", attributes: .concurrent)
-        let work = LoomAfterFrameWork(queue: queue)
-        var drawn = 0
-        work.add { drawn += 1 }
-        queue.sync(flags: .barrier) {}
-        XCTAssertEqual(drawn, 0)
-
-        work.start()
-        queue.sync(flags: .barrier) {}
-        XCTAssertEqual(drawn, 1)
-
-        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
-        queue.sync(flags: .barrier) {}
-        XCTAssertEqual(drawn, 1)
-    }
 }

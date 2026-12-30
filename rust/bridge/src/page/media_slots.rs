@@ -830,6 +830,28 @@ fn a_hosted_offset_moves_inside_a_stationary_rounded_clip() {
 }
 
 #[test]
+fn every_clipping_ancestor_narrows_a_hosted_view_in_a_scroll_view() {
+    let id = super::motion_tests::test_page(r#"ZStack(alignment: .topLeading) {
+        ZStack(alignment: .topLeading) {
+            ZStack(alignment: .topLeading) {
+                ScrollView { Media("list").frame(width: 200, height: 300) }.frame(width: 200, height: 100)
+            }.frame(width: 400, height: 40).clip().margin(leading: 20, top: 30)
+        }.frame(width: 150, height: 300).clip()
+    }.fillWidth().fillHeight()"#);
+    let slot = super::queries::query(id, &[Input::Text("mediaSlots")]).unwrap();
+    let [mut left, mut top, mut right, mut bottom] = [f64::NEG_INFINITY, f64::NEG_INFINITY, f64::INFINITY, f64::INFINITY];
+    for rect in [[0., 0., 150., 300.], [20., 30., 400., 40.], [20., 30., 200., 100.]] {
+        let bytes = rect.map(f64::to_le_bytes).concat();
+        assert_eq!(slot[66..].windows(32).filter(|part| *part == bytes).count(), 1, "{rect:?}");
+        [left, top] = [left.max(rect[0]), top.max(rect[1])];
+        [right, bottom] = [right.min(rect[0] + rect[2]), bottom.min(rect[1] + rect[3])];
+    }
+    assert_eq!([left, top, right - left, bottom - top], [20., 30., 130., 40.]);
+    assert_eq!(slot[25..57], [20f64, 30., 200., 300.].map(f64::to_le_bytes).concat());
+    assert!(crate::free(id));
+}
+
+#[test]
 fn native_results_follow_the_displayed_keyframe_geometry_and_opacity() {
     let id = super::motion_tests::test_page(r#"VStack(spacing: 0) {
         Rect().fillWidth().frame(height: 30)
