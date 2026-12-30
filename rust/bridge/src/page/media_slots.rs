@@ -1,6 +1,6 @@
 use super::{frame::Writer, host};
 use loom_motion::{Rect, modal::intersection, transforms::Matrix};
-use loom_runtime::{display::Affine, layout::tree::Kind, model::Value, page::{Page, Scroll, Snapshot}, session::{Input, Session}};
+use loom_runtime::{display::{Affine, Effect, LoopPart, Step}, layout::tree::Kind, model::Value, page::{Page, Scroll, Snapshot}, session::{Input, Session}};
 
 #[derive(Default)]
 struct Ancestry {
@@ -61,8 +61,24 @@ pub(super) fn skip(page: &Snapshot<'_, '_>, at: usize) -> bool {
 }
 
 pub(crate) fn lifted(page: &Snapshot<'_, '_>) -> loom_runtime::hashing::Set<u32> {
-    if !page.layout.lifts_over_media { return Default::default() }
-    loom_render::planes::over_media(page.session, page.layout, |at| !skip(page, at as usize))
+    if !page.layout.lifts_over_media || !page.session.document().has_media() { return Default::default() }
+    let mut lifted = loom_render::planes::over_media(page.session, page.layout, |at| !skip(page, at as usize));
+    let Some(scene) = page.display.drawing().filter(|_| !lifted.is_empty()) else { return lifted };
+    let stops: Vec<_> = scene.commands.iter().enumerate().filter_map(|(at, cmd)| {
+        let Step::Group { effect, end } = cmd.step else { return None };
+        let is_whole = match effect {
+            Effect::Mask { kind, bounds, .. } => kind.shell(bounds).is_none(),
+            Effect::Clip(_) => scene.loop_at(at).is_some_and(|(track, _)| track.has(LoopPart::Mask)),
+            Effect::Composite(_) => page.layout.displaces_backdrop(cmd.element),
+            Effect::Shader { .. } | Effect::Replicate { .. } | Effect::AlphaFilter(_) | Effect::Mix(_) => true,
+            _ => false,
+        };
+        let inside = scene.commands.get(at + 1..end as usize)?;
+        (is_whole && inside.iter().any(|inner| inner.instance != cmd.instance)).then_some(cmd.instance)
+    }).collect();
+    let parent = |&at: &u32| page.session.instances().get(at as usize)?.parent;
+    lifted.retain(|at| !std::iter::successors(parent(at), parent).any(|at| stops.contains(&at)));
+    lifted
 }
 
 pub(super) fn is_slot(page: &Snapshot<'_, '_>, at: usize) -> bool { ancestry(page, at).is_some() }

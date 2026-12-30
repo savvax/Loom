@@ -138,7 +138,8 @@ pub fn over_media(session: &Session<'_>, layout: &PageLayout, media: impl Fn(u32
             at = tree.n(at).parent;
         }
     }
-    let row = Row { session, layout, tree, holders };
+    let places = holders.iter().flat_map(|&parent| tree.children(parent).iter().copied().zip(0..)).filter(|(e, _)| holders.contains(e)).collect();
+    let row = Row { session, layout, tree, places };
     for (at, element) in all {
         if media(at) {
             lifted.extend(row.over(element).into_iter().filter_map(|e| layout.instance(e)));
@@ -151,7 +152,7 @@ struct Row<'a> {
     session: &'a Session<'a>,
     layout: &'a PageLayout,
     tree: &'a Tree,
-    holders: Set<u32>,
+    places: Map<u32, usize>,
 }
 
 impl Row<'_> {
@@ -161,9 +162,8 @@ impl Row<'_> {
         let (mut area, mut current) = (self.placed(media), media);
         for parent in self.above(media) {
             let kind = self.tree.n(parent).kind;
-            let siblings = self.tree.children(parent);
-            let later = siblings.iter().position(|&e| e == current).map_or(&[][..], |at| &siblings[at + 1..]);
-            let start = later.iter().rposition(|e| !self.is_hidden(*e) && self.holders.contains(e)).map_or(0, |at| at + 1);
+            let later = self.places.get(&current).map_or(&[][..], |at| &self.tree.children(parent)[at + 1..]);
+            let start = later.iter().rposition(|e| !self.is_hidden(*e) && self.places.contains_key(e)).map_or(0, |at| at + 1);
             if start > 0 {
                 found.clear();
             }
@@ -180,6 +180,7 @@ impl Row<'_> {
         if !found.is_empty() && !self.scrolls_down(media) {
             found.clear();
         }
+        found.retain(|&e| self.ancestors(e).all(|e| !self.shows(e, BELOW_NATIVES)));
         found
     }
 
@@ -212,7 +213,11 @@ impl Row<'_> {
     fn scrolls_down(&self, media: u32) -> bool {
         let mut around = self.ancestors(media).skip_while(|&e| !matches!(self.tree.n(e).kind, Kind::Scroll | Kind::HScroll | Kind::HList)).peekable();
         around.peek().is_some_and(|&e| self.tree.n(e).kind == Kind::Scroll)
-            && around.all(|e| shown(self.session.values(), self.props(e), ABOVE_NATIVES).is_none())
+            && around.all(|e| !self.shows(e, ABOVE_NATIVES))
+    }
+
+    fn shows(&self, e: u32, key: u16) -> bool {
+        shown(self.session.values(), self.props(e), key).is_some()
     }
 
     fn placed(&self, e: u32) -> Frame {

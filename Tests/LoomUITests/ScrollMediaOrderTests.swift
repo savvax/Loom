@@ -240,6 +240,66 @@ final class ScrollMediaOrderTests: LoomUITestCase {
         }
     }
 
+    func testRecycledRowsLeaveNothingOverTheMedia() throws {
+        let view = try makeView(Self.rows(Self.pill), rows: Array(1...40)), scroll = try XCTUnwrap(view.firstScroll())
+        func pixels() throws -> [UInt8] { Array(try picture(of: XCTUnwrap(view.layer), view.bounds, scale: 1, bytesPerRow: 1200)) }
+        func leaves(_ layer: CALayer) -> Int { layer.sublayers.map { $0.reduce(0) { $0 + leaves($1) } } ?? 1 }
+        let before = try pixels()
+        for offset in stride(from: scroll.maxScrollOffset, through: 0, by: -250) + [scroll.maxScrollOffset] {
+            view.scroll(scroll, toOffset: offset, animated: false)
+            update(view)
+            let mounted = (1...40).filter { view.element(id: "pill\($0)") != nil }.count
+            XCTAssertLessThanOrEqual(leaves(try XCTUnwrap(view.rustPage?.snapshotPlanes?.upper)), mounted, "\(offset)")
+        }
+        XCTAssertTrue(try pixels() == before)
+        set(view, "rows", .list([]))
+        assertNoPlane(view)
+    }
+
+    func testLiftedContentIsAboveMediaDeclaredAfterTheScroll() throws {
+        let view = try makeView(##"""
+        ZStack(alignment: .topLeading) {
+            ScrollView {
+                ZStack {
+                    Media("photo").frame(width: 200, height: 120)
+                    Rect().frame(width: 40, height: 18).background("#ff0000").id("pill")
+                }
+            }
+            Media("cover").frame(width: 300, height: 400)
+        }
+        """##)
+        XCTAssertNotNil(media["cover"])
+        XCTAssertTrue(try isOver(view, "pill"))
+    }
+
+    func testLiftedContentOutsideItsScrollIsCutAndLeavesClicksToTheViewThere() throws {
+        let view = try makeView(##"""
+        VStack(spacing: 0) {
+            Media("top").frame(width: 300, height: 100)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    ZStack(alignment: .topLeading) {
+                        Media("photo").frame(width: 200, height: 120)
+                        Rect().frame(width: 40, height: 18).background("#ff0000").id("pill")
+                    }
+                    Spacer().frame(width: 300, height: 600)
+                }
+            }.frame(width: 300, height: 300)
+        }
+        """##)
+        let scroll = try XCTUnwrap(view.firstScroll()), top = try XCTUnwrap(media["top"]?.view)
+        XCTAssertTrue(try isOver(view, "pill"))
+        for (offset, y) in [(9.0, 95), (60, 49)] {
+            view.scroll(scroll, toOffset: offset, animated: false)
+            update(view)
+            let pixels = try picture(of: XCTUnwrap(view.layer), view.bounds, scale: 1, bytesPerRow: 1200), at = y * 1200 + 20 * 4
+            XCTAssertEqual(view.rect(of: try XCTUnwrap(view.element(id: "pill"))), CGRect(x: 0, y: 100 - offset, width: 40, height: 18))
+            XCTAssertGreaterThan(pixels[at + 2], 200)
+            XCTAssertTrue(hit(view, CGPoint(x: 20, y: y)) === top, "\(offset)")
+            if offset == 9 { XCTAssertTrue(hit(view, CGPoint(x: 20, y: 104)) === view) }
+        }
+    }
+
     func testLiftedContentFollowsRowShifts() throws {
         let view = try makeView(Self.rows(Self.pill).replacingOccurrences(of: "(anchor: .bottom)", with: ""), rows: [1, 2])
         let before = view.rect(of: try XCTUnwrap(view.element(id: "pill1")))

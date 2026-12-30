@@ -53,7 +53,6 @@ class LoomPageLayers: LoomHostedMediaHost, LoomSurfaceHost, LoomTextLayerHost, L
     var emitterGate = LoomUserActionGate(runsPerAction: LoomEffectBudget.plugin.emitters)
     var shaderLibrary: Int?, portableShaders: Set<String> = []
     var hostedLayers: LoomHostedLayerFactory?, hostedLayerFilter: LoomHostedLayerFilter?
-    var followsMedia = false
     func offersHostedLayer(_ e: Element) -> Bool {
         hostedLayers != nil && (hostedLayerFilter?(e) ?? true)
     }

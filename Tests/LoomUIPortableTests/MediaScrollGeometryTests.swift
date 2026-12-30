@@ -16,8 +16,6 @@ final class MediaScrollGeometryTests: XCTestCase {
         XCTAssertEqual(geometry.visibleClipMask(in: bounds), document)
         geometry.clip(to: bounds.offsetBy(dx: 120, dy: 0))
         XCTAssertEqual(geometry.visibleClipMask(in: bounds), .zero)
-        XCTAssertTrue(LoomMediaScrollPolicy.pruneRaisedDecision(live: false, empty: true))
-        XCTAssertFalse(LoomMediaScrollPolicy.pruneRaisedDecision(live: true, empty: true))
     }
 
     func testHostedViewUsesNearestVerticalScrollOnly() throws {

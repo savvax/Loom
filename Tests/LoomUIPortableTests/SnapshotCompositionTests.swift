@@ -14,31 +14,20 @@ final class SnapshotCompositionTests: XCTestCase {
     }
 
     func testNativeControlsDrawOnceAboveTheirOwnLayerInRegistrationOrder() {
-        let raised = View("raised"), media = View("media"), scroll = View("scroll")
-        let field = View("field", in: media), base = View("base")
-        let mediaFrame = CGRect(x: 12.5, y: 33, width: 120, height: 45)
-        let scrollFrame = CGRect(x: 75, y: 42, width: 52, height: 80)
-        var plan = LoomSnapshotComposition(raised: raised)
-        plan.addMedia(media, container: mediaFrame, document: CGRect(x: -3, y: -70.25, width: 120, height: 1000))
-        plan.addScroll(scroll, origin: CGPoint(x: 21, y: -61.5), clip: scrollFrame)
-        var order: [String] = [], origins: [CGPoint] = [], clips: [CGRect?] = []
-        plan.render(controls: [field, View("top", in: scroll), base, View("button", in: raised), field, View("last", in: media), base],
-                    belongsTo: { $0.owner === $1 },
-                    drawLayer: { view, origin, clip in
-                        order.append(view.name)
-                        origins.append(origin)
-                        clips.append(clip)
-                    }, drawControl: { order.append($0.name) })
-        XCTAssertEqual(order, ["base", "raised", "button", "media", "field", "last", "scroll", "top"])
-        XCTAssertEqual(origins, [.zero, CGPoint(x: 9.5, y: -37.25), CGPoint(x: 21, y: -61.5)])
-        XCTAssertEqual(clips, [nil, mediaFrame, scrollFrame])
+        let raised = View("raised"), base = View("base"), field = View("field", in: raised)
+        var order: [String] = []
+        LoomSnapshotComposition(raised: raised).render(
+            controls: [field, base, View("button", in: raised), field, View("last"), base],
+            belongsTo: { $0.owner === $1 }, drawLayer: { order.append($0.name) }, drawControl: { order.append($0.name) }
+        )
+        XCTAssertEqual(order, ["base", "last", "raised", "field", "button"])
     }
 
     func testLayersStillDrawWithoutNativeControls() {
         let plan = LoomSnapshotComposition(raised: View("raised"))
         var layers: [String] = []
         plan.render(controls: [View](), belongsTo: { $0.owner === $1 },
-                    drawLayer: { layer, _, _ in layers.append(layer.name) }, drawControl: { _ in XCTFail() })
+                    drawLayer: { layers.append($0.name) }, drawControl: { _ in XCTFail() })
         XCTAssertEqual(layers, ["raised"])
     }
 

@@ -113,7 +113,7 @@ final class HitOffsetTests: LoomUITestCase {
         }
         let avatar = try XCTUnwrap(boxes["avatar"])
         func hit(_ p: CGPoint) -> NSView? { view.hitTest(view.convert(p, to: view.superview)) }
-        XCTAssertEqual(view.scrollRaisedViews.count, 1)
+        XCTAssertNotNil(view.raisedView)
         XCTAssertTrue(hit(CGPoint(x: 70, y: 92)) === view)
         XCTAssertTrue(hit(CGPoint(x: 30, y: 20)) === avatar)
         try click(view, CGPoint(x: 70, y: 92))

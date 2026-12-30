@@ -33,10 +33,6 @@ extension LoomMediaScrollGeometry {
 }
 
 package enum LoomMediaScrollPolicy {
-    package static func pruneRaisedDecision(live: Bool, empty: @autoclosure () -> Bool) -> Bool {
-        !live && empty()
-    }
-
     package static func container<Layer>(for element: Element, mediaFollowsScroll: Bool, hostedViewsFollowScroll: Bool,
                                  layer: (Element) -> (value: Layer, horizontal: Bool, attached: Bool)?) -> (Element, Layer)? {
         guard hostedViewsFollowScroll || (mediaFollowsScroll && element.kind == .media) else { return nil }

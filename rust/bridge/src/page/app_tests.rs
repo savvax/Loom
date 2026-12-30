@@ -796,6 +796,12 @@ fn content_declared_after_media_in_its_row_is_drawn_and_clicked_above_it() {
         (format!("ScrollView {{ {} }}", stack(&format!("ScrollView(.horizontal) {{ {} }}", stack(&format!("{PHOTO} {a}"))))), &[]),
         (format!("List {{ for n in [1] key n {{ {} }} }}", stack(&format!("{PHOTO} {a}"))), &[]),
         (stack(&format!("{PHOTO} {a}")), &[]),
+        (format!("{}.belowNatives()", row(&format!("{PHOTO} {a}"))), &[]),
+        (inner(".belowNatives()"), &["pill-b"]),
+        (format!(r#"{}.mask("circle")"#, row(&format!("{PHOTO} {a}"))), &["pill-a"]),
+        (format!("{}.mask(path: \"M0 0H300V400H0Z\")", row(&format!("{PHOTO} {a}"))), &[]),
+        (format!("{}.blend(\"multiply\")", row(&format!("{PHOTO} {a}"))), &[]),
+        (row(&format!(r#"{PHOTO} {a}.mask("circle") {b}.mask(path: "M0 0H40V18H0Z")"#)), &["pill-a", "pill-b"]),
         (row(&format!(r#"Media("layer:photo").frame(width: 200, height: 120) {a}"#)), &[]),
     ];
     for (source, expected) in cases {
@@ -806,6 +812,21 @@ fn content_declared_after_media_in_its_row_is_drawn_and_clicked_above_it() {
     }
     let raised = App::open(&format!("ScrollView {{ {}.aboveNatives() }}", row(&format!("{PHOTO} {a}"))), [300., 400.], LIFTS, 0);
     assert!(crate::mac_display::slide_tests::raised(raised.id, 1.).0.is_empty());
+}
+
+#[test]
+fn lifted_content_outside_its_scroll_takes_no_clicks() {
+    let shape = |side: &str| format!("Rect().frame(width: 300, height: 100).id(\"{side}\")");
+    let row = stack(&format!("{PHOTO} {} {}", pill("pill-in", 0, 30), pill("pill-out", 0, 70)));
+    let source = format!("VStack(spacing: 0) {{ {} ScrollView {{ {row} }}.frame(width: 300, height: 60) {} }}", shape("over"), shape("under"));
+    let app = App::open(&source, [300., 400.], LIFTS, 0);
+    let click = |y| app.ask(&[Text("foreground"), Double(10.), Double(y)]).unwrap() == [1];
+    let top = |name| {
+        let at = app.named(name) as usize;
+        with_page_snapshot(app.id, |s| crate::mac_display::frame_on_page(&s.layout.layout.tree, s.layout.element(at).unwrap()).y).unwrap()
+    };
+    assert!(click(top("pill-in") + 35.));
+    assert!(!click(top("pill-out") + 75.));
 }
 
 #[test]

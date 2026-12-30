@@ -18,7 +18,6 @@ final class MediaScrollStackTests: XCTestCase {
     private final class Document: LoomMediaStackHost {
         let stack = LoomMediaScrollStack()
         var stackedItems: [View] = []
-        var raisedItem: View?
         var overlayItem: View?
         private(set) var placements = 0
 
@@ -41,7 +40,7 @@ final class MediaScrollStackTests: XCTestCase {
         func add(media name: String) { stack.add(media: View(name), to: self) }
     }
 
-    func testMediaIsAddedUnderTheRaisedContentAndTheOverlay() {
+    func testMediaIsAddedUnderTheOverlay() {
         let document = Document()
         document.add(media: "first")
         XCTAssertEqual(document.names, ["first"])
@@ -53,55 +52,29 @@ final class MediaScrollStackTests: XCTestCase {
         document.add(overlay)
         document.add(media: "second")
         XCTAssertEqual(document.names, ["first", "early", "second", "overlay"])
-
-        let raised = View("raised", isRaised: true)
-        document.raisedItem = raised
-        document.stack.raise(raised, in: document)
-        document.add(media: "third")
-        XCTAssertEqual(document.names, ["first", "early", "second", "third", "raised", "overlay"])
     }
 
-    func testRaisedContentGoesUnderTheOverlayAndTheViewsAbove() {
+    func testAViewAddedByOthersEndsUpUnderTheOverlay() {
         let document = Document()
-        document.add(media: "media")
-        document.add(View("above", isRaised: true, isAbove: true))
-        let raised = View("raised", isRaised: true)
-        document.raisedItem = raised
-        document.stack.raise(raised, in: document)
-        XCTAssertEqual(document.names, ["media", "raised", "above"])
-
-        let bare = Document()
-        bare.add(media: "media")
-        bare.raisedItem = raised
-        bare.stack.raise(raised, in: bare)
-        XCTAssertEqual(bare.names, ["media", "raised"])
-    }
-
-    func testAViewAddedByOthersEndsUpUnderTheRaisedContent() {
-        let document = Document()
-        let raised = View("raised", isRaised: true), overlay = View("overlay")
+        let overlay = View("overlay")
         document.overlayItem = overlay
         document.add(overlay)
-        document.raisedItem = raised
-        document.stack.raise(raised, in: document)
         document.add(View("stranger"))
-        XCTAssertEqual(document.names, ["stranger", "raised", "overlay"])
+        XCTAssertEqual(document.names, ["stranger", "overlay"])
     }
 
     func testAnOverlayAddedOverAViewAboveMovesUnderIt() {
         let document = Document()
         document.add(View("above", isRaised: true, isAbove: true))
-        let raised = View("raised", isRaised: true), overlay = View("overlay")
-        document.raisedItem = raised
-        document.stack.raise(raised, in: document)
+        let overlay = View("overlay")
         document.overlayItem = overlay
         document.add(overlay)
-        XCTAssertEqual(document.names, ["raised", "overlay", "above"])
+        XCTAssertEqual(document.names, ["overlay", "above"])
         document.add(View("stranger"))
-        XCTAssertEqual(document.names, ["raised", "overlay", "above", "stranger"])
+        XCTAssertEqual(document.names, ["overlay", "above", "stranger"])
     }
 
-    func testNothingMovesWithoutAnOverlayOrRaisedContent() {
+    func testNothingMovesWithoutAnOverlay() {
         let document = Document()
         document.add(View("above", isRaised: true, isAbove: true))
         document.add(View("stranger"))

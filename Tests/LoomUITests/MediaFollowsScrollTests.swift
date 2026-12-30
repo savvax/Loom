@@ -118,11 +118,7 @@ final class MediaFollowsScrollTests: LoomUITestCase {
         let frame = CGRect(x: 0, y: 0, width: 300, height: 250)
         let layered = LoomView(document: doc, frame: frame)
         let followed = LoomView(document: doc, frame: frame)
-        if raised {
-            followed.mediaFollowsScroll = true
-        } else {
-            followed.renderer.followsMedia = true
-        }
+        followed.mediaFollowsScroll = raised
         for view in [layered, followed] {
             view.hostedViewsFollowScroll = false
             view.media = { _, _ in FollowRow() }
@@ -651,7 +647,7 @@ final class MediaFollowsScrollTests: LoomUITestCase {
             XCTAssertTrue(lastRowIsHosted())
             XCTAssertEqual(container.document.subviews.count, settled)
         }
-        XCTAssertFalse(container.document.subviews.contains { $0.isHidden && $0 !== container.document.raised && $0 !== container.document.overlay })
+        XCTAssertFalse(container.document.subviews.contains { $0.isHidden && $0 !== container.document.overlay })
     }
 
     func testLayerDependentRowsKeepTheirLayers() throws {

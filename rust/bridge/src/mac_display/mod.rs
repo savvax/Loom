@@ -746,7 +746,6 @@ const BORDER_SIDES: u16 = 110;
 struct LayerKeys {
     session: Option<u64>,
     planes: bool,
-    media: bool,
     pins: bool,
     sides: bool,
 }
@@ -1143,7 +1142,6 @@ impl Presenter {
         }
         if self.keys.session != Some(s.session_id) {
             self.keys = LayerKeys { session: Some(s.session_id), ..LayerKeys::default() };
-            self.keys.media = s.session.document().tree.nodes.iter().any(|node| node.kind == Kind::Media as u8);
             for property in &s.session.document().tree.properties {
                 match property.key {
                     key if loom_render::planes::splits(key) => self.keys.planes = true,
@@ -1156,7 +1154,7 @@ impl Presenter {
         let mut held = self.held.clone();
         held.extend(shader_sources(&s, scene));
         let has_pins = self.keys.pins || !held.is_empty();
-        let lifted = if self.keys.media { crate::page::lifted(&s) } else { Set::default() };
+        let lifted = crate::page::lifted(&s);
         let has_planes = self.keys.planes || !lifted.is_empty();
         let mut path = if has_planes || has_pins || !self.routes.is_empty() {
             Vec::with_capacity(s.session.instances().len() + 1)
@@ -1229,7 +1227,7 @@ impl Presenter {
         let marked = if scene.exits.sources.is_empty() { 0 } else { scene.body() };
         let blank = Tree::default();
         let known = if initial { &blank } else { &self.previous };
-        let mut leaving = leaving::Leaving::of(scene, known, if self.keys.planes || self.keys.media && s.layout.lifts_over_media || !self.routes.is_empty() { tree.nodes.len() } else { 1 });
+        let mut leaving = leaving::Leaving::of(scene, known, if self.keys.planes || s.layout.lifts_over_media && s.session.document().has_media() || !self.routes.is_empty() { tree.nodes.len() } else { 1 });
         let failure = std::cell::Cell::new("invalid display operands");
         let mut draw = |i: usize, cmd: &loom_runtime::display::Command, omitted: bool| -> Option<()> {
             if marked > 0 && i <= marked {

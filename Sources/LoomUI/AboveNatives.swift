@@ -23,7 +23,6 @@ final class LoomRaisedAnchor {
 
 extension LoomView: LoomRaisedOwner {
     package func takesRaisedPress(at point: CGPoint, in content: CALayer) -> Bool { rustPage?.hitsForeground(point) ?? renderer.raisedHit(point, in: content) }
-    package func takesRaisedPress(at point: CGPoint, over scroll: Element) -> Bool { rustPage?.hitsForeground(point) == true }
 }
 
 protocol LoomRaisedLayerHost: LoomEffectHost {
@@ -156,7 +155,6 @@ extension LoomView {
 
     func syncRaisedView(animation: Double, below: Bool = false) {
         renderer.syncRaised(animation: animation, below: below)
-        if !below, !scrollRaisedViews.isEmpty { pruneScrollRaisedViews(retry: true) }
         guard let view = below ? belowView : raisedView else { return }
         if prunePlane(below: below, delay: animation) { return }
         view.fit(bounds)
@@ -191,44 +189,5 @@ extension LoomView {
     func raisedParent(for e: Element) -> LoomRaisedView? {
         if let page = rustPage, let host = page.liftHost, page.lifted.contains(ObjectIdentifier(e)) || page.inputLayer(e)?.isDescendant(of: host.content) == true { return host }
         return rustPage?.raisesInput(e) == true ? raisedView : nil
-    }
-
-    private func placeScrollContainer(_ c: LoomMediaScrollContainer, scroll x: Element, layer s: ScrollLayer) {
-        if s.mirrorDocument !== c.document { s.mirrorDocument = c.document }
-        c.place(frame: renderer.layerFrame(x, in: renderer.root) ?? .zero, content: s.content)
-    }
-
-    func placeScrollRaisedViews(_ placed: inout Set<ObjectIdentifier>) {
-        for (id, v) in scrollRaisedViews {
-            guard let c = mediaContainers[id], v.superview === c.document else { continue }
-            if !placed.contains(id), let x = v.scroll, let s = x.renderObject as? ScrollLayer, s.superlayer != nil, s.content === v.space {
-                placed.insert(id)
-                placeScrollContainer(c, scroll: x, layer: s)
-            }
-            v.fit(c.raisedBounds)
-            if c.document.subviews.last !== v { c.document.addSubview(v, positioned: .above, relativeTo: nil) }
-            if c.superview === self { keepAboveNatives(c) }
-        }
-    }
-
-    private func keepAboveNatives(_ c: LoomMediaScrollContainer) {
-        restack(c, below: raisedView.flatMap { $0.superview === self ? $0 : nil } ?? rustPage?.liftHost ?? reorder?.lift?.host)
-    }
-
-    func pruneScrollRaisedViews(retry: Bool) {
-        var waiting = false
-        for (id, v) in scrollRaisedViews {
-            guard !renderer.raised.values.contains(where: { $0.layer.superlayer === v.content }) else { continue }
-            guard v.subviews.isEmpty, (v.content.sublayers ?? []).isEmpty else {
-                waiting = true
-                continue
-            }
-            v.removeFromSuperview()
-            scrollRaisedViews[id] = nil
-        }
-        guard waiting, retry else { return }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
-            self?.pruneScrollRaisedViews(retry: false)
-        }
     }
 }

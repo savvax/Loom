@@ -2,38 +2,23 @@ import Foundation
 import LoomGeometry
 
 package struct LoomSnapshotComposition<Raised: AnyObject> {
-    private var layers: [(view: Raised, origin: CGPoint, clip: CGRect?)] = []
+    private let raised: Raised?
 
     package init(raised: Raised?) {
-        if let raised { layers.append((raised, .zero, nil)) }
-    }
-
-    package mutating func addMedia(_ view: Raised, container: CGRect, document: CGRect) {
-        let origin = CGPoint(x: container.minX + document.minX, y: container.minY + document.minY)
-        addScroll(view, origin: origin, clip: container)
-    }
-
-    package mutating func addScroll(_ view: Raised, origin: CGPoint, clip: CGRect) {
-        layers.append((view, origin, clip))
+        self.raised = raised
     }
 
     package func render<Control: AnyObject>(
         controls: [Control], belongsTo: (Control, Raised) -> Bool,
-        drawLayer: (Raised, CGPoint, CGRect?) -> Void, drawControl: (Control) -> Void
+        drawLayer: (Raised) -> Void, drawControl: (Control) -> Void
     ) {
         var seen = Set<ObjectIdentifier>()
-        var groups = [[Control]](repeating: [], count: layers.count)
+        var above: [Control] = []
         for control in controls where seen.insert(ObjectIdentifier(control)).inserted {
-            if let index = layers.firstIndex(where: { belongsTo(control, $0.view) }) {
-                groups[index].append(control)
-            } else {
-                drawControl(control)
-            }
+            if let raised, belongsTo(control, raised) { above.append(control) } else { drawControl(control) }
         }
-        for (index, layer) in layers.enumerated() {
-            drawLayer(layer.view, layer.origin, layer.clip)
-            groups[index].forEach(drawControl)
-        }
+        if let raised { drawLayer(raised) }
+        above.forEach(drawControl)
     }
 }
 

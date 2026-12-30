@@ -140,6 +140,7 @@ pub(crate) struct DocumentFacts {
     pub(crate) has_blocks_paging: bool,
     pub(crate) holds_hidden_pages: bool,
     pub(crate) has_segments: bool,
+    pub(crate) has_media: bool,
     pub(crate) has_sinking_exits: bool,
     pub(crate) blend_paths: std::sync::Arc<[BlendPath]>,
 }
@@ -215,6 +216,10 @@ impl Document<'_> {
             .get_or_init(|| crate::session::patched_reads::RowFieldReads::build(self))
     }
 
+    pub fn has_media(&self) -> bool {
+        self.facts().has_media
+    }
+
     pub(crate) fn facts(&self) -> &DocumentFacts {
         self.program.facts.get_or_init(|| {
             use crate::layout::tree::Kind;
@@ -250,6 +255,7 @@ impl Document<'_> {
             let mut skip_field_labels = true;
             let mut has_token_fields = false;
             let mut has_segments = false;
+            let mut has_media = false;
             for node in &self.tree.nodes {
                 match Kind::from_code(node.kind) {
                     Some(Kind::TextField | Kind::SearchField) => skip_field_labels = false,
@@ -258,6 +264,7 @@ impl Document<'_> {
                         has_token_fields = true;
                     }
                     Some(Kind::Segments) => has_segments = true,
+                    Some(Kind::Media) => has_media = true,
                     _ => {}
                 }
             }
@@ -291,6 +298,7 @@ impl Document<'_> {
                 has_blocks_paging,
                 holds_hidden_pages: has_pager && !doc_has_targets,
                 has_segments,
+                has_media,
                 has_sinking_exits: self.constants.any_string(|string| string.as_bytes().contains(&b'+') && string.contains("+below")),
                 blend_paths,
             }

@@ -20,31 +20,17 @@ extension LoomView {
         rustPage?.prepareSnapshot()
         LoomLayerTransaction.flush()
         let planes = rustPage?.snapshotPlanes, main = planes?.main ?? content, lower = planes?.lower ?? belowView?.content
-        var roots: [CALayer] = [main, lower, planes?.upper ?? raisedView?.content].compactMap { $0 }
-        roots += scrollRaisedViews.values.map(\.content)
-        roots += mediaContainers.values.compactMap { $0.document.raised?.content }
+        let roots: [CALayer] = [main, lower, planes?.upper ?? raisedView?.content].compactMap { $0 }
         let shaderFrames = LoomShaders.snapshotFrames(under: roots)
         defer { LoomLayerTransaction.still { shaderFrames.forEach { $0.removeFromSuperlayer() } } }
         if !renderer.metalGlass.isEmpty { renderer.drawMetalGlass(still: true); LoomLayerTransaction.flush() }
         if LoomMetalGlass.enabled { LoomMetalLens.drawAll(); LoomLayerTransaction.flush() }
         lower?.render(in: ctx)
         AutomationSnapshotPlan.withOrderedLayers(main, withoutActions: LoomLayerTransaction.still) { main.render(in: ctx) }
-        var composition = LoomSnapshotComposition(raised: raisedView)
-        for container in mediaContainers.values where container.superview === self {
-            guard let raised = container.document.raised, raised.superview === container.document else { continue }
-            composition.addMedia(raised, container: container.frame, document: container.document.frame)
-        }
-        for view in scrollRaisedViews.values {
-            guard let container = view.superview?.superview, container.superview === self else { continue }
-            composition.addScroll(view, origin: view.convert(CGPoint.zero, to: self), clip: container.frame)
-        }
+        let composition = LoomSnapshotComposition(raised: raisedView)
         let controls = drawsNativeControls ? snapshotControls : []
-        composition.render(controls: controls, belongsTo: { $0.isDescendant(of: $1) }, drawLayer: { view, origin, clip in
-            ctx.saveGState()
-            if let clip { ctx.clip(to: clip) }
-            ctx.translateBy(x: origin.x, y: origin.y)
-            (view === raisedView ? planes?.upper ?? view.content : view.content).render(in: ctx)
-            ctx.restoreGState()
+        composition.render(controls: controls, belongsTo: { $0.isDescendant(of: $1) }, drawLayer: { view in
+            (planes?.upper ?? view.content).render(in: ctx)
         }, drawControl: { view in
             if let (capture, image) = snapshotControl(view, scale: scale, flippedSpace: flippedSpace) {
                 ctx.draw(image, capture: capture)

@@ -2644,7 +2644,7 @@ final class LoomRustPage: LoomRustSessionHost, LoomSegmentsWheelTarget, LoomPage
     }
 
     private func paintSwift(opacity: Float) {
-        ([view.content, view.belowView?.content, view.raisedView?.content] + view.scrollRaisedViews.values.map(\.content)).forEach { $0?.opacity = opacity }
+        [view.content, view.belowView?.content, view.raisedView?.content].forEach { $0?.opacity = opacity }
     }
 
     func prepareSnapshot() {

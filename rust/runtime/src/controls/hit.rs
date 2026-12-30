@@ -787,7 +787,7 @@ impl HitWalk {
             p.y -= pose.ty;
         }
         let (inside, mut inner) = in_frame(node.frame, p);
-        if node.clips && !inside {
+        if (node.clips || node.scroll_offset.is_some()) && !inside {
             return false;
         }
         if let Some(offset) = node.scroll_offset {
