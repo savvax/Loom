@@ -2,7 +2,7 @@ import AppKit
 import XCTest
 @testable import LoomCompiler
 @testable import LoomCore
-@testable import LoomUI
+@_spi(LoomTools) @testable import LoomUI
 
 private final class VisibilityPlayer: LoomHostedLayer {
     let layer = CALayer()
@@ -337,5 +337,41 @@ final class LoomLayerHostTests: XCTestCase {
         XCTAssertTrue(try click("bound"))
         XCTAssertEqual(host.value(of: "on"), .bool(true))
         XCTAssertEqual(host.value(of: "taps")?.asDouble, 1)
+    }
+
+    func testAHostCapturedWhileAPageIsDrawnHasItsLetters() throws {
+        final class Labels: LoomImageSource {
+            let draw: () -> CGImage?
+            var image: CGImage?
+            init(_ draw: @escaping () -> CGImage?) { self.draw = draw }
+            func handles(_ name: String) -> Bool { name == "label" }
+            func loadImage(_ name: String, size: CGSize, scale: CGFloat, update: @escaping (CGImage?, Bool) -> Void) -> LoomImageRequest? {
+                image = draw()
+                update(image, false)
+                return nil
+            }
+        }
+        let registry = LoomHostText()
+        for (hosted, updates) in [(false, true), (false, false), (true, true), (true, false)] {
+            let name = "\(hosted ? "Host" : "Plain") text drawn \(updates ? "before" : "by") the capture"
+            let string = NSAttributedString(string: name, attributes: [.font: NSFont.systemFont(ofSize: 20), .foregroundColor: NSColor.black])
+            let generation = registry.register("label", try XCTUnwrap(TextSystem.prepareParagraph(string, maxWidth: 400, centered: false)).withFixedColors())
+            var span: LoomRecord = ["text": .string(name)]
+            if hosted { span["host"] = .string("label"); span["gen"] = .int(Int(generation)) }
+            let label = try document("state spans = []\nText(spans: spans).size(20).foreground(\"#000000\")"), state = ["spans": Value.list([.record(span)])]
+            let source = Labels {
+                let host = LoomLayerHost(document: label, initialState: state, size: CGSize(width: 400, height: 30), trust: .app, scale: 2, rendersInitially: updates, hostTextRegistry: registry)
+                return LoomLayerSnapshot.image(of: host)
+            }
+            let lines = ["Above", "Below"].map { "Text(spans: [[\"text\": \"\($0): \", \"color\": \"#ff0000\"], [\"text\": \"\(name)\", \"color\": \"#0000ff\"]])" }
+            let page = "VStack(spacing: 0) { \(lines[0]) Image(\"label\").frame(width: 400, height: 30) \(lines[1]) }"
+            let view = try rendered(page, width: 400, height: 90, images: source)
+            let nested = try XCTUnwrap(source.image?.dataProvider?.data as Data?), ready = source.draw(), alone = try XCTUnwrap(ready?.dataProvider?.data as Data?)
+            XCTAssertTrue(alone.contains { $0 != 0 }, name)
+            XCTAssertTrue(nested.contains { $0 != 0 }, name)
+            XCTAssertTrue(nested == alone, name)
+            let expected = try rendered(page, width: 400, height: 90, images: Labels { ready })
+            XCTAssertEqual(view.snapshotImage(scale: 2)?.dataProvider?.data as Data?, expected.snapshotImage(scale: 2)?.dataProvider?.data as Data?, name)
+        }
     }
 }
