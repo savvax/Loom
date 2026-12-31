@@ -173,6 +173,17 @@ fn pass<I: Number, J: Number, K: Number, O: Number, const N: usize>(
     })
 }
 
+fn short_answer(data: Option<Vec<u8>>, out: *mut u8, capacity: usize) -> LoomBridgeAnswer {
+    let Some(data) = data else { return REFUSED_ANSWER };
+    let length = data.len();
+    if length > capacity { return crate::bytes(|| Some(data)) }
+    lend_mut(out, capacity, |out| {
+        let Some(dest) = out.and_then(|v| v.get_mut(..length)) else { return FAILED_ANSWER };
+        dest.copy_from_slice(&data);
+        LoomBridgeAnswer { length, ..LoomBridgeAnswer::empty(DONE) }
+    })
+}
+
 fn lend_short<R>(data: *const u8, length: usize, work: impl FnOnce(Option<&[u8]>) -> R) -> R {
     match length {
         0 => work(Some(&[])),
@@ -4444,15 +4455,11 @@ control_calls! {
     fn loom_overlay_limit(app:bool) -> usize = 0, {
         crate::overlay::limit(app)
     };
+    fn loom_layer_tracks(input:*const u8,count:usize,surface:loom_runtime::display::layer_tracks::LayerSurface,out:*mut u8,capacity:usize) -> LoomBridgeAnswer = FAILED_ANSWER, {
+        short_answer(lend(input, count, |input| crate::page::keyframes::tracks(input?, surface)), out, capacity)
+    };
     fn loom_host_keyframes(input:*const u8,count:usize,out:*mut u8,capacity:usize) -> LoomBridgeAnswer = FAILED_ANSWER, {
-        let Some(data) = lend(input, count, |input| crate::page::keyframes::frames(input?)) else { return REFUSED_ANSWER };
-        let length = data.len();
-        if length > capacity { return crate::bytes(|| Some(data)) }
-        lend_mut(out, capacity, |out| {
-            let Some(dest) = out.and_then(|v| v.get_mut(..length)) else { return FAILED_ANSWER };
-            dest.copy_from_slice(&data);
-            LoomBridgeAnswer { length, ..LoomBridgeAnswer::empty(DONE) }
-        })
+        short_answer(lend(input, count, |input| crate::page::keyframes::frames(input?)), out, capacity)
     };
     fn loom_match_timing(style:bool,seconds:f64,limit:f64,update:bool,duration:f64) -> loom_motion::layer_motion::MatchTiming = Default::default(),
         loom_motion::layer_motion::match_timing(style, seconds, limit, update, duration);
@@ -4472,10 +4479,6 @@ control_calls! {
             })).flatten().map(|(index, retain)| clock::Selection { index: index + 1, retain }).unwrap_or_default()
         }));
     fn loom_match_taken(id:u64,link:u64) -> bool = false, clock::matches(id, |views| views.is_taken(link)).unwrap_or(false);
-    fn loom_host_timing(name:*const u8,count:usize) -> clock::HostTiming = clock::HostTiming::default(),
-        code_text(name, count, clock::HostTiming::default(), |text| clock::HostTiming {
-            points: loom_motion::Timing::named(text).control_points(),
-        });
     fn loom_timing_value(a:f64,b:f64,c:f64,d:f64,progress:f64) -> f64 = 0.,
         loom_motion::TimingCurve::new([a,b,c,d]).value(progress);
     fn loom_host_spring(omega:f64,damping:f64) -> loom_motion::SpringCurve = loom_motion::SpringCurve::new(0.,1.), loom_motion::SpringCurve::new(omega,damping);
@@ -4486,8 +4489,6 @@ control_calls! {
         lend_optional(text, count, |bytes| ParsedCurve::name(bytes, timing));
     fn loom_curve_value(data:*const u8,count:usize) -> ParsedCurve = ParsedCurve::default(),
         lend_optional(data, count, ParsedCurve::value);
-    fn loom_curve_bezier(a:f64,b:f64,c:f64,d:f64) -> ParsedCurve = ParsedCurve::default(),
-        ParsedCurve::bezier([a, b, c, d]);
     fn loom_curve_continue(curve:ParsedCurve,distance:f64,remaining:f64,next:f64) -> ParsedCurve = ParsedCurve::default(),
         curve.continuing(distance, remaining, next);
 }

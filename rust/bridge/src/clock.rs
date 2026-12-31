@@ -14,12 +14,6 @@ use std::{
 
 #[repr(C)]
 #[derive(Default)]
-pub(crate) struct HostTiming {
-    pub points: [f64; 4],
-}
-
-#[repr(C)]
-#[derive(Default)]
 pub(crate) struct ParsedCurve {
     duration: f64,
     delay: f64,
@@ -91,7 +85,7 @@ impl ParsedCurve {
         Self::bezier([lead, speed * lead, 2. / 3., 1.])
     }
 
-    pub(crate) fn bezier(points: [f64; 4]) -> Self {
+    fn bezier(points: [f64; 4]) -> Self {
         loom_runtime::display::bezier_timing(points).map(Self::timing).unwrap_or_default()
     }
 }

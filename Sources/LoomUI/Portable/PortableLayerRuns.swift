@@ -40,7 +40,7 @@ enum LoomRunValue: LoomAnimatable {
 }
 
 enum LoomRunProperty {
-    static let transition = "loom.transition"
+    static let transition = "transition"
     static let arrival = "loom.arrival"
     static let expiry = "loom.expiry"
     static let moving: Set<String> = ["position", "bounds", "transform"]
@@ -77,23 +77,6 @@ struct LoomLayerFade: Equatable {
 
 public struct LoomContentsFade: Equatable {
     public let start, progress: Double
-}
-
-enum LoomRunCurves {
-    typealias Sample = LoomLayerRun.Sample
-
-    static func samples(_ frames: LoomKeyframes, count: Int, track: String, timeline: LoomTiming?) -> (Double) -> Sample? {
-        guard let timeline else {
-            let segments = LoomKeyframeSegments(count: count, in: frames, named: track)
-            return { segments.sample(at: $0) }
-        }
-        var eased = frames
-        (eased.times, eased.curves, eased.trackCurves, eased.timing) = (nil, nil, [:], timeline)
-        var straight = frames
-        (straight.curves, straight.trackCurves, straight.timing) = (nil, [:], .named("linear"))
-        let warp = LoomKeyframeTrack([0, 1], in: eased), segments = LoomKeyframeSegments(count: count, in: straight)
-        return { segments.sample(at: warp.value(at: $0)) }
-    }
 }
 
 final class LoomLayerRuns: LoomHostMotionPlayer {

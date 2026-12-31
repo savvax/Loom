@@ -4,60 +4,50 @@ import LoomCore
 import LoomNavigation
 
 public enum LoomHostedKeyframes {
+    private static func play(_ track: LoomLayerTrack, _ values: [LoomRunValue], on layer: SimpleLayer, key: String, at now: Double = LoomHostMotion.now(), completion: (() -> Void)? = nil) {
+        let segments = LoomKeyframeSegments(count: values.count, in: LoomKeyframes(values: [:], times: track.times, duration: track.duration, curves: track.curves))
+        let warp = track.whole.map(LoomTimingCurve.init)
+        var run = LoomLayerRun(track.path, values: values, begin: (track.since ?? now) + track.delay, duration: track.duration) {
+            segments.sample(at: warp?.value(at: $0) ?? $0)
+        }
+        (run.additive, run.discrete, run.repeats, run.offset) = (track.isAdditive, track.isDiscrete, track.repeats, track.offset)
+        (run.fillsBefore, run.fillsAfter, run.removes) = (track.fillsBefore, track.fillsAfter, !track.stays)
+        if let completion { run.completion = { _ in completion() } }
+        LoomLayerRuns.of(layer).add(run, forKey: track.key(key))
+    }
+
     @discardableResult
     public static func run(_ value: Value, on layer: SimpleLayer, key: String, color: ((Double) -> LoomColor)? = nil, completion: (() -> Void)? = nil) -> Bool {
         let gradient = layer as? LoomGradientLayer
-        let surface: LoomHostedSurface = gradient.map { LoomHostedSurface.gradient(stops: $0.colors?.count) } ?? (layer is LoomShapeLayer ? .shape : .plain)
-        guard let plan = LoomHostedKeyframePlan(value, on: surface, colored: color != nil) else { return false }
-        if let gradient { plan.applyGradient(end: { gradient.endPoint = $0 }, stops: { gradient.locations = $0.map { NSNumber(value: $0) } }) }
+        let tracks = LoomLayerTrack.read(value, colors: gradient?.colors?.count, isShape: layer is LoomShapeLayer, isGradient: gradient != nil, mixesColor: color != nil).tracks
+        for track in tracks {
+            if track.path == "endPoint", case let .point(end)? = track.values.last { gradient?.endPoint = end }
+            if track.path == "locations", case let .numbers(stops)? = track.values.last { gradient?.locations = stops.map { NSNumber(value: $0) } }
+        }
         let now = LoomHostMotion.now()
-        let begin = plan.startsLater ? (plan.frames.since ?? now) + plan.frames.delay : now
-        for (index, channel) in plan.channels.enumerated() {
-            let values = values(channel.samples, color: color)
-            var run = LoomLayerRun(channel.keyPath, values: values, begin: begin, duration: plan.frames.duration,
-                                   sample: LoomRunCurves.samples(plan.frames, count: values.count, track: channel.track, timeline: plan.timeline))
-            run.additive = channel.additive
-            (run.fillsBefore, run.fillsAfter, run.removes) = (plan.startsLater, plan.keeps, !plan.keeps)
-            if index == plan.channels.count - 1, let completion { run.completion = { _ in completion() } }
-            LoomLayerRuns.of(layer).add(run, forKey: plan.name(of: channel, key: key))
+        for (index, track) in tracks.enumerated() {
+            let values = track.values.map { value -> LoomRunValue in
+                if track.isColor, let color, case let .number(part) = value { .plain(.color(color(part))) } else { .plain(value) }
+            }
+            play(track, values, on: layer, key: key, at: now, completion: index == tracks.count - 1 ? completion : nil)
         }
-        return true
-    }
-
-    private static func values(_ samples: LoomHostedKeyframePlan.Samples, color: ((Double) -> LoomColor)?) -> [LoomRunValue] {
-        switch samples {
-        case let .numbers(numbers): return numbers.map { .number(CGFloat($0)) }
-        case let .points(points): return points.map { .plain(.point($0)) }
-        case let .sizes(sizes): return sizes.map { .plain(.size($0)) }
-        case let .transforms(transforms): return transforms.map { .plain(.transform($0)) }
-        case let .colors(progress): return color.map { make in progress.map { .plain(.color(make($0))) } } ?? []
-        case let .stops(stops): return stops.map { .plain(.numbers($0)) }
-        }
+        return !tracks.isEmpty
     }
 }
 
 public extension LoomHostedKeyframes {
     static func transition(_ spec: LoomRecord, on layer: SimpleLayer, key: String) {
-        guard let fade = LoomHostedFade(spec) else { return }
-        let timing = fade.timing ?? .named("linear")
-        let frames = LoomKeyframes(values: [:], duration: fade.duration, timing: timing)
+        guard let track = LoomLayerTrack.read(.record(spec), isContents: true).tracks.first else { return }
         let still = LoomLayerRaster.snapshot(layer)
-        let parts = [0, 1].map { LoomRunValue.fade(LoomLayerFade(image: still?.image, frame: still?.frame ?? .null, part: $0)) }
-        LoomLayerRuns.of(layer).add(LoomLayerRun(LoomRunProperty.transition, values: parts, begin: LoomHostMotion.now(), duration: fade.duration,
-                                                 sample: LoomRunCurves.samples(frames, count: 2, track: "fade", timeline: nil)), forKey: key)
+        play(track, [0, 1].map { .fade(LoomLayerFade(image: still?.image, frame: still?.frame ?? .null, part: $0)) }, on: layer, key: key)
     }
 
     static func sequence(_ spec: LoomRecord, frames: [LoomPixelImage], on layer: SimpleLayer, key: String) {
         layer.removeAnimation(forKey: key)
-        guard let pictures = LoomHostedPictures(spec, count: frames.count) else { layer.contents = nil; return }
-        layer.contents = frames[pictures.shown]
-        guard let playback = pictures.playback else { return }
-        var run = LoomLayerRun("contents", values: frames.map { .image($0) }, begin: playback.since ?? LoomHostMotion.now(), duration: playback.duration)
-        run.discrete = true
-        run.repeats = playback.repeats
-        run.removes = !playback.repeats
-        run.offset = playback.offset ?? 0
-        LoomLayerRuns.of(layer).add(run, forKey: key)
+        guard !frames.isEmpty else { layer.contents = nil; return }
+        let (shown, tracks) = LoomLayerTrack.read(.record(spec), isContents: true, pictures: frames.count)
+        layer.contents = frames[shown]
+        for track in tracks { play(track, frames.map { .image($0) }, on: layer, key: key) }
     }
 }
 

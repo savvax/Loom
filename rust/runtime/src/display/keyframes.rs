@@ -1,4 +1,5 @@
 pub mod host;
+pub mod layer_tracks;
 
 use super::effects::{Shades, in_order};
 use super::letters::{self, Fall, Letters, Moment, ShownLetters, Timeline};
@@ -9,7 +10,7 @@ use crate::layout::tree::Kind;
 use crate::model::Value;
 use crate::values::Values;
 use loom_motion::policy::{PausedLoop, repeats_forever};
-use loom_motion::transforms::Matrix;
+use loom_motion::transforms::{Affine, Matrix};
 use loom_motion::{KeyframeClock, KeyframeOptions, Property, Segments, Timing, Track};
 use std::sync::Arc;
 

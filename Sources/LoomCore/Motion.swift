@@ -13,9 +13,9 @@ public enum LoomTiming: Hashable, Sendable {
         case let .string(name)?:
             return loom_curve_name(name, name.utf8.count, true).timing
         case let .list(values)?:
-            guard values.count == 4, let a = values[0].asDouble, let b = values[1].asDouble,
-                  let c = values[2].asDouble, let d = values[3].asDouble else { return nil }
-            return loom_curve_bezier(a, b, c, d).timing
+            guard values.count == 4 else { return nil }
+            let input = LoomRustPacket(.list(values)).bytes
+            return loom_curve_value(input, input.count).timing
         default: return nil
         }
     }
@@ -227,13 +227,15 @@ public struct LoomKeyframes: Hashable {
 }
 
 public struct LoomTimingCurve {
-    private static let points = LoomTiming.names.map { loom_host_timing($0, $0.utf8.count).points }
+    private static let points = (["linear"] + LoomTiming.names.dropFirst()).map { loom_curve_name($0, $0.utf8.count, true) }
     @usableFromInline let x1: Double, y1: Double, x2: Double, y2: Double
 
     public init(_ timing: LoomTiming) {
         switch timing {
         case let .bezier(a, b, c, d): (x1, y1, x2, y2) = (a, b, c, d)
-        case let .named(name): (x1, y1, x2, y2) = Self.points[LoomTiming.names.firstIndex(of: name) ?? 0]
+        case let .named(name):
+            let curve = Self.points[LoomTiming.names.firstIndex(of: name) ?? 0]
+            (x1, y1, x2, y2) = (curve.a, curve.b, curve.c, curve.d)
         }
     }
 

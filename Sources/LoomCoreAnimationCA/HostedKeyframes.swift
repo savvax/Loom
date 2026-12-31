@@ -3,78 +3,65 @@ import LoomCore
 import LoomCoreAnimation
 
 public enum LoomHostedKeyframes {
-    private static func objects(_ samples: LoomHostedKeyframePlan.Samples, color: ((Double) -> CGColor)?) -> [Any] {
-        switch samples {
+    private static func object(_ value: LoomAnimatedValue, color: ((Double) -> CGColor)?) -> Any {
+        switch value {
+        case let .point(point): return NSValue(point: point)
+        case let .size(size): return NSValue(rect: CGRect(origin: .zero, size: size))
+        case let .transform(transform): return NSValue(caTransform3D: CATransform3D(transform))
         case let .numbers(numbers): return numbers.map { NSNumber(value: $0) }
-        case let .points(points): return points.map { NSValue(point: $0) }
-        case let .sizes(sizes): return sizes.map { NSValue(rect: CGRect(origin: .zero, size: $0)) }
-        case let .transforms(transforms): return transforms.map { NSValue(caTransform3D: CATransform3D($0)) }
-        case let .colors(progress): return color.map { progress.map($0) } ?? []
-        case let .stops(stops): return stops.map(locations)
+        case let .number(number): return color.map { $0(number) } ?? NSNumber(value: number)
+        default: return value
         }
     }
 
-    private static func locations(_ stops: [Double]) -> [NSNumber] { stops.map { NSNumber(value: $0) } }
+    private static func play(_ track: LoomLayerTrack, _ values: [Any], on layer: CALayer, key: String, at now: Double = CACurrentMediaTime(), completion: (() -> Void)? = nil) {
+        let animation = CAKeyframeAnimation(track.path, values: values, times: track.times.isEmpty ? nil : track.times.map { NSNumber(value: $0) }, seconds: track.duration,
+                                            mode: track.isDiscrete ? .discrete : .linear, curve: track.whole?.function)
+        let curves = track.curves.map(\.function)
+        if !curves.isEmpty { animation.timingFunctions = curves.count == 1 ? Array(repeating: curves[0], count: values.count - 1) : curves }
+        animation.isAdditive = track.isAdditive
+        if track.since != nil || track.delay > 0 { animation.beginTime = layer.convertTime(track.since ?? now, from: nil) + track.delay }
+        animation.fillMode = CAMediaTimingFillMode(before: track.fillsBefore, after: track.fillsAfter)
+        animation.isRemovedOnCompletion = !track.stays
+        if track.repeats { animation.repeatCount = .infinity }
+        animation.timeOffset = track.offset
+        if let completion { animation.delegate = LoomAnimationCompletion { _ in completion() } }
+        layer.add(animation, forKey: track.key(key))
+    }
 
     @discardableResult
     public static func run(_ value: Value, on layer: CALayer, key: String, color: ((Double) -> CGColor)? = nil, completion: (() -> Void)? = nil) -> Bool {
         let gradient = layer as? CAGradientLayer
-        let surface: LoomHostedSurface = gradient.map { LoomHostedSurface.gradient(stops: $0.colors?.count) } ?? (layer is CAShapeLayer ? .shape : .plain)
-        guard let plan = LoomHostedKeyframePlan(value, on: surface, colored: color != nil) else { return false }
-        if let gradient { plan.applyGradient(end: { gradient.endPoint = $0 }, stops: { gradient.locations = locations($0) }) }
-        let timeline = plan.timeline.map(LoomCurve.timingFunction)
-        let curves = LoomKeyframeTiming(plan.frames)
+        let tracks = LoomLayerTrack.read(value, colors: gradient?.colors?.count, isShape: layer is CAShapeLayer, isGradient: gradient != nil, mixesColor: color != nil).tracks
+        for track in tracks {
+            if track.path == "endPoint", case let .point(end)? = track.values.last { gradient?.endPoint = end }
+            if track.path == "locations", case let .numbers(stops)? = track.values.last { gradient?.locations = stops.map { NSNumber(value: $0) } }
+        }
         let now = CACurrentMediaTime()
-        if let timeline {
-            LoomLayerTransaction.begin(animated: false)
-            CATransaction.setAnimationTimingFunction(timeline)
+        for (index, track) in tracks.enumerated() {
+            let values = track.values.map { object($0, color: track.isColor ? color : nil) }
+            play(track, values, on: layer, key: key, at: now, completion: index == tracks.count - 1 ? completion : nil)
         }
-        defer { if timeline != nil { LoomLayerTransaction.commit() } }
-        for (index, channel) in plan.channels.enumerated() {
-            let values = objects(channel.samples, color: color)
-            let animation = CAKeyframeAnimation(keyPath: channel.keyPath)
-            animation.values = values
-            if let times = plan.frames.times(for: values.count) { animation.keyTimes = locations(times) }
-            animation.calculationMode = .linear
-            animation.timingFunction = timeline
-            if timeline == nil { animation.timingFunctions = curves.functions(for: channel.track, values: values.count) }
-            animation.isAdditive = channel.additive
-            animation.duration = plan.frames.duration
-            if plan.startsLater { animation.beginTime = layer.convertTime(plan.frames.since ?? now, from: nil) + plan.frames.delay }
-            animation.fillMode = CAMediaTimingFillMode(before: plan.startsLater, after: plan.keeps)
-            if plan.keeps { animation.isRemovedOnCompletion = false }
-            if index == plan.channels.count - 1, let completion { animation.delegate = LoomAnimationCompletion { _ in completion() } }
-            layer.add(animation, forKey: plan.name(of: channel, key: key))
-        }
-        return true
+        return !tracks.isEmpty
     }
 }
 
 public extension LoomHostedKeyframes {
     static func transition(_ spec: LoomRecord, on layer: CALayer, key: String) {
-        guard let fade = LoomHostedFade(spec) else { return }
+        guard let track = LoomLayerTrack.read(.record(spec), isContents: true).tracks.first else { return }
         let transition = CATransition()
         transition.type = .fade
-        transition.duration = fade.duration
-        transition.timingFunction = fade.timing.map(LoomCurve.timingFunction)
+        transition.duration = track.duration
+        transition.timingFunction = track.whole?.function
         layer.add(transition, forKey: key)
     }
 
     static func sequence(_ spec: LoomRecord, frames: [CGImage], on layer: CALayer, key: String) {
         layer.removeAnimation(forKey: key)
-        guard let pictures = LoomHostedPictures(spec, count: frames.count) else { layer.contents = nil; return }
-        layer.contents = frames[pictures.shown]
-        guard let playback = pictures.playback else { return }
-        let animation = CAKeyframeAnimation("contents", values: frames, seconds: playback.duration, mode: .discrete)
-        if playback.repeats {
-            animation.repeatCount = .infinity
-            animation.isRemovedOnCompletion = false
-        }
-        if let since = playback.since {
-            animation.beginTime = layer.convertTime(since, from: nil)
-        }
-        if let offset = playback.offset { animation.timeOffset = offset }
-        layer.add(animation, forKey: key)
+        guard !frames.isEmpty else { layer.contents = nil; return }
+        let (shown, tracks) = LoomLayerTrack.read(.record(spec), isContents: true, pictures: frames.count)
+        layer.contents = frames[shown]
+        for track in tracks { play(track, frames, on: layer, key: key) }
     }
 }
 

@@ -1,11 +1,25 @@
 use super::frame::Writer;
 use crate::clock::ParsedCurve;
 use loom_runtime::{
-    display::frame_plan::{Plan, with_plan},
+    display::{
+        frame_plan::{Plan, with_plan},
+        layer_tracks::{self, LayerSurface, LayerTrack},
+    },
     model::Value,
     session::packet,
     values::Values,
 };
+
+pub(crate) fn tracks(data: &[u8], surface: LayerSurface) -> Option<Vec<u8>> {
+    let (shown, tracks) = packet::page(data, |input| layer_tracks::tracks(input, surface))??;
+    let mut w = Writer(Vec::with_capacity(256));
+    w.count(shown)?;
+    w.count(tracks.len())?;
+    for track in &tracks {
+        w.layer_track(track)?;
+    }
+    Some(w.0)
+}
 
 pub(crate) fn frames(data: &[u8]) -> Option<Vec<u8>> {
     packet::page(data, |input| {
@@ -105,6 +119,31 @@ fn encode(values: Values<'_>, plan: Plan<'_>) -> Option<Vec<u8>> {
 }
 
 impl Writer {
+    fn layer_track(&mut self, track: &LayerTrack) -> Option<()> {
+        self.string(track.name)?;
+        self.string(track.path)?;
+        self.floats(&[track.duration, track.delay, track.offset])?;
+        for flag in [
+            track.additive,
+            track.fills_before,
+            track.fills_after,
+            track.stays,
+            track.repeats,
+            track.discrete,
+            track.since.is_some(),
+            track.whole.is_some(),
+        ] {
+            self.byte(flag as u8)?;
+        }
+        self.floats(track.since.as_slice())?;
+        self.floats(track.whole.as_ref().map_or(&[], |curve| curve))?;
+        self.series(&track.times)?;
+        self.count(track.curves.len())?;
+        self.floats(track.curves.as_flattened())?;
+        self.count(track.width)?;
+        self.series(&track.values)
+    }
+
     fn frame_numbers(&mut self, tracks: Vec<(&str, Vec<f64>)>) -> Option<()> {
         self.count(tracks.len())?;
         for (name, numbers) in tracks {

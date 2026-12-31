@@ -339,7 +339,7 @@ public extension CALayer {
 
     func animateContents() {
         let animation = CABasicAnimation(keyPath: "contents")
-        animation.duration = LoomHostedFade.contentsDuration
+        animation.duration = LoomLayerTrack.contentsDuration
         add(animation, forKey: animation.keyPath)
     }
 

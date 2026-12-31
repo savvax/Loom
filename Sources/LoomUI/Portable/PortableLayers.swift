@@ -354,7 +354,7 @@ open class SimpleLayer: LoomHostLayer {
     public func animateContents() {
         guard isInHierarchy, picture != nil else { return }
         let now = LoomHostMotion.now(), parts = [0.0, 1].map { LoomRunValue.arrival(LoomContentsFade(start: now, progress: $0)) }
-        LoomLayerRuns.of(self).add(LoomLayerRun(LoomRunProperty.arrival, values: parts, begin: now, duration: LoomHostedFade.contentsDuration) { (0, 1, $0) }, forKey: "contents")
+        LoomLayerRuns.of(self).add(LoomLayerRun(LoomRunProperty.arrival, values: parts, begin: now, duration: LoomLayerTrack.contentsDuration) { (0, 1, $0) }, forKey: "contents")
     }
 
     public func removeAnimation(forKey key: String) {
